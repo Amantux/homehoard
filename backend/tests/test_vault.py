@@ -2412,6 +2412,20 @@ def test_a_body_that_is_not_an_object_is_refused(route, auth_client):
     assert auth_client.post(f"/api/v1/vault/{route}", json=["x"]).status_code == 422
 
 
+@pytest.mark.parametrize("set_as, typed", [
+    ("open sesame ", "open sesame "),     # the same text, as a phone keyboard adds it
+    ("  open sesame  ", "open sesame"),
+    ("open sesame", " open sesame "),
+])
+def test_a_phrase_unlocks_however_it_was_padded(set_as, typed, auth_client, app):
+    """Setting it trims, as do changing it and the assistant. Unlock alone didn't, so the
+    exact text typed at setup could be refused, and the only other way out deletes the items."""
+    _secret(auth_client, app)
+    assert _set_phrase(auth_client, set_as).status_code == 200
+
+    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": typed}).status_code == 200
+
+
 def test_status_tells_the_ui_whether_a_vault_exists_yet(auth_client):
     """The UI needs this to offer 'set a passphrase' rather than dead-ending on
     an unlock prompt that can never succeed."""

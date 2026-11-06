@@ -130,7 +130,7 @@ def unlock():
     # Credential bucket: the decorator above. User bucket: here, after auth.
     if not user_unlock_attempt_allowed():
         abort(429)
-    phrase = _phrase(json_body())[:_MAX_PHRASE]
+    phrase = _phrase(json_body()).strip()[:_MAX_PHRASE]
     group = current_group()
     if not vault.configured(group):
         return jsonify({"error": "no vault passphrase is set"}), 409
