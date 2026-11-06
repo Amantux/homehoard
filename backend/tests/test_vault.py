@@ -2193,6 +2193,27 @@ def test_a_guess_is_not_confirmed_by_what_is_hidden_later(auth_client, app, monk
     assert seen() == before
 
 
+def test_a_decoy_cannot_confirm_a_hidden_items_name(auth_client, app, monkeypatch):
+    """A tool can be made to return any name: make a visible item of that name and look it up.
+    Only an id says which item a tool meant, so the turn stays as it was, in the history and
+    through a reset."""
+    _secret(auth_client, app, "Engagement Ring")
+    member = _member(auth_client, app)
+    decoy = _item(member, "Engagement Ring")
+    other = _item(member, "Pearl Earrings")
+    script = _Scripted(("get_item", {"name_or_id": decoy["id"]}), "Here.",
+                       ("get_item", {"name_or_id": other["id"]}), "Here.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    guess = _say(member, "/chat", "first")
+    control = _say(member, "/chat", "second")
+    for item in (decoy, other):
+        assert member.delete(f"/api/v1/items/{item['id']}").status_code == 204
+
+    for sid, line in ((guess, "first"), (control, "second")):
+        assert [m["content"] for m in member.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]] == [
+            line, "Here."]
+
+
 def test_a_blank_named_hidden_item_seals_nothing(auth_client, app, gid):
     """The API takes a blank name, and an empty one would match every empty field."""
     secret = _secret(auth_client, app, "  ")
