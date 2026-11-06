@@ -98,4 +98,25 @@ describe('the Items page vault controls', () => {
     await mountItems()
     expect(button('Reset vault')).toBeUndefined()
   })
+
+  it('offers an owner a passphrase on a fresh install, with nothing hidden yet', async () => {
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    await mountItems()
+    expect(button('Set vault passphrase')).toBeDefined()
+    expect(button('Reset vault')).toBeUndefined()
+    wrapper.unmount()
+    me = { isOwner: false }
+    await mountItems()
+    expect(button('Set vault passphrase')).toBeUndefined()
+  })
+
+  it('setting a passphrase ends in a success message, not an error', async () => {
+    status = { configured: false, locked: true, hiddenCount: 1 }
+    vi.stubGlobal('prompt', () => 'open sesame')
+    const ui = await mountItems()
+    await button('Set vault passphrase').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
+    expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([['success', 'Vault passphrase set.']])
+  })
 })

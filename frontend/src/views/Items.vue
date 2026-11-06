@@ -223,8 +223,8 @@ async function setVaultPassphrase() {
   }
   try {
     await api.post('/vault/passphrase', body)
-    await loadVault()
-    ui.success(changing ? 'Vault passphrase changed.' : 'Vault passphrase set.')
+    await loadVault(); await load()
+    ui.toast(changing ? 'Vault passphrase changed. Every open unlock has closed, yours too.' : 'Vault passphrase set.')
   } catch (e) {
     // Both are 403 (a 401 would read as "signed out"); the server body tells
     // a wrong current passphrase apart from a non-owner.
@@ -331,7 +331,7 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
     </label>
     <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
          feature discoverable; showing what they are would defeat it. -->
-    <button v-if="vault.hiddenCount || !vault.locked || vault.configured" class="ghost sm"
+    <button v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="ghost sm"
             :title="!vault.configured ? 'Set a passphrase to start using the vault'
               : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible until you lock them'"
             @click="vault.locked ? unlockVault() : lockVault()">
