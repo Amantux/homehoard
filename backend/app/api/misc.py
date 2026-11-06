@@ -78,11 +78,14 @@ def status():
 @bp.get("/db/target")
 @owner_required
 def db_target():
-    """Owner-only: the DB coordinates this instance runs on, so the operator can
-    point the sibling add-ons (Edibl, myMeal) at the SAME PostgreSQL when they are
+    """Instance-admin only: the DB coordinates this instance runs on, so the operator
+    can point the sibling add-ons (Edibl, myMeal) at the SAME PostgreSQL when they are
     deployed together. Username and password are STRIPPED — this never returns the
     full URL or any credential, only host/port/database (or just the backend for
     the built-in SQLite, which cannot be shared across apps)."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
     from sqlalchemy.engine import make_url
 
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
@@ -180,8 +183,9 @@ def diagnostics():
 @bp.get("/settings/chat")
 @login_required
 def get_chat_settings():
-    """The household default for streaming chat responses. Any member can read it
-    (the client also honours a per-browser override); only the owner sets it."""
+    """The default for streaming chat responses. Any member can read it (the client
+    also honours a per-browser override); only the instance admin sets it, as it is
+    one value for every household."""
     from ..services.settings_store import get_overrides
     val = (get_overrides().get("chat_streaming") or "").strip().lower()
     return jsonify({"stream": val == "true"})
@@ -190,6 +194,9 @@ def get_chat_settings():
 @bp.put("/settings/chat")
 @owner_required
 def put_chat_settings():
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
     from ..services.settings_store import set_values
     data = json_body()
     stream = bool(data.get("stream"))
@@ -564,9 +571,15 @@ def get_by_asset(asset_id):
 
 
 def _whole_database_denied():
-    """For the routes that hand over the whole database: hidden rows are in it, and a
-    locked vault returns nothing. Returns a 403 response tuple while this household has
-    hidden items and this session is locked, else None."""
+    """For the routes that hand over the whole database: every household's rows are in
+    it, so `owner_required` isn't enough, and so are hidden rows, and a locked vault
+    returns nothing. Returns a 403 response tuple unless the caller is the instance
+    admin and, while their household has hidden items, this session is unlocked. Only
+    their own vault counts: if another household's could stop this, anyone could turn
+    off the operator's backup by registering."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
     from ..services import vault
 
     group = current_group()
@@ -581,8 +594,8 @@ def _whole_database_denied():
 @no_api_key
 def migrate_postgres():
     """Copy the whole SQLite database into an EMPTY PostgreSQL target, then the
-    operator sets HBOX_DATABASE_URL + restarts to run on it. Owner-only, and refused
-    while the vault is locked (see GET /backup); never touches the SQLite source."""
+    operator sets HBOX_DATABASE_URL + restarts to run on it. Instance-admin only, and
+    refused while the vault is locked (see GET /backup); never touches the SQLite source."""
     denied = _whole_database_denied()
     if denied:
         return denied

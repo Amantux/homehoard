@@ -1,6 +1,6 @@
 """Full-backup download: a consistent snapshot of everything durable.
 
-Owner-only download of a ZIP holding a consistent SQLite snapshot plus the
+Instance-admin download of a ZIP holding a consistent SQLite snapshot plus the
 attachments directory — the on-demand, in-app counterpart of
 ``scripts/backup.py`` (see docs/disaster-recovery.md).
 """
@@ -30,13 +30,14 @@ def download_backup():
     pages whole: their free space is where a row a vault reset deleted still sits in
     plain text, and the reset is what lets a locked owner download this at all.
 
-    Owner-only and unlocked-only, deliberately: the database file inherently
-    contains hidden (vault) items in PLAINTEXT — the vault passphrase gates the
-    UI/API views, not the storage — and that completeness is exactly what makes
-    this a full backup. A member must not be able to bulk-exfiltrate the vault this
-    way, nor an API key, whoever minted it, nor the owner while this session is
-    locked. A forgotten passphrase leaves the reset, which destroys the hidden items
-    and so frees this; scripts/backup.py and HA's own backup are filesystem access.
+    Instance-admin and unlocked only, deliberately: the database file inherently
+    contains every household's rows, password hashes included, and hidden (vault)
+    items in PLAINTEXT — the vault passphrase gates the UI/API views, not the storage —
+    and that completeness is exactly what makes this a full backup. A member must not
+    be able to bulk-exfiltrate the vault this way, nor an API key, whoever minted it,
+    nor the owner of another household, nor the admin while this session is locked. A
+    forgotten passphrase leaves the reset, which destroys the hidden items and so frees
+    this; scripts/backup.py and HA's own backup are filesystem access.
 
     Restore is intentionally NOT offered here: restoring onto a live add-on
     (Supervisor-managed /data) is a documented open problem — see

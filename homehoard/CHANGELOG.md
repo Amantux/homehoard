@@ -84,6 +84,15 @@
   Postgres migration now need a signed-in owner, so a read-only key or the Home
   Assistant integration's token can't carry a locked vault away. Nor can a key be
   traded for a signed-in session, which also let a read-only key write.
+- **Someone who registers can no longer take everyone's data.** With registration
+  open, the default outside the add-on, anyone could create an account, which made
+  them the owner of a new household, and then download the full backup (every
+  household's items and files, with password and API key hashes) or copy it all to
+  their own Postgres server. Both now need the owner of the install's first
+  household, which on a standalone install is whoever registered first. So do seeing
+  where the database lives and changing the default for streaming chat replies. Other
+  households' owners lose the full backup; CSV export still covers their own items.
+  The add-on, which has registration off and one household, is unaffected.
 - **On a standalone Docker install, whoever registered first can now edit the AI
   provider.** The app made a household of its own at first boot, which counted as
   the first, so the AI cards were hidden from everyone. Set through the environment,

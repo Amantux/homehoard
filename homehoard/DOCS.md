@@ -360,7 +360,7 @@ integration uses). A normal Home Assistant backup includes all of it.
 - **External Postgres is not included.** With `database_url` or
   `use_shared_postgres`, your inventory lives in that Postgres server. Back it
   up there. The HA backup still covers attachments and the key files.
-- **On-demand copy.** As owner, open **Database → Download full backup** for a
+- **On-demand copy.** As the household's owner, open **Database → Download full backup** for a
   ZIP with a consistent database snapshot plus all attachments (built-in SQLite
   only). It needs a person signed in (API keys are refused) and, if you have hidden
   items, the vault unlocked, since the copy includes them. For a standalone
@@ -375,9 +375,11 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
 - **Registration.** The add-on ships with `allow_registration: false`. A
   standalone Docker install leaves registration open by default so the first
   person can create the first account; close it (`HBOX_ALLOW_REGISTRATION=false`)
-  once your household has signed up. Registering with an email that already
-  exists answers "already registered", which reveals that the email has an
-  account.
+  once your household has signed up. Whoever registers first owns the install:
+  only they can download the full backup, run the Postgres migration, or change the
+  AI and chat settings, because those reach every household. That copy includes other
+  households' hidden items. Registering with an email that already exists answers
+  "already registered", which reveals that the email has an account.
 - **Sessions.** Signing in issues a token that stays valid for 72 hours
   (`HBOX_JWT_HOURS`, standalone only) and is kept in the browser's local
   storage. Logging out closes your vault unlocks but cannot revoke the token

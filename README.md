@@ -476,6 +476,10 @@ This is access control **inside the app**, not encryption:
   too, so while you have hidden items they refuse a session whose vault is locked:
   unlock first. If you forgot the passphrase, the reset above deletes the hidden items
   and both work again. An API key can't use either, whatever its scope or access.
+- Those two copy the whole instance, so only the owner of its first household can use
+  them: on a standalone install, whoever registered first. With several households, that
+  owner's copy includes the others' hidden items too, because their vaults can't be
+  allowed to stop it: anyone who registered could otherwise switch off the backup.
 - If you unlock through the chat assistant, the passphrase is an ordinary chat
   message: it reaches whichever LLM provider you configured and stays in chat
   history. Unlock from the UI if that matters to you.
