@@ -190,6 +190,49 @@ def test_streaming_needs_passphrase_sets_flag(auth_client, app, monkeypatch, gid
         assert db.session.get(ChatSession, sid).awaiting_vault_phrase is True
 
 
+def test_a_streamed_turn_in_an_existing_chat_keeps_what_it_writes(
+        auth_client, app, monkeypatch, gid):
+    """By the time the stream runs, the view's database session has gone, and the chat it
+    loaded with it. The flag set on that copy was lost, so the phrase typed next went to
+    the model and into the history, where any member could read it and open the vault."""
+    _setup_vault(auth_client, app, gid)
+
+    class _ChatsThenAsks:
+        name = "fake"
+        turns = ["Hello.", ToolCall(id="1", name="unhide_items", arguments={}), "What's the phrase?"]
+
+        def available(self):
+            return True
+
+        def chat_stream(self, messages, system="", tools=None, max_tokens=2048):
+            turn = self.turns.pop(0)
+            yield {"type": "final", "result": ChatResult(tool_calls=[turn])
+                   if isinstance(turn, ToolCall) else ChatResult(content=turn)}
+
+    def say(message, sid=None):
+        r = auth_client.post("/api/v1/chat/stream", json={"message": message, "sessionId": sid})
+        return json.loads(r.get_data(as_text=True).splitlines()[-1])
+
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: _ChatsThenAsks())
+    sid = say("hi")["sessionId"]
+    with app.app_context():
+        before = db.session.get(ChatSession, sid).updated_at
+
+    say("unhide my items", sid)
+
+    with app.app_context():
+        session = db.session.get(ChatSession, sid)
+        assert session.awaiting_vault_phrase is True, "the flag was lost"
+        assert session.updated_at > before, "the chat didn't move up the list"
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: _NeverCalledProvider())
+    assert say(PHRASE, sid)["type"] == "done"
+    assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is False
+    auth_client.post("/api/v1/vault/lock", json={})
+    with app.app_context():
+        lines = [m.content for m in db.session.get(ChatSession, sid).messages]
+    assert PHRASE not in lines and REDACTED in lines
+
+
 def test_normal_chat_unaffected_when_flag_unset(auth_client, app, monkeypatch, gid):
     """A session without the flag goes through the provider, message stored verbatim."""
     _setup_vault(auth_client, app, gid)

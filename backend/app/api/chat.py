@@ -262,7 +262,9 @@ def chat_stream():
 
     def generate():
         if existing is not None:
-            session = existing
+            # This runs after the view has returned, and the database session that
+            # loaded `existing` went with it: a write to that copy would be lost.
+            session = db.session.get(ChatSession, existing.id)
         else:
             session = ChatSession(title=message[:60] or "New chat", group_id=gid)
             db.session.add(session)
