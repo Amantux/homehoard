@@ -2380,6 +2380,18 @@ def test_a_reset_does_not_leave_a_chat_waiting_for_a_passphrase(auth_client, app
     assert _stored_lines(app, sid)[1][-2][0] == "where is my saw?"
 
 
+def test_a_reset_with_nothing_to_reset_changes_nothing(auth_client, app, monkeypatch):
+    """A turn that called the unlock tool would otherwise be overwritten, for no vault."""
+    monkeypatch.setattr("app.api.chat.get_provider",
+                        lambda: _Scripted(("unhide_items", {}), "There's no vault yet."))
+    sid = _say(auth_client, "/chat", "unhide my items")
+
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+
+    assert r.status_code == 200 and r.get_json()["destroyed"] == 0
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == ["unhide my items", "There's no vault yet."]
+
+
 def test_a_chat_run_with_the_vault_open_reads_again_after_a_reset(auth_client, app, monkeypatch):
     """It was only withheld for having run with the vault open, and looked nothing up. With
     no vault left to unlock it would otherwise read as a placeholder for good."""
