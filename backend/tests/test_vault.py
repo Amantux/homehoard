@@ -3133,6 +3133,20 @@ def test_reset_is_owner_only(auth_client, app):
     assert r.status_code == 403
 
 
+@pytest.mark.parametrize("kind", _API_KEYS)
+def test_no_api_key_can_reset_the_vault(kind, auth_client, app):
+    """A key can't read the vault, so it mustn't be able to erase it: not a leaked one, and
+    not the integration token, which is an owner. Not even the preview, which counts it."""
+    secret = _secret(auth_client, app)
+    c = _api_key_client(kind, auth_client, app)
+
+    for body in ({}, {"confirm": True}):
+        assert c.post("/api/v1/vault/reset", json=body).status_code == 403
+
+    with app.app_context():
+        assert db.session.get(Item, secret["id"]) is not None
+
+
 def test_reset_also_closes_any_open_unlock(auth_client, app):
     """Otherwise a session unlocked before the reset keeps seeing a vault that
     no longer exists."""

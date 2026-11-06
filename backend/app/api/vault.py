@@ -7,7 +7,7 @@ are thin wrappers over these, so the three surfaces cannot drift on what
 from flask import Blueprint, abort, jsonify, request
 from limits import parse_many
 
-from ..auth import current_group, current_user, login_required, owner_required
+from ..auth import current_group, current_user, login_required, no_api_key, owner_required
 from ..models import Item
 import logging
 
@@ -158,6 +158,7 @@ def lock():
 # repeatedly probe how much is hidden.
 @limiter.limit("5/hour")
 @owner_required
+@no_api_key  # a key can't read the vault, so it mustn't be able to erase it
 def reset():
     """Forgot the passphrase: reset the vault, at the price of its contents.
 
