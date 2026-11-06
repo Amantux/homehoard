@@ -518,7 +518,7 @@ This is access control **inside the app**, not encryption:
   readable to the whole household, a hidden item's name included: withholding it would
   tell anyone typing guesses that they had got one right.
 - Older chats, from before HomeHoard recorded any of that, read as a placeholder whole
-  while anything older than them is hidden, until you unlock. After a reset they
+  while anything is hidden, until you unlock. After a reset they
   read as written again, unless a tool had returned the item by the name it has now: one
   looked up under an older name can't be tied to it, and stays readable.
 - A locked session still sees that things are hidden: how many, and when one last

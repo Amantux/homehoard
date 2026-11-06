@@ -80,8 +80,8 @@
   or tried a passphrase, and for what followed such a turn before the item was
   hidden, so the assistant can't be asked to repeat it. What you type while locked
   comes back as you typed it. Chats from before this update didn't record any of that,
-  so while something older than them is hidden they read as a placeholder until you
-  unlock. Bulk "describe items" no longer sends hidden items' names to web search, and
+  so while anything is hidden they read as a placeholder until you unlock. Bulk
+  "describe items" no longer sends hidden items' names to web search, and
   the maintenance actions on the Tools page leave hidden items alone while locked.
 - **API keys can no longer take the whole database.** The full backup and the
   Postgres migration now need a signed-in owner, so a read-only key or the Home

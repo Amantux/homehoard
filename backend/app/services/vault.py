@@ -306,7 +306,7 @@ def about_hidden(suggestion, hidden) -> bool:
 # is added next week, so what a locked session wrote comes back as written.
 #
 # A turn with no stamp is from before them. It can't say what it ran with, so while
-# anything older than it is hidden it is withheld whole.
+# anything is hidden it is withheld whole.
 
 # What a locked session reads in place of a line about a hidden item.
 WITHHELD = "[Hidden while the vault is locked]"
@@ -368,20 +368,23 @@ def _fields(value, keys):
             yield from _fields(v, keys)
 
 
-def _any_item(items, trace):
+def _any_item(items, lines, trace):
     """For reading a turn with no stamp: it may have run with the vault open and said
-    anything. A false alarm costs a placeholder until someone unlocks."""
-    return items
+    anything. A false alarm costs a placeholder until someone unlocks, and with no word of
+    it weighed, nothing it says is confirmed."""
+    return set(items)
 
 
-def _looked_up(items, trace) -> set:
+def _looked_up(items, lines, trace) -> set:
     """For overwriting, which nothing undoes: the items a tool returned to a turn with no
     stamp, by id or by exact name in a field that holds one, as these could return a name
     alone. "It will rain" mentions a hidden Will, "the Telescope Mount" a hidden Telescope,
-    and a location called Safe or a manufacturer called Apple is neither item."""
+    a location called Safe or a manufacturer called Apple is neither item, and nor is one
+    made since."""
     returned = {s.strip().casefold() for t in trace if t.get("tool") not in _NOT_ITEM_TOOLS
                 for s in _fields(t.get("result"), _ITEM_FIELDS)} - {""}
-    return {i for i, (name, _) in items.items() if i in returned or name in returned}
+    return {i for i, (name, made) in items.items()
+            if (i in returned or name in returned) and made <= lines[-1].created_at}
 
 
 def _vault_turns(messages, items, unstamped, marks):
@@ -400,8 +403,7 @@ def _vault_turns(messages, items, unstamped, marks):
         if stamps:
             found = {i for t in trace for i in _fields(t.get("result"), {"id"}) if i in items}
         else:
-            # An item made since can't be what it was about.
-            found = {i for i in unstamped(items, trace) if items[i][1] <= lines[-1].created_at}
+            found = unstamped(items, lines, trace)
         kept_from_it = {i for t in stamps for i in t.get("hidden", ())}
         about = (named | found) - kept_from_it
         named |= about

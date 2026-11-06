@@ -1859,15 +1859,19 @@ def _age(app, item, days=1):
 def test_a_chat_from_before_stamps_is_withheld_whole_while_anything_is_hidden(auth_client, app, gid):
     """It can't say whether it ran with the vault open, and nothing in it need name what it
     is about: "it's behind the panel", or the name the item had before it was renamed. So it
-    all waits for an unlock, and its words alone decide nothing, so nothing is confirmed."""
-    secret = _secret(auth_client, app)
-    _age(app, secret)
+    all waits for an unlock, and as its words decide nothing, nothing in it is confirmed."""
     sid = _old_chat(app, gid, ("hello", "hi", None),
                     ("where's the old spyglass?", "It's behind the panel.",
                      [{"tool": "where_is", "args": {}, "result": {"name": "Old Spyglass"}}]))
+    guessed = _old_chat(app, gid, ("do we own a Secret Telescope?", "No.", None), title="do we own")
     other = _old_chat(app, gid, ("my grocery list please", "Eggs.", None), title="my grocery")
+    for chat, title in ((sid, "hello"), (guessed, "do we own"), (other, "my grocery")):
+        assert auth_client.get(f"/api/v1/chat/sessions/{chat}").get_json()["title"] == title, \
+            "with nothing hidden there is nothing to withhold"
 
-    for chat in (sid, other):
+    _secret(auth_client, app)     # made after them all, and named by just one
+
+    for chat in (sid, guessed, other):
         session = auth_client.get(f"/api/v1/chat/sessions/{chat}").get_json()
         assert {m["content"] for m in session["messages"]} == {vault.WITHHELD}
         assert session["title"] == vault.WITHHELD
@@ -1879,19 +1883,6 @@ def test_a_chat_from_before_stamps_is_withheld_whole_while_anything_is_hidden(au
     lines = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]
     assert [m["content"] for m in lines] == ["hello", "hi", "where's the old spyglass?",
                                              "It's behind the panel."], "nothing was lost"
-
-
-def test_a_chat_from_before_stamps_reads_on_when_nothing_older_is_hidden(auth_client, app, gid):
-    """With nothing hidden there is nothing to withhold, and what is made later can't be what
-    it was about."""
-    sid = _old_chat(app, gid, ("hello", "hi", None))
-    assert auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["title"] == "hello"
-
-    _secret(auth_client, app)
-
-    session = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
-    assert session["title"] == "hello"
-    assert [m["content"] for m in session["messages"]] == ["hello", "hi"]
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
