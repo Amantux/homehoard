@@ -178,11 +178,13 @@ def test_an_expired_vault_unlock_reads_as_locked_during_a_backup(app, auth_clien
         assert db.session.query(VaultUnlock).count() == 1  # left for later
 
 
-def test_an_expired_vault_unlock_is_deleted_without_the_flag(app, auth_client):
+def test_an_expired_vault_unlock_goes_at_the_next_lock_without_the_flag(app, auth_client):
+    """Reading one writes nothing, flag or no flag; the next lock or unlock clears it."""
     _expired_unlock_with_hidden_item(app, auth_client)
-    r = auth_client.get("/api/v1/items")
-    assert r.status_code == 200
-    assert "Secret Telescope" not in r.get_data(as_text=True)
+    assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is True
+    with app.app_context():
+        assert db.session.query(VaultUnlock).count() == 1
+    assert auth_client.post("/api/v1/vault/lock").status_code == 200
     with app.app_context():
         assert db.session.query(VaultUnlock).count() == 0
 
