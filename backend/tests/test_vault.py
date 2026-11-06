@@ -2365,6 +2365,21 @@ def test_a_tool_the_model_made_up_cannot_crash_the_history(auth_client, app, gid
     assert auth_client.get(f"/api/v1/chat/sessions/{sid}").status_code == 200
 
 
+def test_a_reset_does_not_leave_a_chat_waiting_for_a_passphrase(auth_client, app, monkeypatch):
+    """The next message would be swallowed as a phrase for a vault that no longer exists."""
+    _secret(auth_client, app)
+    _set_phrase(auth_client)
+    script = _Scripted(("unhide_items", {}), "What's the phrase?", "In the shed.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    sid = _say(auth_client, "/chat", "unhide my items")
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    r = auth_client.post("/api/v1/chat", json={"message": "where is my saw?", "sessionId": sid})
+    assert r.get_json()["reply"] == "In the shed."
+    assert _stored_lines(app, sid)[1][-2][0] == "where is my saw?"
+
+
 def test_a_chat_run_with_the_vault_open_reads_again_after_a_reset(auth_client, app, monkeypatch):
     """It was only withheld for having run with the vault open, and looked nothing up. With
     no vault left to unlock it would otherwise read as a placeholder for good."""

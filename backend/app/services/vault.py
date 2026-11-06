@@ -455,6 +455,7 @@ def seal_chat(gid) -> None:
     items = {i: ("" if name in shared else name, made)
              for i, (name, made) in hidden_terms(gid).items()}
     for session in db.session.query(ChatSession).filter_by(group_id=gid):
+        session.awaiting_vault_phrase = False
         first = _first_turn(session)
         titled = _titled_after(first, session.title)
         turns, _ = _vault_turns(session.messages, items, _looked_up, {_PHRASE_TOOL})
