@@ -13,6 +13,7 @@ import logging
 
 from ..extensions import db, limiter
 from ..services import vault
+from ._validation import json_body
 
 bp = Blueprint("vault", __name__)
 
@@ -164,22 +165,21 @@ def reset():
     returns the vault, never its contents.
     """
     group = current_group()
-    hidden = (db.session.query(Item)
-              .filter(Item.group_id == group.id, Item.hidden.is_(True)))
-    count = hidden.count()
 
-    if not (request.get_json(silent=True) or {}).get("confirm"):
+    # Strict: "false" is truthy, and this deletes for good.
+    if json_body().get("confirm") is not True:
+        count = (db.session.query(Item)
+                 .filter(Item.group_id == group.id, Item.hidden.is_(True)).count())
         return jsonify({
             "willDestroy": count,
             "confirmed": False,
-            "warning": ("This permanently deletes the hidden items. They cannot "
-                        "be recovered, and their names are not shown here."),
+            "warning": ("This permanently deletes the hidden items, their files and AI "
+                        "suggestions, and any chat turn that looked one up or tried a "
+                        "passphrase, with the rest of that chat up to when it was hidden. "
+                        "They cannot be recovered, and their names are not shown here."),
         })
 
-    for item in hidden.all():
-        db.session.delete(item)          # cascades holdings/attachments/fields
-    vault.clear(group)                   # drop the phrase AND every open unlock
-    db.session.commit()
+    count = vault.destroy_hidden(group)
     _LOGGER.info("vault reset for group %s: %s item(s) destroyed", group.id, count)
     return jsonify({"destroyed": count, "confirmed": True,
                     **vault.status(group)})

@@ -20,6 +20,7 @@ gates the *application's* surfaces — browsing, searching, the agent — not th
 """
 import json
 import logging
+import os
 import re
 from datetime import timedelta
 from itertools import groupby
@@ -29,7 +30,10 @@ from passlib.hash import bcrypt
 
 from ..backup_guard import paused as _backup_paused, refuse_during_backup
 from ..extensions import db
-from ..models import Group, Item, VaultUnlock, hash_token, utcnow
+from ..models import (
+    AiSuggestion, ChatSession, Group, Item, VaultUnlock, hash_token, utcnow,
+)
+from . import thumbnails
 
 _LOGGER = logging.getLogger("homehoard.vault")
 
@@ -405,6 +409,65 @@ def chat_title(session, items) -> str:
             and not _vault_turns(first, items, _mentioned, _WITHHELD_MARKS)):
         return session.title
     return WITHHELD
+
+
+def seal_chat(gid) -> None:
+    """Overwrite, for good, the turns that looked up a hidden item or tried a passphrase,
+    and the ones that followed them. The reset calls this before deleting the hidden
+    items: withholding is keyed on those rows, so these would otherwise come back readable
+    to the person the reset just refused. The other turns stay, stamps removed: with the
+    vault gone there is nothing left to withhold them for."""
+    # A name a visible item shares can't say which of them a tool returned, so its id must.
+    shared = {n.strip().casefold() for (n,) in db.session.query(Item.name)
+              .filter(Item.group_id == gid, Item.hidden.is_(False))}
+    items = {i: ("" if name in shared else name, pattern)
+             for i, (name, pattern) in hidden_terms(gid).items()}
+    for session in db.session.query(ChatSession).filter_by(group_id=gid):
+        first = _first_turn(session)
+        titled = _titled_after(first, session.title)
+        turns = _vault_turns(session.messages, items, _looked_up, {_PHRASE_TOOL})
+        sealed = {m.id for lines in turns for m in lines}
+        for m in session.messages:
+            if m.id in sealed:
+                m.content, m.tool_trace = WITHHELD, ""
+            elif m.tool_trace:
+                m.tool_trace = json.dumps(served_trace(json.loads(m.tool_trace)))
+        if not titled or first[0].id in sealed:
+            session.title = WITHHELD
+
+
+def destroy_hidden(group) -> int:
+    """The reset: every hidden item gone for good, with what would otherwise outlive it
+    and hand it back to the person the reset refused. Commits, and removes the files only
+    once that has held. Returns how many items went."""
+    hidden = (db.session.query(Item)
+              .filter(Item.group_id == group.id, Item.hidden.is_(True)).all())
+    seal_chat(group.id)                  # before the rows that key it are gone
+    # A file outlives its attachment row, and a maintenance video hangs off its entry.
+    docs = [a.document for i in hidden
+            for a in (*i.attachments, *(a for e in i.maintenance_entries for a in e.attachments))
+            if a.document]
+    paths = [d.path for d in docs]
+    ids = {i.id for i in hidden}
+    # A categorize suggestion goes with its item (the FK cascades); a cluster holds its
+    # members in JSON.
+    clusters = [s for s in db.session.query(AiSuggestion).filter_by(group_id=group.id,
+                                                                    kind="cluster")
+                if about_hidden(s, ids)]
+    # In one flush: a file's attachment goes with the file and with the item, and two
+    # flushes would delete that row twice.
+    with db.session.no_autoflush:
+        for row in (*clusters, *docs, *hidden):
+            db.session.delete(row)       # an item cascades to its holdings/attachments/fields
+    clear(group)                         # drop the phrase AND every open unlock
+    db.session.commit()
+    for path in paths:
+        try:
+            os.remove(path)
+        except OSError:
+            pass                         # best-effort: the row is the source of truth
+        thumbnails.remove(path)
+    return len(hidden)
 
 
 def hidden_count(gid) -> int:
