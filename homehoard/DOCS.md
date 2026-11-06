@@ -115,7 +115,8 @@ sent anywhere else.
     back as examples, so later runs match your preferences. Optionally add a *note*
     or pick a specific *model* per run.
 
-Provider config is instance-wide and editable only by the founding household's owner.
+Provider config is instance-wide and editable only by the founding household's owner
+(on a standalone install, whoever registered first).
 
 ## Actionable notifications
 

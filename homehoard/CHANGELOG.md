@@ -84,6 +84,10 @@
   Postgres migration now need a signed-in owner, so a read-only key or the Home
   Assistant integration's token can't carry a locked vault away. Nor can a key be
   traded for a signed-in session, which also let a read-only key write.
+- **On a standalone Docker install, whoever registered first can now edit the AI
+  provider.** The app made a household of its own at first boot, which counted as
+  the first, so the AI cards were hidden from everyone. Set through the environment,
+  it kept working either way.
 - **A locked vault now covers the full backup and the Postgres migration too.**
   Both copy hidden items, so while you have any they ask you to unlock the vault
   first. If you've forgotten the passphrase, resetting the vault deletes the hidden

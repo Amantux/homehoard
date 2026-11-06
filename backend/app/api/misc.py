@@ -9,9 +9,9 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..auth import current_group, login_required, no_api_key, owner_required
+from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
-from ..models import Group, Item
+from ..models import Group, Item, User
 from ..services.csv_io import CsvImportError, export_items, import_items
 from ._validation import json_body
 
@@ -281,12 +281,19 @@ def _instance_admin_or_403():
     lowest-id group, which in the normal single-household add-on is simply the owner.
     Returns a 403 response tuple when the caller isn't that admin, else None."""
     # Group ids are random UUIDs, so "founding" is the earliest-created group
-    # (id as a stable tiebreaker), not the lexicographically-smallest id.
-    founding = (
+    # (id as a stable tiebreaker), not the lexicographically-smallest id. Only a group
+    # with an owner someone can be counts: with auth on nobody can sign in as the shared
+    # local user, and the entrypoint's integration token creates that user's group at
+    # first boot, before anyone can register. Counting it, a default Docker install has
+    # no admin at all.
+    owned = (
         db.session.query(Group.id)
-        .order_by(Group.created_at.asc(), Group.id.asc())
-        .first()
+        .join(User, User.group_id == Group.id)
+        .filter(User.is_owner.is_(True))
     )
+    if not current_app.config["DISABLE_AUTH"]:
+        owned = owned.filter(User.email != DEFAULT_EMAIL)
+    founding = owned.order_by(Group.created_at.asc(), Group.id.asc()).first()
     if founding is None or g.current_user.group_id != founding[0]:
         return jsonify({"error": "instance admin privileges required"}), 403
     return None
