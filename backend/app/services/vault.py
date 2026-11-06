@@ -38,7 +38,7 @@ from passlib.hash import bcrypt
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
 from ..models import (
-    AiSuggestion, ChatSession, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
+    AiSuggestion, ChatSession, Document, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
 )
 from . import thumbnails
 
@@ -481,6 +481,10 @@ def destroy_hidden(group) -> tuple:
     docs = [a.document for i in hidden
             for a in (*i.attachments, *(a for e in i.maintenance_entries for a in e.attachments))
             if a.document]
+    # And a Document outlives its attachment: it can't be told whose it was, and nothing
+    # can read it any more.
+    docs += (db.session.query(Document)
+             .filter(Document.group_id == group.id, ~Document.attachment.has()).all())
     paths = [d.path for d in docs]
     ids = {i.id for i in hidden}
     # A categorize suggestion goes with its item (the FK cascades); a cluster holds its

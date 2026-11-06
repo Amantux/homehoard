@@ -3002,6 +3002,33 @@ def test_an_item_cannot_be_put_inside_itself(auth_client):
     assert auth_client.patch(f"/api/v1/items/{a['id']}", json={"parentId": c["id"]}).status_code == 200
 
 
+def test_reset_leaves_no_document_row_or_file_behind_that_nothing_points_at(auth_client, app):
+    """Deleting an attachment, a video or an item leaves its Document, with its title. The
+    reset can't tell whose it was, and nothing can read it any more, so it goes."""
+    plain = _item(auth_client, "Plain Saw")
+    doc = _upload(auth_client, f"/api/v1/items/{plain['id']}/attachments", f"{MARK}-gone.png", _png(),
+                  type="photo", name=f"{MARK}-gone.png")["attachments"][-1]
+    kept = _upload(auth_client, f"/api/v1/items/{plain['id']}/attachments", "kept.png", _png(),
+                   type="photo")["attachments"][-1]["document"]["id"]
+    assert auth_client.delete(f"/api/v1/items/{plain['id']}/attachments/{doc['id']}").status_code == 204
+    gone = _item(auth_client, "Plain Gone")
+    left_on_disk = _upload(auth_client, f"/api/v1/items/{gone['id']}/attachments", f"{MARK}-item.png",
+                           _png(), type="photo", name=f"{MARK}-item.png")["attachments"][-1]["document"]["id"]
+    with app.app_context():
+        path = db.session.get(Document, left_on_disk).path
+    assert auth_client.delete(f"/api/v1/items/{gone['id']}").status_code == 204
+    assert os.path.exists(path)
+    _secret(auth_client, app)
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    assert not os.path.exists(path) and not os.path.exists(path + ".thumb.jpg")
+    with app.app_context():
+        assert [d.id for d in db.session.query(Document)] == [kept]
+    assert MARK.encode() not in zipfile.ZipFile(io.BytesIO(
+        auth_client.get("/api/v1/backup").get_data())).read("homehoard.db")
+
+
 def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
     plain = _item(auth_client, "Ordinary Telescope")
     other = _item(auth_client, "Ordinary Mount")
