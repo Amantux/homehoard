@@ -151,6 +151,16 @@ def test_the_instance_owner_is_the_earliest_household_then_the_lowest_id(auth_cl
     assert reaches() == ((200, 403) if t_is_lowest else (403, 200))
 
 
+def test_a_household_nobody_owns_does_not_count(auth_client, app):
+    """It would leave no admin: its members are refused by owner_required."""
+    stranger = _register(app, "s@s.com")
+    with app.app_context():
+        db.session.query(User).filter_by(email="t@t.com").one().is_owner = False
+        db.session.commit()
+
+    assert stranger.get("/api/v1/db/target").status_code == 200
+
+
 def test_the_first_to_register_can_back_up_a_default_docker_install(app, monkeypatch):
     """The entrypoint's integration token makes a household before anyone can register, and
     the backup refuses API keys. Going by that household, nobody could take one at all."""
