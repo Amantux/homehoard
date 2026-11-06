@@ -2709,6 +2709,21 @@ def test_an_open_mode_unlock_opens_the_vault_for_everyone_on_the_port(noauth_app
     assert not _reads(c, item)
 
 
+def test_an_open_mode_unlock_does_not_reach_an_ha_user(noauth_app):
+    """Everyone on the port is the shared local user. Behind ingress you are your own, and
+    neither opens the other."""
+    alice, item = _ingress_vault(noauth_app)
+    at_the_port = noauth_app.test_client()
+
+    _open(at_the_port)
+    assert _reads(at_the_port, item)
+    assert not _reads(alice, item), "an HA user inherited the shared local user's unlock"
+
+    at_the_port.post("/api/v1/vault/lock", json={})
+    _open(alice)
+    assert not _reads(at_the_port, item), "the port inherited an HA user's unlock"
+
+
 def test_an_open_mode_unlock_closes_after_twelve_hours(noauth_app):
     c = noauth_app.test_client()
     _set_phrase(c)

@@ -10,7 +10,7 @@ import pytest
 
 from app.extensions import db
 from app.integration_token import ensure_integration_token
-from app.models import User
+from app.models import Item, User
 
 
 def _register(app, email):
@@ -198,8 +198,6 @@ def test_open_modes_shared_local_user_can_back_up(noauth_app):
 def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
     """What the classification of the remaining owner_required routes rests on: tokens, the
     household's name and invitations, its passphrase and reset, and background jobs."""
-    from app.models import Item
-
     item = auth_client.post("/api/v1/items", json={"name": "Operator's Secret"}).get_json()
     assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": "theirs"}).status_code == 200
     assert auth_client.patch(f"/api/v1/items/{item['id']}", json={"hidden": True}).status_code == 200
@@ -226,5 +224,6 @@ def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
         assert db.session.get(Item, item["id"]) is not None, "a reset destroyed another household's"
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "theirs"}).status_code == 200
 
-    assert stranger.post("/api/v1/jobs/categorize", json={}).status_code in (202, 400)
+    assert stranger.post("/api/v1/jobs/categorize", json={}).status_code == 202
+    assert [j["kind"] for j in stranger.get("/api/v1/jobs").get_json()["items"]] == ["categorize"]
     assert auth_client.get("/api/v1/jobs").get_json()["items"] == []
