@@ -829,7 +829,9 @@ def test_a_locked_vault_answers_as_if_the_hidden_item_did_not_exist(auth_client,
     gone = _walk(auth_client, urls)
 
     def stable(answer):
-        return answer[0], _VOLATILE.sub(b"", answer[1])
+        # A reset says what it did in place of a line. Which placeholder isn't about the item.
+        return answer[0], _VOLATILE.sub(b"", answer[1]).replace(vault.SEALED.encode(),
+                                                                vault.WITHHELD.encode())
 
     differ = {url: (answer[1][:300], gone[rule, url][1][:300])
               for (rule, url), answer in locked.items()
@@ -2013,7 +2015,7 @@ def test_a_title_with_no_line_behind_it_stays_withheld_once_someone_posts(auth_c
     assert member.get("/api/v1/chat/sessions").get_json()["items"][0]["title"] == vault.WITHHELD
 
     assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
-    assert _stored_lines(app, sid)[0] == vault.WITHHELD, "the reset kept the title for good"
+    assert _stored_lines(app, sid)[0] == vault.SEALED, "the reset kept the title for good"
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
@@ -2134,7 +2136,7 @@ def test_reset_overwrites_what_the_chat_history_said_about_the_vault(auth_client
     assert "Secret Telescope" not in body
     with app.app_context():
         stored = db.session.get(ChatSession, sid)
-        assert stored.title == vault.WITHHELD
+        assert stored.title == vault.SEALED
         assert "Secret Telescope" not in json.dumps(
             [[m.content, m.tool_trace] for m in stored.messages]), "still in the database"
     assert [m["content"] for m in auth_client.get(
@@ -2158,8 +2160,8 @@ def test_reset_overwrites_what_followed_a_lookup_and_any_passphrase_attempt(auth
 
     for sid in (looked_up, attempt):
         title, lines = _stored_lines(app, sid)
-        assert title == vault.WITHHELD
-        assert {line for line, _ in lines} == {vault.WITHHELD}
+        assert title == vault.SEALED
+        assert {line for line, _ in lines} == {vault.SEALED}
         assert not any(trace for _, trace in lines)
 
 

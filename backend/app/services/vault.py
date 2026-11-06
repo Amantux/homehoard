@@ -310,6 +310,8 @@ def about_hidden(suggestion, hidden) -> bool:
 
 # What a locked session reads in place of a line about a hidden item.
 WITHHELD = "[Hidden while the vault is locked]"
+# What a reset leaves in its place. Nothing can bring this one back.
+SEALED = "[Removed when the vault was reset]"
 # The stamp of a turn run with the vault open: even a reply naming nothing ("it's behind
 # the panel") came from it.
 OPEN_VAULT_TURN = {"tool": "vault_open"}
@@ -463,12 +465,12 @@ def seal_chat(gid) -> None:
         for m in session.messages:
             trace = json.loads(m.tool_trace) if m.tool_trace else []
             if m.id in sealed:
-                m.content, m.tool_trace = WITHHELD, ""
+                m.content, m.tool_trace = SEALED, ""
             elif len(served_trace(trace)) != len(trace):
                 m.tool_trace = json.dumps([*served_trace(trace),
                                            {"tool": _LOCKED_TURN, "hidden": []}])
         if not titled or first[0].id in sealed:
-            session.title = WITHHELD
+            session.title = SEALED
 
 
 def destroy_hidden(group) -> tuple:

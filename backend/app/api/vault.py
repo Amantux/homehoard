@@ -194,6 +194,7 @@ def reset():
                         **vault.status(group)})     # no vault: nothing to overwrite for one
 
     count, files_left = vault.destroy_hidden(group)
-    _LOGGER.info("vault reset for group %s: %s item(s) destroyed", group.id, count)
+    _LOGGER.info("vault reset for group %s by user %s: %s item(s) destroyed",
+                 group.id, current_user().id, count)
     return jsonify({"destroyed": count, "filesLeft": files_left, "confirmed": True,
                     **vault.status(group)})
