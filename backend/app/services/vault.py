@@ -319,6 +319,8 @@ OPEN_VAULT_TURN = {"tool": "vault_open"}
 # that were hidden from it, which it can't be taken to have heard about.
 _LOCKED_TURN = "vault_locked"
 _STAMPS = (OPEN_VAULT_TURN["tool"], _LOCKED_TURN)
+# What a reset leaves on a turn: none of what it was withheld for is left.
+_AFTER_RESET = {"tool": _LOCKED_TURN, "hidden": []}
 # A turn that tried a passphrase: the model hands it to this tool and the trace keeps it.
 _PHRASE_TOOL = "unhide_items"
 # What a stored tool result calls an item, and the tools whose results aren't items.
@@ -452,7 +454,8 @@ def seal_chat(gid) -> None:
     and the ones that followed them. The reset calls this before deleting the hidden
     items: withholding is keyed on those rows, so these would otherwise come back readable
     to the person the reset just refused. The other turns stay, with nothing left to
-    withhold them for: a stamped one is then as if it had run locked with nothing hidden."""
+    withhold them for. One with no stamp stays that way, as it could still be about what
+    is hidden next."""
     # A name a visible item shares can't say which of them a tool returned, so its id must.
     shared = {n.strip().casefold() for (n,) in db.session.query(Item.name)
               .filter(Item.group_id == gid, Item.hidden.is_(False))}
@@ -467,10 +470,9 @@ def seal_chat(gid) -> None:
         for m in session.messages:
             trace = json.loads(m.tool_trace) if m.tool_trace else []
             if m.id in sealed:
-                m.content, m.tool_trace = SEALED, ""
+                m.content, m.tool_trace = SEALED, json.dumps([_AFTER_RESET])
             elif len(served_trace(trace)) != len(trace):
-                m.tool_trace = json.dumps([*served_trace(trace),
-                                           {"tool": _LOCKED_TURN, "hidden": []}])
+                m.tool_trace = json.dumps([*served_trace(trace), _AFTER_RESET])
         if not titled or first[0].id in sealed:
             session.title = SEALED
 
@@ -512,7 +514,7 @@ def destroy_hidden(group) -> tuple:
             db.session.delete(row)       # an item cascades to its holdings/attachments/fields
     db.session.commit()
     left = 0
-    for path in (p for path in paths for p in (path, thumbnails.thumb_path(path))):
+    for path in [*paths, *map(thumbnails.thumb_path, paths)]:
         try:
             os.remove(path)
         except FileNotFoundError:

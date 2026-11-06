@@ -2272,7 +2272,7 @@ def test_reset_overwrites_what_followed_a_lookup_and_any_passphrase_attempt(auth
         title, lines = _stored_lines(app, sid)
         assert title == vault.SEALED
         assert {line for line, _ in lines} == {vault.SEALED}
-        assert not any(trace for _, trace in lines)
+        assert not [t for _, trace in lines for t in vault.served_trace(json.loads(trace))]
 
 
 @pytest.mark.parametrize("hidden_name, turn", [
@@ -2502,6 +2502,25 @@ def test_a_reset_with_nothing_to_reset_changes_nothing(auth_client, app, monkeyp
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 0
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["unhide my items", "There's no vault yet."]
+
+
+def test_a_chat_a_reset_overwrote_says_so_whatever_is_hidden_next(auth_client, app, monkeypatch):
+    """What it overwrote can't be about what is hidden later, nor can it have told the turns
+    that came after, which went on being as they were."""
+    later = _item(auth_client, "Plain Saw")
+    _secret(auth_client, app)
+    _set_phrase(auth_client)
+    script = _Scripted(("unhide_items", {}), "What's the phrase?", "Fine.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    sid = _say(auth_client, "/chat", "unhide my items")
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    _say(auth_client, "/chat", "the weather?", sid)
+    _hide(app, later["id"])
+
+    lines = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]
+
+    assert [m["content"] for m in lines] == [vault.SEALED, vault.SEALED, "the weather?", "Fine."]
+    assert [m["toolTrace"] for m in lines] == [[]] * 4
 
 
 def test_a_chat_run_with_the_vault_open_reads_again_after_a_reset(auth_client, app, monkeypatch):
