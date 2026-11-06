@@ -187,9 +187,18 @@ def test_an_expired_vault_unlock_is_deleted_without_the_flag(app, auth_client):
         assert db.session.query(VaultUnlock).count() == 0
 
 
-def test_logout_works_during_a_backup(app, auth_client):
+def test_logout_works_during_a_backup_and_says_the_vault_stayed_open(app, auth_client):
+    """It can't write, so the unlock stays. A browser discarding its token ends that one, but
+    an HA or open-mode identity reads on through it, so "logged out" alone isn't the truth."""
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "open sesame"})
+    auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
     _set_flag(app)
-    assert auth_client.post("/api/v1/users/logout").status_code == 200
+
+    r = auth_client.post("/api/v1/users/logout")
+
+    assert r.status_code == 200
+    assert r.get_json()["vaultStillOpen"] is True
+    assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is False
 
 
 def test_vault_lock_is_refused_during_a_backup(app, auth_client):

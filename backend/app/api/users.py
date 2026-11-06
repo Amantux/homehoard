@@ -170,9 +170,10 @@ def logout():
         vault.lock_all_for_user(current_user().id)
     except BackupInProgress:
         # Logout is exempt from the backup write-pause so a user can always
-        # sign out; the session is ending anyway and the unlock row expires on
-        # its own, so skipping the lock during a backup is safe.
-        pass
+        # sign out, but it can't close an unlock then. A browser discarding its token
+        # ends that session anyway; an HA or open-mode identity reads on through it
+        # until it expires, so say so.
+        return jsonify({"message": "logged out", "vaultStillOpen": True})
     return jsonify({"message": "logged out"})
 
 
