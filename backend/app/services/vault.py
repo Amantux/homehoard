@@ -29,7 +29,6 @@ the in-app backup — not the box.
 import json
 import logging
 import os
-import re
 from datetime import timedelta
 from itertools import groupby
 
@@ -305,47 +304,52 @@ def about_hidden(suggestion, hidden) -> bool:
 # open any of the household's chats. It is also what the model reads back next turn, so
 # a locked session that saw it could be told it by the assistant.
 #
-# Each turn is saved with a stamp of what the vault kept from it, because withholding
-# what a LOCKED session wrote would confirm its guesses: "is there an Engagement Ring?"
-# coming back as the placeholder says there is. A turn can't hold what was kept from it,
-# so it is never judged against those items, and comes back as written.
+# Each turn is saved with a stamp, and a stamped turn is judged only by which items a
+# tool returned to it, by id. Never by its words: "is there an Engagement Ring?" coming
+# back as the placeholder would confirm the guess, whether the ring was hidden by then or
+# is added next week, so what a locked session wrote comes back as written.
+#
+# A turn with no stamp is from before them. It can't say what it ran with, so while
+# anything older than it is hidden it is withheld whole.
 
 # What a locked session reads in place of a line about a hidden item.
 WITHHELD = "[Hidden while the vault is locked]"
 # The stamp of a turn run with the vault open: even a reply naming nothing ("it's behind
 # the panel") came from it.
 OPEN_VAULT_TURN = {"tool": "vault_open"}
-# The stamp of a turn run locked, with the ids hidden from it under "hidden".
+# The stamp of a turn run locked. Under "hidden" are the items the chat had already named
+# that were hidden from it, which it can't be taken to have heard about.
 _LOCKED_TURN = "vault_locked"
+_STAMPS = (OPEN_VAULT_TURN["tool"], _LOCKED_TURN)
 # A turn that tried a passphrase: the model hands it to this tool and the trace keeps it.
 _PHRASE_TOOL = "unhide_items"
+# What a stored tool result calls an item, and the tools whose results aren't items.
+_ITEM_FIELDS = {"id", "name", "hidden", "item", "checkedOut", "checkedIn",
+                "kept", "merged", "willDelete"}
+_NOT_ITEM_TOOLS = {"list_locations", "list_labels"}
 
 
-def turn_stamp(gid) -> dict:
-    """The stamp for a turn, taken as it starts: an item it hides itself was not kept
-    from it, and its name is in the trace."""
+def turn_stamp(gid, messages=()) -> dict:
+    """The stamp for a turn, taken as it starts, from the chat's messages so far: an item
+    it hides itself was not kept from it, and its id is in the trace."""
     if is_unlocked():
         return OPEN_VAULT_TURN
-    return {"tool": _LOCKED_TURN, "hidden": sorted(hidden_ids(gid))}
+    _, named = _vault_turns(messages, hidden_terms(gid), _any_item, _WITHHELD_MARKS)
+    return {"tool": _LOCKED_TURN, "hidden": sorted(named)}
 
 
 def served_trace(trace) -> list:
     """A stored trace as the API returns it. The stamps are bookkeeping, and one of them
     lists what is hidden."""
-    return [t for t in trace if t.get("tool") not in (OPEN_VAULT_TURN["tool"], _LOCKED_TURN)]
+    return [t for t in trace if t.get("tool") not in _STAMPS]
 
 
 def hidden_terms(gid) -> dict:
-    """Every hidden item, as {id: (its name case-folded, a pattern for its id or name as
-    whole words of case-folded text)}. A blank name is allowed, and matches nothing."""
-    rows = (db.session.query(Item.id, Item.name)
+    """Every hidden item, as {id: (its name case-folded, when it was made)}. A blank name
+    is allowed, and matches nothing."""
+    rows = (db.session.query(Item.id, Item.name, Item.created_at)
             .filter(Item.group_id == gid, Item.hidden.is_(True)).all())
-    terms = {}
-    for item_id, name in rows:
-        name = name.strip().casefold()
-        either = "|".join(re.escape(t) for t in (item_id, name) if t)
-        terms[item_id] = (name, re.compile(rf"(?<!\w)(?:{either})(?!\w)"))
-    return terms
+    return {i: (name.strip().casefold(), made) for i, name, made in rows}
 
 
 def locked_terms(gid):
@@ -353,35 +357,39 @@ def locked_terms(gid):
     return None if is_unlocked() else hidden_terms(gid)
 
 
-def _strings(value):
-    """Every string inside a value from a stored trace."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, (list, dict)):
-        for v in (value.values() if isinstance(value, dict) else value):
-            yield from _strings(v)
+def _fields(value, keys):
+    """The strings under these keys anywhere inside a stored tool result."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in keys and isinstance(v, str):
+                yield v
+            else:
+                yield from _fields(v, keys)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _fields(v, keys)
 
 
-def _mentioned(items, lines, trace) -> set:
-    """The items a turn mentions, in what was said or in a tool's arguments or result.
-    For reading: a false alarm costs a placeholder until someone unlocks."""
-    said = [[m.content for m in lines], [[t.get("args"), t.get("result")] for t in trace]]
-    text = "\n".join(_strings(said)).casefold()
-    return {i for i, (_, pattern) in items.items() if pattern.search(text)}
+def _any_item(items, trace):
+    """For reading a turn with no stamp: it may have run with the vault open and said
+    anything. A false alarm costs a placeholder until someone unlocks."""
+    return items
 
 
-def _looked_up(items, lines, trace) -> set:
-    """The items a tool returned to a turn, by id or exact name. For overwriting, which
-    nothing undoes: "it will rain" mentions a hidden Will, and "the Telescope Mount" a
-    hidden Telescope, without being about either."""
-    returned = {s.casefold() for t in trace for s in _strings(t.get("result")) if s}
+def _looked_up(items, trace) -> set:
+    """For overwriting, which nothing undoes: the items a tool returned to a turn with no
+    stamp, by id or by exact name in a field that holds one, as these could return a name
+    alone. "It will rain" mentions a hidden Will, "the Telescope Mount" a hidden Telescope,
+    and a location called Safe or a manufacturer called Apple is neither item."""
+    returned = {s.strip().casefold() for t in trace if t.get("tool") not in _NOT_ITEM_TOOLS
+                for s in _fields(t.get("result"), _ITEM_FIELDS)} - {""}
     return {i for i, (name, _) in items.items() if i in returned or name in returned}
 
 
-def _vault_turns(messages, items, evidence, marks) -> list:
+def _vault_turns(messages, items, unstamped, marks):
     """The turns about the vault, as lists of lines (a question and its answer share
-    `position // 2`). `evidence` says which items a turn names, and `marks` are tools
-    that put it here whatever it names.
+    `position // 2`), and the items they named. `unstamped` says which items a turn with
+    no stamp is about, and `marks` are tools that put a turn here whatever it names.
 
     Once a turn names an item the later ones go too, or "what's its serial?" and its
     answer would stay readable, and be read back to the model. Never an item kept from
@@ -390,13 +398,18 @@ def _vault_turns(messages, items, evidence, marks) -> list:
     for _, group in groupby(messages, key=lambda m: m.position // 2):
         lines = list(group)
         trace = [t for m in lines if m.tool_trace for t in json.loads(m.tool_trace)]
-        kept_from_it = {i for t in trace if t.get("tool") == _LOCKED_TURN
-                        for i in t.get("hidden", ())}
-        about = (named | evidence(items, lines, trace)) - kept_from_it
+        stamps = [t for t in trace if t.get("tool") in _STAMPS]
+        if stamps:
+            found = {i for t in trace for i in _fields(t.get("result"), {"id"}) if i in items}
+        else:
+            # An item made since can't be what it was about.
+            found = {i for i in unstamped(items, trace) if items[i][1] <= lines[-1].created_at}
+        kept_from_it = {i for t in stamps for i in t.get("hidden", ())}
+        about = (named | found) - kept_from_it
         named |= about
         if about or marks & {t.get("tool") for t in trace}:
             turns.append(lines)
-    return turns
+    return turns, named
 
 
 # While locked, withhold a turn run with the vault open too, even with nothing to name.
@@ -408,7 +421,7 @@ def withheld_lines(session, items) -> set:
     "where's my telescope?" doesn't contain the full name the answer's trace does."""
     if items is None:
         return set()
-    turns = _vault_turns(session.messages, items, _mentioned, _WITHHELD_MARKS)
+    turns, _ = _vault_turns(session.messages, items, _any_item, _WITHHELD_MARKS)
     return {m.id for lines in turns for m in lines}
 
 
@@ -429,7 +442,7 @@ def chat_title(session, items) -> str:
         return session.title
     first = _first_turn(session)
     if (_titled_after(first, session.title)
-            and not _vault_turns(first, items, _mentioned, _WITHHELD_MARKS)):
+            and not _vault_turns(first, items, _any_item, _WITHHELD_MARKS)[0]):
         return session.title
     return WITHHELD
 
@@ -438,23 +451,25 @@ def seal_chat(gid) -> None:
     """Overwrite, for good, the turns that looked up a hidden item or tried a passphrase,
     and the ones that followed them. The reset calls this before deleting the hidden
     items: withholding is keyed on those rows, so these would otherwise come back readable
-    to the person the reset just refused. The other turns stay, stamps removed: with the
-    vault gone there is nothing left to withhold them for."""
+    to the person the reset just refused. The other turns stay, with nothing left to
+    withhold them for: a stamped one is then as if it had run locked with nothing hidden."""
     # A name a visible item shares can't say which of them a tool returned, so its id must.
     shared = {n.strip().casefold() for (n,) in db.session.query(Item.name)
               .filter(Item.group_id == gid, Item.hidden.is_(False))}
-    items = {i: ("" if name in shared else name, pattern)
-             for i, (name, pattern) in hidden_terms(gid).items()}
+    items = {i: ("" if name in shared else name, made)
+             for i, (name, made) in hidden_terms(gid).items()}
     for session in db.session.query(ChatSession).filter_by(group_id=gid):
         first = _first_turn(session)
         titled = _titled_after(first, session.title)
-        turns = _vault_turns(session.messages, items, _looked_up, {_PHRASE_TOOL})
+        turns, _ = _vault_turns(session.messages, items, _looked_up, {_PHRASE_TOOL})
         sealed = {m.id for lines in turns for m in lines}
         for m in session.messages:
+            trace = json.loads(m.tool_trace) if m.tool_trace else []
             if m.id in sealed:
                 m.content, m.tool_trace = WITHHELD, ""
-            elif m.tool_trace:
-                m.tool_trace = json.dumps(served_trace(json.loads(m.tool_trace)))
+            elif len(served_trace(trace)) != len(trace):
+                m.tool_trace = json.dumps([*served_trace(trace),
+                                           {"tool": _LOCKED_TURN, "hidden": []}])
         if not titled or first[0].id in sealed:
             session.title = WITHHELD
 

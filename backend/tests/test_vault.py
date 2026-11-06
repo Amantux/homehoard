@@ -1677,49 +1677,86 @@ def test_a_chat_about_an_item_is_withheld_once_it_is_hidden_and_the_rest_stays(
     assert session["title"] == "where is my hammer?"
 
 
-def test_a_name_is_recognised_however_a_chat_line_spells_it(auth_client, app, gid):
-    """A stored trace is JSON, which escapes quotes and non-ASCII, and a person's or a
-    model's capitals aren't the item's."""
-    name = 'Café "Noir" Telescope'
-    _secret(auth_client, app, name)
-    trace = json.dumps([{"tool": "get_item", "args": {}, "result": {"name": name}}])
-    assert "Caf\\u00e9" in trace and '\\"Noir' in trace
+def _old_chat(app, gid, *turns, title="hello"):
+    """A chat from before turns were stamped. Each turn is (question, answer, its trace)."""
     with app.app_context():
-        session = ChatSession(title="chat", group_id=gid)
+        session = ChatSession(title=title, group_id=gid)
         db.session.add(session)
         db.session.flush()
-        db.session.add_all(ChatMessage(role=role, content=text, position=i, session_id=session.id,
-                                       tool_trace=stored)
-                           for i, (role, text, stored) in enumerate((
-                               ("user", "hello", ""), ("assistant", "hi", ""),
-                               ("user", 'where is my CAFÉ "NOIR" TELESCOPE?', ""),
-                               ("assistant", "in the shed", ""),
-                               ("user", "and that one?", ""), ("assistant", "the attic", trace))))
+        for i, (question, answer, trace) in enumerate(turns):
+            db.session.add_all([
+                ChatMessage(role="user", content=question, position=2 * i, session_id=session.id),
+                ChatMessage(role="assistant", content=answer, position=2 * i + 1,
+                            session_id=session.id, tool_trace=json.dumps(trace) if trace else "")])
         db.session.commit()
-        sid = session.id
+        return session.id
 
+
+def _age(app, item, days=1):
+    """So a chat saved after it was made in this test isn't what's newer."""
+    with app.app_context():
+        row = db.session.get(Item, item["id"])
+        row.created_at = row.created_at - timedelta(days=days)
+        db.session.commit()
+
+
+def test_a_chat_from_before_stamps_is_withheld_whole_while_anything_is_hidden(auth_client, app, gid):
+    """It can't say whether it ran with the vault open, and nothing in it need name what it
+    is about: "it's behind the panel", or the name the item had before it was renamed. So it
+    all waits for an unlock, and its words alone decide nothing, so nothing is confirmed."""
+    secret = _secret(auth_client, app)
+    _age(app, secret)
+    sid = _old_chat(app, gid, ("hello", "hi", None),
+                    ("where's the old spyglass?", "It's behind the panel.",
+                     [{"tool": "where_is", "args": {}, "result": {"name": "Old Spyglass"}}]))
+    other = _old_chat(app, gid, ("my grocery list please", "Eggs.", None), title="my grocery")
+
+    for chat in (sid, other):
+        session = auth_client.get(f"/api/v1/chat/sessions/{chat}").get_json()
+        assert {m["content"] for m in session["messages"]} == {vault.WITHHELD}
+        assert session["title"] == vault.WITHHELD
+        assert {m["toolTrace"] == [] for m in session["messages"]} == {True}
+    assert {s["title"] for s in auth_client.get("/api/v1/chat/sessions").get_json()["items"]} == {
+        vault.WITHHELD}
+
+    _unlock(auth_client)
     lines = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]
+    assert [m["content"] for m in lines] == ["hello", "hi", "where's the old spyglass?",
+                                             "It's behind the panel."], "nothing was lost"
 
-    assert [m["content"] for m in lines] == ["hello", "hi", *[vault.WITHHELD] * 4]
+
+def test_a_chat_from_before_stamps_reads_on_when_nothing_older_is_hidden(auth_client, app, gid):
+    """With nothing hidden there is nothing to withhold, and what is made later can't be what
+    it was about."""
+    sid = _old_chat(app, gid, ("hello", "hi", None))
+    assert auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["title"] == "hello"
+
+    _secret(auth_client, app)
+
+    session = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
+    assert session["title"] == "hello"
+    assert [m["content"] for m in session["messages"]] == ["hello", "hi"]
 
 
-def test_a_chat_line_is_recognised_by_id_after_the_item_is_renamed(auth_client, app, gid):
-    """The trace keeps the name the item had. Its id is what still ties the line to it."""
-    secret = _secret(auth_client, app, "Vault Telescope")
-    trace = json.dumps([{"tool": "get_item", "args": {},
-                         "result": {"id": secret["id"], "name": "Old Spyglass"}}])
-    with app.app_context():
-        session = ChatSession(title="chat", group_id=gid)
-        db.session.add(session)
-        db.session.flush()
-        db.session.add(ChatMessage(role="assistant", content="Your Old Spyglass.", position=1,
-                                   session_id=session.id, tool_trace=trace))
-        db.session.commit()
-        sid = session.id
+@pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
+def test_a_chat_is_known_by_the_id_after_the_item_is_renamed(path, auth_client, app, monkeypatch):
+    """Renaming something before hiding it is what a careful person does. The turn keeps the
+    old name, so only the id in the tool's result still ties it to the item."""
+    bank = auth_client.post("/api/v1/locations", json={"name": "Bank box 12"}).get_json()
+    ring = _item(auth_client, "Engagement Ring", locationId=bank["id"])
+    member = _member(auth_client, app)
+    script = _Scripted(("where_is", {"name_or_id": "Engagement Ring"}),
+                       "The Engagement Ring is in Bank box 12.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    sid = _say(auth_client, path, "where's the ring?")
 
-    body = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
+    auth_client.patch(f"/api/v1/items/{ring['id']}", json={"name": "Item 7", "hidden": True})
 
-    assert "Old Spyglass" not in body
+    for c in (auth_client, member):
+        body = c.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
+        assert "Ring" not in body and "ring" not in body and "Bank box" not in body, body
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert "Ring" not in json.dumps(_stored_lines(app, sid)), "the reset left it in the database"
 
 
 def test_a_chat_titled_after_a_hidden_item_is_not_listed_under_that_title(auth_client, app, gid):
@@ -1951,47 +1988,41 @@ def test_a_turn_about_an_item_hides_along_with_what_followed_it(auth_client, app
         "unlocking should bring it all back"
 
 
-@pytest.mark.parametrize("hidden_name, line", [
-    ("TV", "this activity is on the list"),
-    ("Ring", "during the spring cleaning"),
-    ("a", "banana bread"),
-])
-def test_a_name_is_only_recognised_as_whole_words(hidden_name, line, auth_client, app, gid):
-    """A substring match took any line that happened to contain the letters."""
-    _secret(auth_client, app, hidden_name)
-    with app.app_context():
-        session = ChatSession(title=line, group_id=gid)
-        db.session.add(session)
-        db.session.flush()
-        db.session.add_all([
-            ChatMessage(role="user", content=line, position=0, session_id=session.id),
-            ChatMessage(role="assistant", content="Noted.", position=1, session_id=session.id),
-            ChatMessage(role="user", content=f"where is my {hidden_name}?", position=2,
-                        session_id=session.id),
-            ChatMessage(role="assistant", content="Noted.", position=3, session_id=session.id)])
-        db.session.commit()
-        sid = session.id
+def test_a_guess_is_not_confirmed_by_what_is_hidden_later(auth_client, app, monkeypatch):
+    """Typing a guess before the item exists, or before it takes that name, then watching
+    the line turn into the placeholder once the count of hidden items goes up, would tell
+    exactly which guess was right. The controls are what give it away, so they're all here."""
+    box = _item(auth_client, "Plain Box")
+    member = _member(auth_client, app)
+    script = _Scripted(*["ok"] * 8, ("where_is", {"name_or_id": "Pearl Earrings"}), "None of those.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    guesses = {g: _say(member, "/chat", f"do we own a {g}?") for g in (
+        "Nintendo Switch", "Silver Spoon", "Gold Watch", "Bronze Bell")}
+    by_tool = _say(member, "/chat", "do we own Pearl Earrings?")
 
-    session = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
+    def seen():
+        titles = {s["id"]: s["title"] for s in member.get("/api/v1/chat/sessions").get_json()["items"]}
+        return {sid: (titles[sid], [m["content"] for m in member.get(
+            f"/api/v1/chat/sessions/{sid}").get_json()["messages"]])
+                for sid in [*guesses.values(), by_tool]}
 
-    assert session["title"] == line
-    assert [m["content"] for m in session["messages"]] == [line, "Noted.", *[vault.WITHHELD] * 2]
+    before = seen()
+    assert auth_client.post("/api/v1/items", json={"name": "Nintendo Switch", "hidden": True}).status_code == 201
+    assert auth_client.post("/api/v1/items", json={"name": "Pearl Earrings", "hidden": True}).status_code == 201
+    auth_client.patch(f"/api/v1/items/{box['id']}", json={"name": "Silver Spoon", "hidden": True})
+
+    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 3
+    assert seen() == before
 
 
-def test_a_blank_named_hidden_item_withholds_nothing(auth_client, app, gid):
-    """The API takes a blank name, and an empty pattern would match every line."""
-    _secret(auth_client, app, "  ")
-    with app.app_context():
-        session = ChatSession(title="hello", group_id=gid)
-        db.session.add(session)
-        db.session.flush()
-        db.session.add(ChatMessage(role="user", content="hello", position=0, session_id=session.id,
-                                   tool_trace=json.dumps([{"tool": "x", "result": {"to": ""}}])))
-        db.session.commit()
-        sid = session.id
+def test_a_blank_named_hidden_item_seals_nothing(auth_client, app, gid):
+    """The API takes a blank name, and an empty one would match every empty field."""
+    secret = _secret(auth_client, app, "  ")
+    _age(app, secret)
+    sid = _old_chat(app, gid, ("hello", "hi", [{"tool": "get_item", "result": {"name": ""}}]))
 
-    assert auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"][0]["content"] == "hello"
     auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+
     assert _stored_lines(app, sid)[1][0][0] == "hello"
 
 
@@ -2047,10 +2078,10 @@ def test_reset_overwrites_what_followed_a_lookup_and_any_passphrase_attempt(auth
     ("Telescope", ("where is my mount?", "The Telescope Mount is in the shed.")),
     ("Telescope", ("I was given a Telescope once", "How nice.")),
 ])
-def test_reset_keeps_a_chat_that_only_mentions_a_hidden_name(hidden_name, turn, auth_client, app,
-                                                             monkeypatch):
-    """Overwriting can't be undone, and a mention proves nothing, so this takes a tool having
-    returned the item. It stays withheld until then: a false alarm there costs nothing."""
+def test_a_chat_that_only_mentions_a_hidden_name_stays(hidden_name, turn, auth_client, app,
+                                                       monkeypatch):
+    """A mention proves nothing, and judging by one would confirm a guess. Only a tool having
+    returned the item counts, so it reads as written, and a reset can't overwrite it."""
     _item(auth_client, "Telescope Mount")
     secret = _item(auth_client, hidden_name)
     question, answer = turn
@@ -2061,23 +2092,116 @@ def test_reset_keeps_a_chat_that_only_mentions_a_hidden_name(hidden_name, turn, 
     _hide(app, secret["id"])
 
     locked = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
-    assert [m["content"] for m in locked["messages"]] == [vault.WITHHELD] * 2
+    assert [m["content"] for m in locked["messages"]] == [question, answer]
 
     assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
 
     title, lines = _stored_lines(app, sid)
     assert title == question and [line for line, _ in lines] == [question, answer]
-    body = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
-    assert [m["content"] for m in body["messages"]] == [question, answer]
 
 
-def test_reset_keeps_a_chat_about_a_visible_item_of_the_same_name(auth_client, app, monkeypatch):
-    """This tool answers with a name and no id, so that name can't say which one it meant."""
-    _item(auth_client, "Drill")
-    twin = _item(auth_client, "Drill")
-    script = _Scripted(("where_is", {"name_or_id": "Drill"}), "In the shed.")
+def _reset_world(auth_client, app):
+    """Items hidden only after the chats, looked up by nobody, named after what the chats did
+    look up: a place, a label, a maker, and the words every search row carries."""
+    safe = auth_client.post("/api/v1/locations", json={"name": "Safe"}).get_json()
+    auth_client.post("/api/v1/labels", json={"name": "Jewelry"})
+    _item(auth_client, "Cordless Drill", manufacturer="Apple", locationId=safe["id"])
+    return ("Safe", "Jewelry", "Apple", "item", "name", "Cordless")
+
+
+@pytest.mark.parametrize("call", [
+    ("list_locations", {}), ("list_labels", {}), ("get_item", {"name_or_id": "Cordless Drill"}),
+    ("search_items", {"query": "drill"}),
+])
+def test_reset_keeps_a_chat_that_never_returned_a_hidden_item(call, auth_client, app, monkeypatch):
+    """A hidden item named Safe has nothing to do with a location named Safe, and a reset
+    can't be undone. It took this chat's every line, for an item it had never seen."""
+    names = _reset_world(auth_client, app)
+    script = _Scripted(call, "Here you are.", "They're yellow.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
-    sid = _say(auth_client, "/chat", "where is the drill?")
+    sid = _say(auth_client, "/chat", "show me")
+    _say(auth_client, "/chat", "what colour are bananas?", sid)
+    for name in names:
+        _secret(auth_client, app, name)
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    title, lines = _stored_lines(app, sid)
+    assert title == "show me"
+    assert [line for line, _ in lines] == ["show me", "Here you are.",
+                                           "what colour are bananas?", "They're yellow."]
+
+
+# What the tools returned before they said which item by id, and what still reads like one.
+_OLD_RESULTS = {
+    "a location": ("list_locations", [{"id": "l1", "name": "Safe"}]),
+    "a label": ("list_labels", [{"id": "l2", "name": "Jewelry"}]),
+    "a maker": ("get_item", {"id": "i1", "name": "Cordless Drill", "manufacturer": "Apple",
+                             "labels": ["Jewelry"], "placements": [{"location": "Safe"}]}),
+    "a search": ("search_items", [{"type": "item", "id": "i1", "name": "Cordless Drill",
+                                   "matchedOn": "name", "where": "Safe"}]),
+    "a person": ("check_out_item", {"ok": True, "checkedOut": "Cordless Drill", "to": "Apple"}),
+}
+
+
+@pytest.mark.parametrize("what", sorted(_OLD_RESULTS))
+def test_reset_keeps_an_old_chat_for_a_word_that_only_reads_like_a_hidden_item(
+        what, auth_client, app, gid):
+    tool, result = _OLD_RESULTS[what]
+    for name in ("Safe", "Jewelry", "Apple", "item", "name"):
+        _age(app, _secret(auth_client, app, name))
+    sid = _old_chat(app, gid, ("show me", "Here.", [{"tool": tool, "args": {}, "result": result}]),
+                    title="show me")
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == ["show me", "Here."]
+
+
+@pytest.mark.parametrize("stored, result", [
+    ("Engagement Ring", {"name": "Engagement Ring"}),
+    ("Engagement Ring ", {"name": "Engagement Ring "}),     # stored as typed
+    ("Engagement Ring", {"hidden": "engagement ring"}),
+    ("Engagement Ring", {"ok": True, "checkedOut": "Engagement Ring"}),
+    ("Engagement Ring", {"needsConfirmation": True, "source": {"name": "Engagement Ring"}}),
+])
+def test_reset_overwrites_an_old_lookup_by_its_name(stored, result, auth_client, app, gid):
+    """Those tools said a name and no id, so that is all there is to go on."""
+    _age(app, _secret(auth_client, app, stored))
+    sid = _old_chat(app, gid, ("where's the ring?", "In Bank box 12.",
+                               [{"tool": "where_is", "args": {}, "result": result}]))
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    assert "Bank box" not in json.dumps(_stored_lines(app, sid))
+
+
+def test_reset_keeps_an_old_lookup_of_something_else_of_that_name(auth_client, app, gid):
+    """Made after the chat, it can't be what the chat looked up."""
+    sid = _old_chat(app, gid, ("where's the ring?", "In the shed.",
+                               [{"tool": "where_is", "args": {}, "result": {"name": "Ring"}}]))
+    _secret(auth_client, app, "Ring")
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == ["where's the ring?", "In the shed."]
+
+
+@pytest.mark.parametrize("path", ["stamped", "old"])
+def test_reset_keeps_a_chat_about_a_visible_item_of_the_same_name(path, auth_client, app, gid,
+                                                                  monkeypatch):
+    """A stamped turn has the id to tell them apart. An old one had only the name, which
+    can't say which of them it meant, and that can't justify overwriting it."""
+    drill = _item(auth_client, "Drill")
+    twin = _item(auth_client, "Drill")
+    _age(app, twin)
+    if path == "stamped":
+        script = _Scripted(("where_is", {"name_or_id": drill["id"]}), "In the shed.")
+        monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+        sid = _say(auth_client, "/chat", "where is the drill?")
+    else:
+        sid = _old_chat(app, gid, ("where is the drill?", "In the shed.",
+                                   [{"tool": "where_is", "args": {}, "result": {"name": "Drill"}}]))
     _hide(app, twin["id"])
 
     assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
@@ -2181,7 +2305,9 @@ def test_listing_chats_reads_only_each_first_turn_in_one_query(auth_client, app,
                 db.session.flush()
                 db.session.add_all(
                     ChatMessage(role="user" if p % 2 == 0 else "assistant", position=p,
-                                content=f"chat {i}", session_id=session.id) for p in range(20))
+                                content=f"chat {i}", session_id=session.id,
+                                tool_trace=json.dumps([{"tool": "vault_locked", "hidden": []}]))
+                    for p in range(20))
             db.session.commit()
 
     def queries():
@@ -2206,6 +2332,29 @@ def test_listing_chats_reads_only_each_first_turn_in_one_query(auth_client, app,
     assert len(many) == len(few), f"{len(few)} queries became {len(many)}"
     assert len(listed) == 31 and vault.WITHHELD not in {s["title"] for s in listed}
     assert sum("chat_messages.position < " in q for q in many) == 1
+
+
+def test_a_stamp_lists_only_what_the_chat_had_already_named(auth_client, app, gid, monkeypatch):
+    """Listing everything hidden made each locked turn's row as big as the vault: 38 KB at a
+    thousand items, read back and parsed for every line of every chat. It only needs what
+    could otherwise follow the chat into this turn."""
+    secret = _item(auth_client, "Secret Telescope")
+    for i in range(5):
+        _secret(auth_client, app, f"Other Secret {i}")
+    script = _Scripted(("get_item", {"name_or_id": "Secret Telescope"}), "In the attic.", "Hm.", "Hm.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    sid = _say(auth_client, "/chat", "where is it?")
+    _hide(app, secret["id"])
+    _say(auth_client, "/chat", "and now?", sid)
+    fresh = _say(auth_client, "/chat", "a new chat")
+
+    def stamp(chat):
+        return json.loads(_stored_lines(app, chat)[1][-1][1])[-1]
+
+    assert stamp(sid) == {"tool": "vault_locked", "hidden": [secret["id"]]}
+    assert stamp(fresh) == {"tool": "vault_locked", "hidden": []}
+    assert [m["content"] for m in auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]] == [
+        vault.WITHHELD, vault.WITHHELD, "and now?", "Hm."]
 
 
 # ---- QR tags: a window onto the item -----------------------------------------

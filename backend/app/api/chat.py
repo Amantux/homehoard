@@ -113,7 +113,7 @@ def _vault_phrase_turn(session, phrase: str) -> str:
     assistant-style reply."""
     group = current_group()
     session.awaiting_vault_phrase = False
-    stamp = vault.turn_stamp(group.id)
+    stamp = vault.turn_stamp(group.id, session.messages)
     if not unlock_attempt_allowed():
         # Same bucket as POST /vault/unlock: no attempt is made once exhausted.
         reply = "Too many passphrase attempts — try again later."
@@ -172,7 +172,7 @@ def chat():
         # sites must keep that contract — never embed raw upstream bodies.
         return jsonify({"error": str(exc)}), 503
 
-    stamp = vault.turn_stamp(gid)
+    stamp = vault.turn_stamp(gid, session.messages if session else ())
     if session is None:
         session = ChatSession(title=message[:60] or "New chat", group_id=gid)
         db.session.add(session)
@@ -259,7 +259,7 @@ def chat_stream():
         # sites must keep that contract — never embed raw upstream bodies.
         return jsonify({"error": str(exc)}), 503
     history = _history(existing) if existing is not None else []
-    stamp = vault.turn_stamp(gid)
+    stamp = vault.turn_stamp(gid, existing.messages if existing is not None else ())
 
     def generate():
         if existing is not None:
