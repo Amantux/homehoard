@@ -51,10 +51,18 @@
   count and overdue lends leave them out too, even while you are unlocked (the
   Restock and Checkouts pages still list them). Looking up a hidden item by its id
   no longer finds it while the vault is locked.
+- **The vault can now be unlocked through Home Assistant.** Behind Ingress, and
+  with `disable_auth` on, the right passphrase was refused as incorrect, on the
+  vault screen and through the assistant, so a reset that deletes the hidden items
+  was the only way to get one back. Through Home Assistant an unlock belongs to
+  your HA user: your phone and laptop share it, and another HA user stays locked.
+  With `disable_auth` on and no Home Assistant identity (the app's port reached
+  directly, or any MCP client), there is one shared local user, so one unlock opens
+  the vault for everyone reaching it until someone locks it or 12 hours pass.
 - **A locked vault now hides everything** — including the hidden-items list,
   placement suggestions and the assistant's by-id lookups. Unlocking is per
-  session and per household, so an unlock through Home Assistant or MCP never
-  opens another caller's vault. Passphrase guesses are limited per person as
+  household and per sign-in or API key, so one key's unlock never opens another
+  caller's vault. Passphrase guesses are limited per person as
   well as per session, whether typed on the vault screen or into the
   assistant. Hidden items no longer show up in asset-tag lookups or in
   overdue-checkout notifications.

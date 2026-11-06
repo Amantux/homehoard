@@ -244,3 +244,22 @@ def test_unlock_user_bucket_is_shared_across_logins(limited_client):
     assert [unlock(tok_b) for _ in range(5)] == [403] * 5
     # B's credential bucket has 5 left; only the user bucket can refuse this.
     assert unlock(tok_b, "right") == 429
+
+
+def test_unlock_guesses_behind_ingress_are_limited(limited_client):
+    """No credential to key a bucket on here, and the right phrase now works, so this is
+    an oracle like any other. The user's own bucket and the Supervisor's address both
+    count, so a second HA user shares the limit, as DOCS says."""
+    def unlock(who, phrase):
+        return limited_client.post("/api/v1/vault/unlock", json={"phrase": phrase},
+                                   environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+                                   headers={"X-Remote-User-Id": who})
+
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+                               environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+                               headers={"X-Remote-User-Id": "alice"}).status_code == 200
+    for _ in range(10):
+        assert unlock("alice", "wrong").status_code == 403
+
+    assert unlock("alice", "right").status_code == 429
+    assert unlock("bob", "right").status_code == 429

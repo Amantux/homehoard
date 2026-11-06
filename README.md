@@ -395,11 +395,12 @@ in a total, and fetching it by id returns `404`, because "this exists but is
 hidden" would itself give it away.
 
 Notifications are stricter still: a warranty or maintenance alert **never** names
-a hidden item, even while you're unlocked. An unlock is one browser tab for a few
-hours; a notification sitting on a phone is permanent and visible to whoever
-picks it up. Home Assistant's sensors, which keep history, never name a hidden item
-either. Their totals and counts do follow the integration's own token, so they include
-hidden items while that token is unlocked (an MCP client on the HA network shares it).
+a hidden item, even while you're unlocked. An unlock lasts a few hours; a
+notification sitting on a phone is permanent and visible to whoever picks it up.
+Home Assistant's sensors, which keep history, never name a hidden item either.
+Their totals and counts do follow the integration's own token, so they include hidden
+items while that token is unlocked (with `disable_auth` off, an MCP client on the HA
+network shares it).
 
 ### Using it
 
@@ -411,9 +412,18 @@ hidden items while that token is unlocked (an MCP client on the HA network share
 | Lock again | click **🔓 Hidden shown — lock** | "lock my items" |
 | See what's hidden | Items → `?onlyHidden=true` | "what's hidden?" |
 
-Unlocking applies to **that session only** — your phone stays locked when you
-unlock on a laptop, and an API token never inherits your unlock. It re-locks when
-you log out, and after 12 hours idle.
+How far an unlock reaches depends on how you got in. An API token never inherits one:
+
+- **Signed in with a password:** that session only. Your phone stays locked when you
+  unlock on a laptop.
+- **Through Home Assistant:** your HA user. Your phone and laptop share one unlock, and
+  another HA user stays locked until they give the phrase themselves.
+- **In open mode (`disable_auth`) with no Home Assistant identity:** everyone. Anyone
+  reaching the app's port directly, and with `disable_auth` on every MCP client, is one
+  shared local user, so one unlock opens the vault for all of them.
+
+It re-locks when you lock it, when you log out, and 12 hours after you unlocked it,
+whatever you do in between.
 
 ### Forgot the passphrase — the reset
 
@@ -587,7 +597,7 @@ Vault (hidden items):
 |---|---|---|
 | GET | `/vault/status` | `{configured, locked, hiddenCount}` — a count, never contents |
 | POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`); owner-only |
-| POST | `/vault/unlock` | `{phrase}` → unlocks **this session**; 403 wrong, 409 if none set |
+| POST | `/vault/unlock` | `{phrase}` → unlocks **this session** (see [Using it](#using-it)); 403 wrong, 409 if none set |
 | POST | `/vault/lock` | Re-hide immediately |
 | POST | `/vault/reset` | Preview; with `{"confirm": true}`, exactly that, **deletes every hidden item** and clears the passphrase. Owner-only |
 

@@ -18,13 +18,15 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
-from flask import request
+from flask import g, request
 from sqlalchemy import event, select
 from werkzeug.datastructures import ImmutableMultiDict
 
 from app.extensions import db
 from app.integration_token import ensure_integration_token
-from app.models import AiSuggestion, ChatMessage, ChatSession, Document, Item, Job, QrTag
+from app.models import (
+    AiSuggestion, ChatMessage, ChatSession, Document, Item, Job, QrTag, VaultUnlock,
+)
 from app.services import vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
 
@@ -859,10 +861,10 @@ def _api_key_client(kind, auth_client, app):
                              **({"scope": "rest"} if "rest" in kind else {})))
 
 
-def _ingress_client(app):
+def _ingress_client(app, ha_id="ha-1"):
     """The Supervisor's peer and identity headers: how the add-on's own UI signs in."""
     return _client(app, environ={"REMOTE_ADDR": "172.30.32.2"},
-                   headers={"X-Remote-User-Id": "ha-1", "X-Remote-User-Name": "HA"})
+                   headers={"X-Remote-User-Id": ha_id, "X-Remote-User-Name": "HA"})
 
 
 @pytest.mark.parametrize("kind", _API_KEYS)
@@ -2564,3 +2566,257 @@ def test_reset_also_closes_any_open_unlock(auth_client, app):
     auth_client.post("/api/v1/vault/reset", json={"confirm": True})
 
     assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is True
+
+
+# ---- no Authorization header: a browser behind ingress, or open mode -----------------
+# The add-on's default install. There was no credential to fingerprint, so the right phrase
+# was refused as an incorrect one, and a reset that destroys the items was the only way out.
+
+@pytest.fixture(params=["open mode", "auth on"])
+def ingress_app(request):
+    """The two ways the add-on runs behind ingress."""
+    return request.getfixturevalue("noauth_app" if request.param == "open mode" else "app")
+
+
+def _ingress_vault(app):
+    """An HA user who owns the household, with a passphrase set and an item hidden."""
+    alice = _ingress_client(app, "alice")
+    assert alice.get("/api/v1/me").get_json()["isOwner"] is True
+    _set_phrase(alice)
+    return alice, _secret(alice, app)
+
+
+def _open(c):
+    r = c.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+
+
+def _reads(c, item) -> bool:
+    """Can this client read the hidden item? The item, the list and the lock state agree."""
+    status = c.get(f"/api/v1/items/{item['id']}").status_code
+    listed = item["name"] in c.get("/api/v1/items").get_data(as_text=True)
+    locked = c.get("/api/v1/vault/status").get_json()["locked"]
+    assert (status, listed, locked) in ((200, True, False), (404, False, True)), \
+        (status, listed, locked)
+    return status == 200
+
+
+def test_the_right_phrase_unlocks_behind_ingress(ingress_app):
+    alice, item = _ingress_vault(ingress_app)
+    assert not _reads(alice, item)
+
+    assert alice.post("/api/v1/vault/unlock", json={"phrase": "guess"}).status_code == 403
+    assert not _reads(alice, item)
+    _open(alice)
+
+    assert _reads(alice, item)
+    listed = alice.get("/api/v1/items?onlyHidden=true").get_json()["items"]
+    assert [i["name"] for i in listed] == ["Secret Telescope"]
+
+
+def test_an_ingress_unlock_belongs_to_that_ha_user(ingress_app):
+    """Their other device shares it. Another HA user has to give the phrase themselves, and
+    closing one leaves the other's open."""
+    alice, item = _ingress_vault(ingress_app)
+    bob = _ingress_client(ingress_app, "bob")
+    _open(alice)
+
+    assert _reads(_ingress_client(ingress_app, "alice"), item), "alice's other device"
+    assert not _reads(bob, item), "another HA user inherited an unlock"
+
+    _open(bob)
+    assert _reads(bob, item)
+    assert alice.post("/api/v1/vault/lock", json={}).status_code == 200
+    assert not _reads(alice, item)
+    assert _reads(bob, item), "locking closed another HA user's unlock"
+
+
+def test_a_forged_ha_identity_gets_nothing_from_that_users_unlock(ingress_app):
+    """Only the Supervisor's peer can name an HA user: from anywhere else the same headers
+    are the shared local user in open mode, and nobody with auth on. Either way, not her."""
+    alice, item = _ingress_vault(ingress_app)
+    _open(alice)
+    forged = _client(ingress_app, environ={"REMOTE_ADDR": "203.0.113.9"},
+                     headers={"X-Remote-User-Id": "alice", "X-Remote-User-Name": "HA",
+                              "X-Forwarded-For": "172.30.32.2"})
+
+    open_mode = ingress_app.config["DISABLE_AUTH"]
+    assert forged.get(f"/api/v1/items/{item['id']}").status_code == (404 if open_mode else 401)
+    assert "Secret Telescope" not in forged.get("/api/v1/items").get_data(as_text=True)
+    assert forged.get("/api/v1/me").get_json().get("ha") in (False, None)
+
+    forged.post("/api/v1/vault/lock", json={})
+    assert _reads(alice, item), "a forged identity closed her unlock"
+
+
+@pytest.mark.parametrize("path", ["/vault/lock", "/users/logout"])
+def test_locking_or_logging_out_closes_an_ingress_unlock(path, ingress_app):
+    alice, item = _ingress_vault(ingress_app)
+    _open(alice)
+    assert _reads(alice, item)
+
+    assert alice.post(f"/api/v1{path}", json={}).status_code == 200
+
+    assert not _reads(alice, item)
+    with ingress_app.app_context():
+        assert db.session.query(VaultUnlock).count() == 0
+
+
+def test_a_hidden_items_photos_load_after_an_ingress_unlock(ingress_app):
+    """An <img> can't send a header, and behind ingress it doesn't need to: the Supervisor
+    names the user on that request as on any other."""
+    alice = _ingress_client(ingress_app, "alice")
+    item = _item(alice, "Secret Telescope")
+    doc = _upload(alice, f"/api/v1/items/{item['id']}/attachments", "secret.png", _png(),
+                  type="photo", name="secret.png")["attachments"][-1]["document"]["id"]
+    _set_phrase(alice)
+    _hide(ingress_app, item["id"])
+    photo, thumb = f"/api/v1/documents/{doc}", f"/api/v1/documents/{doc}?thumb=1"
+    assert alice.get(photo).status_code == alice.get(thumb).status_code == 404
+
+    _open(alice)
+
+    assert alice.get(photo).get_data().startswith(b"\x89PNG")
+    assert alice.get(thumb).get_data().startswith(b"\xff\xd8"), "no thumbnail was served"
+    assert _ingress_client(ingress_app, "bob").get(photo).status_code == 404
+    alice.post("/api/v1/vault/lock", json={})
+    assert alice.get(photo).status_code == alice.get(thumb).status_code == 404
+
+
+def test_an_open_mode_unlock_opens_the_vault_for_everyone_on_the_port(noauth_app):
+    """No ingress identity: there is one shared local user, so one unlock is everyone's until
+    someone locks it. DOCS and the README say so plainly."""
+    c = noauth_app.test_client()
+    _set_phrase(c)
+    item = _secret(c, noauth_app)
+    someone_else = noauth_app.test_client()
+    assert not _reads(c, item)
+
+    _open(c)
+
+    assert _reads(c, item)
+    assert _reads(someone_else, item)
+    assert someone_else.post("/api/v1/vault/lock", json={}).status_code == 200
+    assert not _reads(c, item)
+
+
+def test_an_open_mode_unlock_closes_after_twelve_hours(noauth_app):
+    c = noauth_app.test_client()
+    _set_phrase(c)
+    item = _secret(c, noauth_app)
+    _open(c)
+    with noauth_app.app_context():
+        row = db.session.query(VaultUnlock).one()
+        lasts = row.expires_at - vault._now()
+        assert timedelta(hours=11, minutes=59) < lasts <= timedelta(hours=12)
+        row.expires_at = vault._now() - timedelta(minutes=1)
+        db.session.commit()
+
+    assert not _reads(c, item)
+
+
+@pytest.mark.parametrize("bearer", ["not-a-token", "hh_not-a-key", "no-credential:{me}"])
+def test_an_invalid_bearer_beside_a_valid_ingress_identity_is_a_401(bearer, ingress_app):
+    """Never a silent downgrade to the identity beside it, and the value the fingerprint is
+    taken over is no way in either."""
+    alice, item = _ingress_vault(ingress_app)
+    _open(alice)
+    me = alice.get("/api/v1/me").get_json()["id"]
+    c = _client(ingress_app, bearer.format(me=me), environ={"REMOTE_ADDR": "172.30.32.2"},
+                headers={"X-Remote-User-Id": "alice", "X-Remote-User-Name": "HA"})
+
+    for r in (c.get(f"/api/v1/items/{item['id']}"), c.get("/api/v1/items"),
+              c.get("/api/v1/vault/status"), c.post("/api/v1/vault/lock", json={})):
+        assert r.status_code == 401, r.get_data(as_text=True)
+    assert _reads(alice, item)
+
+
+def test_an_ingress_unlock_and_an_api_keys_stay_apart(ingress_app):
+    """The same user, but a key is its own credential: an automation never inherits a
+    person's unlock, nor they its."""
+    alice, item = _ingress_vault(ingress_app)
+    key = _client(ingress_app, alice.post("/api/v1/tokens", json={"name": "bot"}).get_json()["token"])
+
+    _open(alice)
+    assert not _reads(key, item), "an API key inherited an ingress unlock"
+    alice.post("/api/v1/vault/lock", json={})
+
+    _open(key)
+    assert _reads(key, item)
+    assert not _reads(alice, item), "an ingress session inherited an API key's unlock"
+
+
+def test_the_shared_local_users_unlock_does_not_reach_the_integration_token(noauth_app):
+    """The token is bound to that same user: only the fingerprint keeps them apart, and the
+    sensors must not start counting hidden items because someone unlocked at the port."""
+    token = ensure_integration_token(noauth_app)
+    c = noauth_app.test_client()
+    _set_phrase(c)
+    item = _secret(c, noauth_app)
+    integration = _client(noauth_app, token)
+
+    _open(c)
+
+    assert _reads(c, item)
+    assert not _reads(integration, item)
+
+
+def test_with_no_resolved_user_there_is_no_unlock(auth_client, app, gid):
+    """A header-less request that auth has not resolved to anyone: fail closed, and leave
+    nothing behind that a later request could find."""
+    _set_phrase(auth_client)
+    for resolved in ({}, {"_auth_user": None}):
+        with app.test_request_context("/api/v1/items"):
+            g.__dict__.update(resolved)
+            group = vault.group_for(gid)
+            assert vault._fingerprint() is None
+            assert vault.unlock(group, None, "open sesame") is False
+            assert vault.is_unlocked(group) is False
+            assert db.session.query(VaultUnlock).count() == 0
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
+def test_the_assistant_can_unlock_and_lock_behind_ingress(path, ingress_app, monkeypatch):
+    """The two ways a phrase reaches the vault in chat: a tool the model calls, and the turn
+    the server takes for itself once the model has asked."""
+    alice, item = _ingress_vault(ingress_app)
+    bob = _ingress_client(ingress_app, "bob")
+
+    def turns(*script):
+        monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted(*script))
+
+    turns(("unhide_items", {"phrase": "open sesame"}), "Unlocked.")
+    _say(alice, path, "unhide my items")
+    assert _reads(alice, item)
+    assert not _reads(bob, item)
+
+    turns(("lock_items", {}), "Locked.")
+    _say(alice, path, "lock my items")
+    assert not _reads(alice, item)
+
+    turns(("unhide_items", {}), "What's the passphrase?")
+    sid = _say(alice, path, "unhide my items")
+    assert not _reads(alice, item)
+    _say(alice, path, "open sesame", sid)
+    assert _reads(alice, item)
+    assert not _reads(bob, item)
+    assert "open sesame" not in str(_stored_lines(ingress_app, sid))
+
+    # Attributed to her, or logging out would leave it open.
+    assert alice.post("/api/v1/users/logout", json={}).status_code == 200
+    assert not _reads(alice, item)
+
+
+def test_one_ha_users_unlock_opens_no_route_for_another(auth_client, app):
+    """The sweep again, with the vault open for someone else in the household."""
+    app.config["BARCODE_LOOKUP"] = False
+    w = _vault_world(auth_client, app)
+    urls = _sweep_urls_with_params(app, auth_client, w)
+    alice = _ingress_client(app, "alice")
+    _open(alice)
+    assert alice.get(f"/api/v1/items/{w.secret}").status_code == 200
+
+    locked = _walk(_ingress_client(app, "bob"), urls)
+
+    leaks = sorted(url for (_, url), (_, body) in locked.items() if MARK.encode() in body)
+    assert leaks == [], f"another HA user read the hidden item from: {leaks}"

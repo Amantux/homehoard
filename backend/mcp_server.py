@@ -477,7 +477,8 @@ def unhide_items(phrase: str = "") -> str:
 
     Requires the household passphrase. If the user has not supplied one, ASK for
     it — do not guess, and do not retry a rejected phrase with variations.
-    Unlocking applies to this session only.
+    Unlocking applies to this caller's API key only. With the add-on's auth off
+    there is no key, and it opens the vault for every MCP client.
     """
     if not phrase.strip():
         return ("What's the passphrase? Hidden items stay hidden until it's "

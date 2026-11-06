@@ -65,8 +65,12 @@ hidden item's name, even then: their history outlives an unlock.
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
 - **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
 - **Unlock:** click **🔒 N hidden**, or say "unhide my items" and give the
-  phrase. It stays open for that session until you lock it, you log out, or 12
-  hours pass.
+  phrase. It stays open until you lock it, you log out, or 12 hours pass.
+  Through Home Assistant it belongs to your HA user: your phone and laptop share
+  it, and another HA user stays locked until they give the phrase. With
+  `disable_auth` on and no Home Assistant identity (the app's port reached
+  directly, or any MCP client), there is one shared local user, so one unlock
+  opens the vault for everyone reaching it. API keys are never unlocked by it.
 
 **Forgot the passphrase?** There is no recovery — it is stored only as a hash.
 You can reset the vault, which **permanently deletes everything inside it**, with
@@ -377,6 +381,9 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
 - **MCP on the Home Assistant network.** With `enable_mcp` on, the MCP server
   accepts requests from the HA network without a key unless `mcp_require_key`
   is on. Anything that can reach port `7766` inside that network can use it.
+  With `disable_auth` on, every MCP client acts as the one shared local user, so
+  one client's vault unlock opens the vault for the others until someone locks it
+  or 12 hours pass.
 - **MCP browser origins.** A request carrying an `Origin` header (that is, from
   a web page) is accepted only when both the Origin and the `Host` header are
   loopback, `homeassistant.local`, `*.local.hass.io`, or the host of your

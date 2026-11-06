@@ -306,7 +306,7 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
          feature discoverable; showing what they are would defeat it. -->
     <button v-if="vault.hiddenCount || !vault.locked || vault.configured" class="ghost sm"
             :title="!vault.configured ? 'Set a passphrase to start using the vault'
-              : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible in this session'"
+              : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible until you lock them'"
             @click="vault.locked ? unlockVault() : lockVault()">
       {{ !vault.configured ? '🔑 Set vault passphrase'
          : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Hidden shown — lock' }}

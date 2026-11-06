@@ -8,10 +8,18 @@ SILENT — a hidden item that quietly shows up looks exactly like a working app.
    hand. A read path that forgets is the whole feature failing, so the leak test
    enumerates surfaces rather than trusting review.
 
-2. **Unlock is per CREDENTIAL, not per user or per household.** The presented
-   Authorization value is fingerprinted (sha256, via the same `hash_token` used
-   for API tokens), so unlocking in chat does not unlock another device, another
-   member, or a machine token.
+2. **Unlock is per CREDENTIAL, not per household.** The presented Authorization
+   value is fingerprinted (sha256, via the same `hash_token` used for API tokens),
+   so unlocking in chat does not unlock another device, another member, or a
+   machine token.
+
+   A browser behind HA ingress or in open mode presents no credential, so there
+   the fingerprint is of the user auth resolved. Behind ingress that is per HA user:
+   their phone and laptop share an unlock, and a second HA user stays locked. (HA's
+   `ingress_session` cookie does reach us, but the panel replaces it each time it
+   opens, so an unlock tied to it would close whenever you came back.) In open mode
+   with no ingress identity it is the one shared local user, so an unlock opens the
+   vault for everyone reaching that port. With no resolved user there is no unlock.
 
 What this is NOT: encryption. Hidden rows sit in the database in plaintext, so
 anyone with the DB file or a filesystem backup reads them regardless of lock
@@ -72,7 +80,13 @@ def _fingerprint():
     if has_request_context() and getattr(g, "vault_credential", None):
         return g.vault_credential
     raw = _credential()
-    return hash_token(raw) if raw else None
+    if raw:
+        return hash_token(raw)
+    # No header: use who auth resolved, never the X-Remote-User-* headers again, as
+    # _ingress_user is what checks the peer. The colon can't appear in a JWT or an API
+    # key, so this is no real token's hash, and presenting it as a Bearer is a 401.
+    user = getattr(g, "_auth_user", None) if has_request_context() else None
+    return hash_token(f"no-credential:{user.id}") if user else None
 
 
 def configured(group) -> bool:
@@ -215,10 +229,9 @@ def never_hidden(query):
     """Unconditional exclusion — even while unlocked.
 
     For surfaces that OUTLIVE the session and leave the machine: push
-    notifications, emails, webhooks. An unlock is a temporary state of one
-    browser tab; a notification sitting on a phone or in a Slack channel is
-    permanent and visible to whoever picks it up. So the digest never names a
-    hidden item, whatever the sender's lock state."""
+    notifications, emails, webhooks. An unlock is temporary; a notification sitting
+    on a phone or in a Slack channel is permanent and visible to whoever picks it
+    up. So the digest never names a hidden item, whatever the sender's lock state."""
     return query.filter(Item.hidden.is_(False))
 
 
