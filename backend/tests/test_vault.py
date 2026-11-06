@@ -894,6 +894,20 @@ def test_no_api_key_can_take_the_whole_database(kind, auth_client, app, monkeypa
     assert "token" not in refresh.get_json()
 
 
+def test_a_key_cannot_change_the_password_for_a_session(auth_client, app):
+    """It answers with a session, and that session isn't an API key: it could then take
+    what is refused above. Without the password it was an oracle for finding it, and the
+    real owner would have been signed out and locked out."""
+    c = _api_key_client("write key", auth_client, app)
+
+    r = c.put("/api/v1/users/change-password", json={"current": "password", "new": "stolen-password"})
+
+    assert r.status_code == 403, r.get_data(as_text=True)
+    assert "token" not in r.get_json()
+    assert auth_client.post("/api/v1/users/login", json={
+        "username": "t@t.com", "password": "password"}).status_code == 200
+
+
 def _must_not_run(*_a, **_k):
     raise AssertionError("the database was copied")
 

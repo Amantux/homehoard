@@ -232,6 +232,10 @@ def delete_self():
 
 @bp.put("/users/change-password")
 @login_required
+@no_api_key  # it answers with a session, which could do what keys are refused
+# A guess at the password like /users/login, and any session can mint another, so the
+# budget is the person's.
+@limiter.limit("10 per minute;60 per hour", key_func=lambda: f"user:{current_user().id}")
 def change_password():
     data = json_body()
     user = current_user()

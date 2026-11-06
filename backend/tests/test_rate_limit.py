@@ -307,3 +307,26 @@ def test_setting_the_first_passphrase_guesses_nothing(limited_client):
                                    headers=headers).status_code == 409
     assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "first"},
                                headers=headers).status_code == 200
+
+
+# ---- the account password has no other door but /users/login ------------------
+
+def test_guessing_the_password_through_change_password_is_limited(limited_client):
+    """It says whether the current password is right, like /users/login does. Every session
+    can mint a fresh one, so the limit is on the person, not the credential."""
+    import time
+
+    token = _register_and_login(limited_client)
+
+    def guess(tok, current="wrong-one"):
+        return limited_client.put(
+            "/api/v1/users/change-password", json={"current": current, "new": "new-password-1"},
+            headers={"Authorization": f"Bearer {tok}"}).status_code
+
+    assert [guess(token) for _ in range(10)] == [400] * 10
+    assert guess(token) == 429
+    time.sleep(1.1)  # a login in the same second can mint the same JWT
+    fresh = limited_client.post("/api/v1/users/login", json={
+        "username": "v@v.com", "password": "password"}).get_json()["token"].split(" ", 1)[-1]
+    assert fresh != token
+    assert guess(fresh, "password") == 429, "a fresh session got a fresh budget"
