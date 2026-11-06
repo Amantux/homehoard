@@ -23,8 +23,9 @@ _LOGGER = logging.getLogger("homehoard.vault")
 _MAX_PHRASE = 1024
 
 # Passphrase guesses are a guessable-secret oracle, so every surface that takes
-# one (POST /vault/unlock and the assistant's passphrase turn) draws from this
-# ONE shared bucket — a second door with its own (or no) limit defeats it.
+# one (POST /vault/unlock, the current phrase on POST /vault/passphrase and the
+# assistant's passphrase turn) draws from this ONE shared bucket — a second door
+# with its own (or no) limit defeats it.
 _UNLOCK_RATE = "10/minute;60/hour"
 _UNLOCK_LIMIT = limiter.shared_limit(_UNLOCK_RATE, scope="vault-unlock")
 # ...and from a second budget keyed on the AUTHENTICATED user. The credential
@@ -107,6 +108,8 @@ def set_passphrase():
 
     group = current_group()
     if vault.configured(group):
+        if not unlock_attempt_allowed():
+            abort(429)
         current = _phrase(data, "currentPhrase").strip()
         if not vault.check_passphrase(group, current):
             # 403, not 401: a wrong vault phrase is a refused action, not a

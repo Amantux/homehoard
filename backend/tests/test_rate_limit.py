@@ -263,3 +263,47 @@ def test_unlock_guesses_behind_ingress_are_limited(limited_client):
 
     assert unlock("alice", "right").status_code == 429
     assert unlock("bob", "right").status_code == 429
+
+
+# ---- changing the passphrase is a guess at it too ----------------------------
+
+def _key(c, token):
+    """A fresh API key, the cheapest fresh credential there is."""
+    r = c.post("/api/v1/tokens", json={"name": "k"}, headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 201, r.get_data(as_text=True)
+    return r.get_json()["token"]
+
+
+def test_changing_the_passphrase_draws_on_the_guess_budget(limited_client):
+    """It says whether the current phrase is right, so it is a door into the vault like
+    /vault/unlock: right answers it, and re-keys to a phrase of the caller's. Its own limit
+    is per credential, which a fresh key gets round five guesses at a time."""
+    token = _register_and_login(limited_client)
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+                               headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+    def change(key, current):
+        return limited_client.post(
+            "/api/v1/vault/passphrase", json={"phrase": "mine now", "currentPhrase": current},
+            headers={"Authorization": f"Bearer {key}"}).status_code
+
+    answers = [change(k, f"guess-{i}") for k in [_key(limited_client, token) for _ in range(4)]
+               for i in range(5)]
+
+    assert answers[:10] == [403] * 10
+    assert set(answers[10:]) == {429}, answers
+    # The right phrase gets no further, and it is one budget with the vault screen's.
+    assert change(_key(limited_client, token), "right") == 429
+    assert limited_client.post("/api/v1/vault/unlock", json={"phrase": "right"}, headers={
+        "Authorization": f"Bearer {_key(limited_client, token)}"}).status_code == 429
+
+
+def test_setting_the_first_passphrase_guesses_nothing(limited_client):
+    """With none set there is nothing to guess, so there is nothing to draw on."""
+    token = _register_and_login(limited_client)
+    headers = {"Authorization": f"Bearer {token}"}
+    for _ in range(10):
+        assert limited_client.post("/api/v1/vault/unlock", json={"phrase": "x"},
+                                   headers=headers).status_code == 409
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "first"},
+                               headers=headers).status_code == 200
