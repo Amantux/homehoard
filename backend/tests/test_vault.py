@@ -2764,6 +2764,7 @@ def test_another_households_code_is_not_this_ones_business(auth_client, app):
     """A token is unique across every household, so one that was the code said a stranger's
     item held it, hidden or not. Both households can use the same code."""
     _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
+    _tag(auth_client, _item(auth_client, "Visible Holder"), source="external", code="TAG-0001")
     stranger = app.test_client()
     stranger.post("/api/v1/users/register", json={"email": "s@s.com", "password": "password", "name": "S"})
     stranger.environ_base["HTTP_AUTHORIZATION"] = stranger.post(
@@ -2771,8 +2772,10 @@ def test_another_households_code_is_not_this_ones_business(auth_client, app):
     theirs = _item(stranger, "Their Telescope")
 
     assert _link(stranger, theirs, "TAG-4711").status_code == 201
+    assert _link(stranger, theirs, "TAG-0001").status_code == 201
     assert stranger.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-4711"}).status_code == 409
     assert stranger.get("/api/v1/qr-tags/resolve/TAG-4711").get_json()["targetId"] == theirs["id"]
+    assert stranger.get("/api/v1/barcode/TAG-0001").get_json()["targetId"] == theirs["id"]
 
 
 def test_an_old_tag_whose_token_is_its_code_clashes_with_nothing(auth_client, app):
@@ -2782,11 +2785,13 @@ def test_an_old_tag_whose_token_is_its_code_clashes_with_nothing(auth_client, ap
         elsewhere = Group(name="Elsewhere")
         db.session.add(elsewhere)
         db.session.flush()
-        db.session.add(QrTag(kind="location", group_id=elsewhere.id, source="external",
-                             code="OLD-1", token="OLD-1"))
+        for code in ("OLD-1", "OLD-2"):
+            db.session.add(QrTag(kind="location", group_id=elsewhere.id, source="external",
+                                 code=code, token=code))
         db.session.commit()
 
     assert _link(auth_client, mine, "OLD-1").status_code == 201
+    assert auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "OLD-2"}).status_code == 201
 
 
 def test_notifications_never_name_a_hidden_item_even_when_unlocked(auth_client, app):
