@@ -416,11 +416,12 @@ How far an unlock reaches depends on how you got in. An API token never inherits
 
 - **Signed in with a password:** that session only. Your phone stays locked when you
   unlock on a laptop.
-- **Through Home Assistant:** your HA user. Your phone and laptop share one unlock, and
-  another HA user stays locked until they give the phrase themselves.
+- **Through Home Assistant:** your HA user. Your phone and laptop share one unlock,
+  another HA user stays locked until they give the phrase themselves, and signing out of
+  Home Assistant doesn't close it.
 - **In open mode (`disable_auth`) with no Home Assistant identity:** everyone. Anyone
-  reaching the app's port directly, and with `disable_auth` on every MCP client, is one
-  shared local user, so one unlock opens the vault for all of them.
+  reaching the app's port directly, and every MCP client, is one shared local user, so
+  one unlock opens the vault for all of them until someone locks it or 12 hours pass.
 
 It re-locks when you lock it, when you log out, and 12 hours after you unlocked it,
 whatever you do in between.

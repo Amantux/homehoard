@@ -65,12 +65,14 @@ hidden item's name, even then: their history outlives an unlock.
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
 - **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
 - **Unlock:** click **🔒 N hidden**, or say "unhide my items" and give the
-  phrase. It stays open until you lock it, you log out, or 12 hours pass.
+  phrase. It stays open until you lock it or 12 hours pass.
   Through Home Assistant it belongs to your HA user: your phone and laptop share
-  it, and another HA user stays locked until they give the phrase. With
-  `disable_auth` on and no Home Assistant identity (the app's port reached
-  directly, or any MCP client), there is one shared local user, so one unlock
-  opens the vault for everyone reaching it. API keys are never unlocked by it.
+  it, another HA user stays locked until they give the phrase, and signing out of
+  Home Assistant doesn't close it. With `disable_auth` on and no Home Assistant
+  identity (the app's port reached directly, or any MCP client), there is one
+  shared local user, so one unlock opens the vault for everyone reaching it until
+  someone locks it or 12 hours pass. Signed in with a password, it is that session
+  alone, and logging out closes it. An API key never inherits an unlock.
 
 **Forgot the passphrase?** There is no recovery — it is stored only as a hash.
 You can reset the vault, which **permanently deletes everything inside it**, with
@@ -83,12 +85,12 @@ to look.
 
 **What it is not:** encryption. Hidden rows are plaintext in the database, so
 anyone with the database file or a Home Assistant backup can read them whatever the
-lock state, and for a while after a reset, until SQLite reuses the space. **Database → Download full backup** and **Migrate to PostgreSQL** copy them
-too, so while you have hidden items they need the vault unlocked; if you forgot the
-passphrase, a reset deletes the hidden items and both work again. An API key can't use
-either. If you unlock via chat,
-the passphrase reaches your configured LLM provider and stays in chat history —
-unlock from the UI if that matters. What you
+lock state, and for a while after a reset, until SQLite reuses the space.
+**Database → Download full backup** and **Migrate to PostgreSQL** copy them too, so
+while you have hidden items they need the vault unlocked; if you forgot the passphrase,
+a reset deletes the hidden items and both work again. An API key can't use either. If
+you unlock via chat, the passphrase reaches your configured LLM provider and stays in
+chat history — unlock from the UI if that matters. What you
 type into a chat while locked stays readable to the whole household, a hidden
 item's name included: withholding it would confirm a guess.
 
