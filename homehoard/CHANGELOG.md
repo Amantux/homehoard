@@ -9,6 +9,40 @@
   well as per session, whether typed on the vault screen or into the
   assistant. Hidden items no longer show up in asset-tag lookups or in
   overdue-checkout notifications.
+- **Hidden items stay hidden in their QR codes too.** While the vault is
+  locked, a hidden item's QR code no longer appears in the QR list or the label
+  picker, and scanning it finds nothing; before, its name, description, asset
+  id and price could be read there. Making or deleting a QR code on a hidden
+  item is refused until you unlock the vault.
+- **Looking up a hidden item by its id finds nothing while locked, and Home
+  Assistant's lists never carry a hidden item's name**, even from an unlocked
+  session: its sensors and history outlive an unlock. Because the Dashboard reads
+  the same feed, its restock count and overdue lends leave out hidden items even
+  while you are unlocked; the Restock and Checkouts pages still list them.
+- **More of the app now respects a locked vault.** A hidden item's photos, files
+  and videos can't be opened by link. Its custom fields and AI suggestions no
+  longer show, bin, label and location counts and totals leave it out, and it no
+  longer appears as another item's parent or part. Chat history reads as a
+  placeholder wherever it mentioned a hidden item, ran with the vault open or
+  tried a passphrase, and for what followed such a turn before the item was
+  hidden, so the assistant can't be asked to repeat it. What you type while locked
+  comes back as you typed it. Bulk "describe items" no longer sends hidden items'
+  names to web search.
+- **API keys can no longer take the whole database.** The full backup and the
+  Postgres migration now need a signed-in owner, so a read-only key or the Home
+  Assistant integration's token can't carry a locked vault away. Nor can a key be
+  traded for a signed-in session, which also let a read-only key write.
+- **Resetting the vault now removes what it says it does.** A hidden item's files
+  and AI suggestions go with it, and so do the chat turns that looked it up or
+  tried a passphrase, with the rest of those chats up to when it was hidden. Other
+  chats are left alone, and only an exact `{"confirm": true}` performs a reset.
+- **Hiding, unlocking and locking through the assistant no longer end in an
+  error.** The action worked, but the reply and that turn of the chat were lost.
+  Passphrases the assistant tries now count against the same limit as the vault
+  screen.
+- A QR code or barcode that's already taken is now refused the same way whatever
+  holds it, and one that clashes with a generated tag no longer fails with a server
+  error.
 - Expired API keys are refused on every path, including through the MCP
   server.
 - Rate limits are per account rather than per address, so one person can't

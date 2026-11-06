@@ -369,8 +369,9 @@ an item **hidden** removes it from the app until you unlock the vault.
 ### What hidden actually means
 
 While the vault is locked, a hidden item appears in **no** listing, search
-result, resolve, barcode scan, bin/label/location page, report, statistic, price
-total, CSV export, HA sensor or calendar entry, notification, or agent answer.
+result, resolve, barcode or QR scan, bin/label/location page, report, statistic,
+price total, CSV export, photo or file link, AI suggestion, chat history, HA sensor
+or calendar entry, notification, or agent answer.
 Not "greyed out" — absent. Its item count doesn't move, its price doesn't appear
 in a total, and fetching it by id returns `404`, because "this exists but is
 hidden" would itself give it away.
@@ -378,7 +379,9 @@ hidden" would itself give it away.
 Notifications are stricter still: a warranty or maintenance alert **never** names
 a hidden item, even while you're unlocked. An unlock is one browser tab for a few
 hours; a notification sitting on a phone is permanent and visible to whoever
-picks it up.
+picks it up. Home Assistant's sensors, which keep history, never name a hidden item
+either. Their totals and counts do follow the integration's own token, so they include
+hidden items while that token is unlocked (an MCP client on the HA network shares it).
 
 ### Using it
 
@@ -400,7 +403,10 @@ There is no recovery. The passphrase is stored only as a bcrypt hash, so nothing
 in HomeHoard can tell you what it was, and nothing can open the vault without it.
 
 What you *can* do is **reset the vault, which permanently deletes everything in
-it**:
+it**: the hidden items, their files and AI suggestions, and any chat turn that looked
+one up or tried a passphrase, with the rest of that chat up to when it was hidden. A
+chat that only mentions a hidden name stays, as nothing can tell "the Will" from "it
+will rain".
 
 ```bash
 # 1. preview — changes nothing, and reports a COUNT only
@@ -435,11 +441,15 @@ Owner-only, rate-limited, and two-step: the first call always previews.
 This is access control **inside the app**, not encryption:
 
 - Hidden rows sit in the database in **plaintext**. Anyone with the database
-  file, a filesystem backup, or an admin API token can read them regardless of
-  lock state.
+  file or a filesystem backup can read them regardless of lock state, and so can
+  a household owner signed in to the app, through **Database → Download full
+  backup**. An API key can't, whatever its scope or access.
 - If you unlock through the chat assistant, the passphrase is an ordinary chat
   message: it reaches whichever LLM provider you configured and stays in chat
   history. Unlock from the UI if that matters to you.
+- What you type into a chat while locked stays readable to the whole household,
+  a hidden item's name included: withholding it would tell anyone typing guesses
+  that they had got one right.
 - A locked CSV export omits hidden items; unlock first if you want a complete
   backup.
 
@@ -559,13 +569,13 @@ Vault (hidden items):
 |---|---|---|
 | GET | `/vault/status` | `{configured, locked, hiddenCount}` — a count, never contents |
 | POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`); owner-only |
-| POST | `/vault/unlock` | `{phrase}` → unlocks **this session**; 401 wrong, 409 if none set |
+| POST | `/vault/unlock` | `{phrase}` → unlocks **this session**; 403 wrong, 409 if none set |
 | POST | `/vault/lock` | Re-hide immediately |
-| POST | `/vault/reset` | Preview; with `{"confirm": true}` **deletes every hidden item** and clears the passphrase. Owner-only |
+| POST | `/vault/reset` | Preview; with `{"confirm": true}`, exactly that, **deletes every hidden item** and clears the passphrase. Owner-only |
 
 An item is hidden with `PATCH /items/{id} {"hidden": true}`, and
-`GET /items?onlyHidden=true` lists the vault (which works while locked, so
-nothing is ever stranded).
+`GET /items?onlyHidden=true` lists the vault once unlocked (while locked it lists
+nothing, like everything else).
 
 Bin & QR extensions:
 

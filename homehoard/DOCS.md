@@ -57,8 +57,10 @@ directory — see "Backup and restore" below.
 ## The vault (hidden items)
 
 Mark an item **hidden** and it disappears from the whole add-on — listings,
-search, counts, price totals, exports, HA sensors, notifications and anything
-the assistant answers — until you unlock with a passphrase.
+search, counts, price totals, exports, QR codes, photos and files, HA sensors,
+notifications, chat history and anything the assistant answers — until you
+unlock with a passphrase. Home Assistant's sensors and calendar never carry a
+hidden item's name, even then: their history outlives an unlock.
 
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
 - **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
@@ -67,17 +69,21 @@ the assistant answers — until you unlock with a passphrase.
   hours pass.
 
 **Forgot the passphrase?** There is no recovery — it is stored only as a hash.
-You can reset the vault, which **permanently deletes everything inside it**:
+You can reset the vault, which **permanently deletes everything inside it**, with
+its files and AI suggestions, and overwrites any chat turn that looked an item up or
+tried a passphrase, plus the rest of that chat up to when the item was hidden:
 `POST /api/v1/vault/reset` previews a count, and `{"confirm": true}` performs it.
 It deletes rather than simply re-keying on purpose: if an owner could re-key
 their way in, the passphrase would protect nothing from the people most likely
 to look.
 
 **What it is not:** encryption. Hidden rows are plaintext in the database, so
-anyone with the database file, a backup, or an admin token can read them
-whatever the lock state. If you unlock via chat, the passphrase reaches your
-configured LLM provider and stays in chat history — unlock from the UI if that
-matters.
+anyone with the database file or a backup can read them whatever the lock state,
+and so can the household owner through **Database → Download full backup**. An
+API key can't. If you unlock via chat, the passphrase reaches your configured LLM
+provider and stays in chat history — unlock from the UI if that matters. What you
+type into a chat while locked stays readable to the whole household, a hidden
+item's name included: withholding it would confirm a guess.
 
 ## AI features
 
@@ -273,8 +279,9 @@ integration uses). A normal Home Assistant backup includes all of it.
   up there. The HA backup still covers attachments and the key files.
 - **On-demand copy.** As owner, open **Database → Download full backup** for a
   ZIP with a consistent database snapshot plus all attachments (built-in SQLite
-  only). For a standalone Docker install, `scripts/backup.py` in the repository
-  does the same from the command line
+  only). It takes a signed-in session: API keys are refused. For a standalone
+  Docker install, `scripts/backup.py` in the repository does the same from the
+  command line
   (`python scripts/backup.py --data-dir /data --out <dir>`).
 
 ## Security notes
