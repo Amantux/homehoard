@@ -94,8 +94,15 @@ def configured(group) -> bool:
 
 
 def set_passphrase(group, phrase: str) -> None:
-    """Store the phrase as a bcrypt hash. The phrase itself is never persisted."""
+    """Store the phrase as a bcrypt hash. The phrase itself is never persisted. Every open
+    unlock closes, the caller's too: changing it is how an owner shuts out someone who has
+    the old one, and there is no other way short of the reset."""
+    refuse_during_backup()  # the bulk delete below bypasses before_flush
     group.vault_passphrase_hash = bcrypt.hash(phrase[:_MAX_PHRASE])
+    db.session.query(VaultUnlock).filter_by(group_id=group.id).delete(
+        synchronize_session=False)
+    if has_request_context():
+        g.__dict__.pop("_vault_unlocked", None)
 
 
 def check_passphrase(group, phrase: str) -> bool:

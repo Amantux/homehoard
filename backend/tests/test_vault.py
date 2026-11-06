@@ -2720,6 +2720,35 @@ def test_changing_it_requires_the_current_one(auth_client):
                             json={"phrase": "second"}).status_code == 200
 
 
+def test_changing_the_passphrase_closes_every_open_unlock(auth_client, app):
+    """Someone an owner has stopped trusting kept their unlock for up to 12 hours, with a
+    phrase that no longer exists, and short of deleting the items nothing else closed it."""
+    secret = _secret(auth_client, app)
+    _set_phrase(auth_client, "old phrase")
+    member = _member(auth_client, app)
+    assert member.post("/api/v1/vault/unlock", json={"phrase": "old phrase"}).status_code == 200
+    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "old phrase"}).status_code == 200
+    assert member.get(f"/api/v1/items/{secret['id']}").status_code == 200
+
+    r = auth_client.post("/api/v1/vault/passphrase",
+                         json={"phrase": "new phrase", "currentPhrase": "old phrase"})
+
+    assert r.status_code == 200 and r.get_json()["locked"] is True
+    assert member.get(f"/api/v1/items/{secret['id']}").status_code == 404
+    assert auth_client.get(f"/api/v1/items/{secret['id']}").status_code == 404
+    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "new phrase"}).status_code == 200
+
+
+def test_a_refused_change_closes_nothing(auth_client, app):
+    secret = _secret(auth_client, app)
+    _unlock(auth_client)
+
+    assert auth_client.post("/api/v1/vault/passphrase",
+                            json={"phrase": "new phrase", "currentPhrase": "wrong"}).status_code == 403
+
+    assert auth_client.get(f"/api/v1/items/{secret['id']}").status_code == 200
+
+
 def test_a_non_owner_cannot_set_the_passphrase(auth_client, app):
     """It gates every member's view, so it is household config."""
     from app.models import User
