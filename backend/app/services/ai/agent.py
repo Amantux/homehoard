@@ -65,7 +65,7 @@ TOOLS = [
     {
         "name": "unhide_items",
         "description": "Unlock the vault so hidden items are visible again, and "
-        "stay visible until lock_items is called. Requires the household "
+        "stay visible until lock_items is called or 12 hours pass. Requires the household "
         "passphrase — if the user hasn't given one, ASK for it; never guess, and "
         "never retry a rejected phrase with variations.",
         "parameters": {"type": "object",

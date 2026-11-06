@@ -153,6 +153,17 @@ def lock():
     return jsonify(vault.status(group))
 
 
+_RESET_WARNING = (
+    "This permanently deletes the hidden items, with their files, QR codes and AI suggestions, "
+    "removes the passphrase and closes every open unlock. Visible items stored inside them stay. "
+    "In chat history it overwrites any turn where the assistant looked one up or was asked to "
+    "unlock, and the later turns of that chat, except those run locked after the item was hidden. "
+    "In chats from before this feature, that is every later turn. Their names are not shown here, "
+    "and nothing here can bring them back: take a Home Assistant or scripts/backup.py backup "
+    "first if you might want them."
+)
+
+
 @bp.post("/vault/reset")
 @owner_required
 @no_api_key  # a key can't read the vault, so it mustn't be able to erase it
@@ -163,8 +174,8 @@ def lock():
 def reset():
     """Forgot the passphrase: reset the vault, at the price of its contents.
 
-    Two-step, like every destructive operation here — the first call previews
-    and changes nothing, only ``{"confirm": true}`` acts.
+    Two-step, like every destructive operation here — a call without
+    ``{"confirm": true}`` previews and changes nothing.
 
     The preview reports a COUNT and never the names. The house rule is that a
     destructive preview must name exactly what is lost, and this is the one
@@ -186,10 +197,7 @@ def reset():
         return jsonify({
             "willDestroy": count,
             "confirmed": False,
-            "warning": ("This permanently deletes the hidden items, their files and AI "
-                        "suggestions, and any chat turn that looked one up or tried a "
-                        "passphrase, with the rest of that chat up to when it was hidden. "
-                        "They cannot be recovered, and their names are not shown here."),
+            "warning": _RESET_WARNING,
         })
 
     if not vault.configured(group) and not vault.hidden_count(group.id):

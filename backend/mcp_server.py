@@ -473,7 +473,7 @@ def hide_item(name_or_id: str) -> str:
 @mcp.tool()
 def unhide_items(phrase: str = "") -> str:
     """Unlock the vault so hidden items are visible again, and stay visible
-    until `lock_items` is called.
+    until `lock_items` is called or 12 hours pass.
 
     Requires the household passphrase. If the user has not supplied one, ASK for
     it — do not guess, and do not retry a rejected phrase with variations.

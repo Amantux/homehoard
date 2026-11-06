@@ -320,7 +320,8 @@ for the input/script helpers). All examples live under `docs/ha/`.
 - **Vault (hidden items)** — mark items hidden and they vanish from every
   listing, search, count, total, export and agent answer until you unlock with a
   passphrase. Ask the assistant to "unhide my items", give the phrase, and they
-  stay visible until you say "lock". See [The vault](#-the-vault-hidden-items).
+  stay visible until you say "lock" or 12 hours pass. See
+  [The vault](#-the-vault-hidden-items).
 - **Check in / out** — mark an item as *here* or *checked out* ("yes it's there,
   no it's not"). **One click checks it out immediately**; who has it, a due date,
   and notes are an optional next step. `/checkouts` lists everything currently out
@@ -406,11 +407,11 @@ network shares it).
 
 | Action | In the app | To the assistant |
 |---|---|---|
-| Set the passphrase | Items → **🔑 Set vault passphrase** | — (owner-only, deliberately not a chat action) |
+| Set the passphrase | Items → **🔑 Set vault passphrase** (owners only) | — (deliberately not a chat action) |
 | Hide something | select items → **Hide** | "hide the telescope" |
 | Unlock | click **🔒 N hidden** | "unhide my items" → it asks for the phrase |
 | Lock again | click **🔓 Hidden shown — lock** | "lock my items" |
-| See what's hidden | Items → `?onlyHidden=true` | "what's hidden?" |
+| See what's hidden | unlock: hidden items appear in the Items list | "what's hidden?" |
 
 How far an unlock reaches depends on how you got in. An API token never inherits one:
 
@@ -423,8 +424,9 @@ How far an unlock reaches depends on how you got in. An API token never inherits
   reaching the app's port directly, and every MCP client, is one shared local user, so
   one unlock opens the vault for all of them until someone locks it or 12 hours pass.
 
-It re-locks when you lock it, when you log out, and 12 hours after you unlocked it,
-whatever you do in between.
+It re-locks when you lock it, when you sign out of HomeHoard, when an owner changes the
+passphrase (that closes every open unlock, theirs too), and 12 hours after you unlocked
+it, whatever you do in between.
 
 ### Forgot the passphrase — the reset
 
@@ -432,23 +434,46 @@ There is no recovery. The passphrase is stored only as a bcrypt hash, so nothing
 in HomeHoard can tell you what it was, and nothing can open the vault without it.
 
 What you *can* do is **reset the vault, which permanently deletes everything in
-it**: the hidden items, their files and AI suggestions, and any chat turn that looked
-one up or tried a passphrase, with the rest of that chat up to when it was hidden. A
-chat that only mentions a hidden name stays, as nothing can tell "the Will" from "it
-will rain".
+it**. If you might want those items back, take a Home Assistant or `scripts/backup.py`
+backup first: one made before the reset still has everything.
+
+Click **Reset vault** on the Items page (household owners only, while locked). It shows
+what goes before anything does:
+
+- the hidden items, with their files, QR codes and AI suggestions, and any file or
+  document record nothing points at any more. Visible items stored inside them stay;
+- the passphrase, and every open unlock;
+- in chat history, any turn where the assistant looked one up or was asked to unlock,
+  and the later turns of that chat, except those run locked after the item was hidden.
+  In a chat from before this feature nothing says when it was hidden, so that is every
+  later turn. These read `[Removed when the vault was reset]` from then on. A chat that
+  only mentions a hidden name stays, as nothing can tell "the Will" from "it will rain".
+
+Standalone, the same thing works over HTTP with a signed-in owner's session. An API key
+is refused, whatever its scope: a key that can't read the vault must not be able to erase
+it. On the add-on, use the button, as its API is only reachable through Ingress.
 
 ```bash
+# log in for a session token
+curl -X POST http://<host>/api/v1/users/login -H "Content-Type: application/json" \
+  -d '{"username": "<email>", "password": "<password>"}'
+# -> {"token": "Bearer <jwt>", ...}
+
 # 1. preview — changes nothing, and reports a COUNT only
 curl -X POST http://<host>/api/v1/vault/reset \
-  -H "Authorization: Bearer <owner-token>" -H "Content-Type: application/json" -d '{}'
+  -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" -d '{}'
 # -> {"willDestroy": 3, "confirmed": false, "warning": "..."}
 
 # 2. confirm — irreversible
 curl -X POST http://<host>/api/v1/vault/reset \
-  -H "Authorization: Bearer <owner-token>" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" \
   -d '{"confirm": true}'
-# -> {"destroyed": 3, "configured": false}
+# -> {"destroyed": 3, "filesLeft": 0, "configured": false, ...}
 ```
+
+`filesLeft` counts files it couldn't remove from the disk, each named in the log by its
+uuid. Nothing in HomeHoard can reach them any more, and the full backup leaves them out,
+but someone with the disk still can: delete them by hand.
 
 Afterwards the vault has no passphrase and no contents; set a new phrase and
 start again.
@@ -463,7 +488,7 @@ names precisely what it is about to remove. This one reports a number, because
 listing the names would hand the contents to someone who has just demonstrated
 they can't open the vault.
 
-Owner-only, rate-limited, and two-step: the first call always previews.
+Owner-only, rate-limited, and two-step: only `{"confirm": true}`, sent as JSON, acts.
 
 ### What this does and does not protect
 
@@ -481,14 +506,29 @@ This is access control **inside the app**, not encryption:
   them: on a standalone install, whoever registered first. With several households, that
   owner's copy includes the others' hidden items too, because their vaults can't be
   allowed to stop it: anyone who registered could otherwise switch off the backup.
-- If you unlock through the chat assistant, the passphrase is an ordinary chat
-  message: it reaches whichever LLM provider you configured and stays in chat
-  history. Unlock from the UI if that matters to you.
-- What you type into a chat while locked stays readable to the whole household,
-  a hidden item's name included: withholding it would tell anyone typing guesses
-  that they had got one right.
-- A locked CSV export omits hidden items; unlock first if you want a complete
-  backup.
+- If you unlock through the chat assistant, say "unhide my items" and type the phrase
+  when it asks: that goes straight to the vault, never to the LLM provider or the
+  history. A phrase written into the request itself does reach your provider, as any
+  message does, though it isn't kept: the history reads `[vault passphrase]` instead. A
+  phrase the assistant was never asked to use can't be told from any other words, and
+  stays. Unlock from the UI if that matters to you.
+- A chat turn is withheld while locked if a tool returned a hidden item to it, or it
+  ran with the vault open, or tried a passphrase, along with the later turns of that
+  chat from before the item was hidden. What you type into a chat while locked stays
+  readable to the whole household, a hidden item's name included: withholding it would
+  tell anyone typing guesses that they had got one right.
+- Chats from before this feature recorded none of that, so while anything older than
+  them is hidden they read as a placeholder whole, until you unlock. After a reset they
+  read as written again, unless a tool had returned the item by the name it has now: one
+  looked up under an older name can't be tied to it, and stays readable.
+- A locked session still sees that things are hidden: how many, and when one last
+  changed, from the status count and the app's change cursor. Asset ids also skip the
+  numbers hidden items hold.
+- Anyone can delete a place or label a hidden item is on, as they can't be told it is
+  there. The item stays, without that label or place; a place it was in is noted in its
+  notes.
+- A CSV export while locked omits hidden items. Unlock first if you want a complete
+  copy: it marks them, in an `HB.hidden` column, so importing it keeps them hidden.
 
 It stops someone browsing the app, searching, or asking the assistant. It does
 not stop someone with access to the machine.
@@ -605,10 +645,10 @@ Vault (hidden items):
 | Method | Path | Description |
 |---|---|---|
 | GET | `/vault/status` | `{configured, locked, hiddenCount}` — a count, never contents |
-| POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`); owner-only |
+| POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`, which closes every open unlock and counts against the unlock limit); owner-only |
 | POST | `/vault/unlock` | `{phrase}` → unlocks **this session** (see [Using it](#using-it)); 403 wrong, 409 if none set |
 | POST | `/vault/lock` | Re-hide immediately |
-| POST | `/vault/reset` | Preview; with `{"confirm": true}`, exactly that, **deletes every hidden item** and clears the passphrase. Owner-only |
+| POST | `/vault/reset` | Preview; with `{"confirm": true}`, exactly that and as JSON, **deletes every hidden item** and clears the passphrase. A signed-in owner only: API keys get a 403 |
 
 An item is hidden with `PATCH /items/{id} {"hidden": true}`, and
 `GET /items?onlyHidden=true` lists the vault once unlocked (while locked it lists

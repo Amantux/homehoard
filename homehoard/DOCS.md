@@ -72,13 +72,17 @@ hidden item's name, even then: their history outlives an unlock.
   identity (the app's port reached directly, or any MCP client), there is one
   shared local user, so one unlock opens the vault for everyone reaching it until
   someone locks it or 12 hours pass. Signed in with a password, it is that session
-  alone, and logging out closes it. An API key never inherits an unlock.
+  alone, and signing out of HomeHoard closes it. An API key never inherits an unlock.
+  Changing the passphrase closes every open unlock, your own too.
 
 **Forgot the passphrase?** There is no recovery — it is stored only as a hash.
-You can reset the vault, which **permanently deletes everything inside it**, with
-its files and AI suggestions, and overwrites any chat turn that looked an item up or
-tried a passphrase, plus the rest of that chat up to when the item was hidden:
-`POST /api/v1/vault/reset` previews a count, and `{"confirm": true}` performs it.
+A household owner can click **Reset vault** on the Items page, which **permanently
+deletes everything inside it**, with its files, QR codes and AI suggestions, and removes
+the passphrase. If you might want those items back, take a Home Assistant backup first:
+one made before the reset still has everything. It also overwrites any chat turn where
+the assistant looked an item up or was asked to unlock, and the later turns of that chat,
+except those run locked after the item was hidden; in a chat from before this feature,
+every later turn. The button shows a count and asks first.
 It deletes rather than simply re-keying on purpose: if an owner could re-key
 their way in, the passphrase would protect nothing from the people most likely
 to look.
@@ -88,11 +92,16 @@ anyone with the database file or a Home Assistant backup can read them whatever 
 lock state, and for a while after a reset, until SQLite reuses the space.
 **Database → Download full backup** and **Migrate to PostgreSQL** copy them too, so
 while you have hidden items they need the vault unlocked; if you forgot the passphrase,
-a reset deletes the hidden items and both work again. An API key can't use either. If
-you unlock via chat, the passphrase reaches your configured LLM provider and stays in
-chat history — unlock from the UI if that matters. What you
-type into a chat while locked stays readable to the whole household, a hidden
-item's name included: withholding it would confirm a guess.
+a reset deletes the hidden items and both work again. An API key can't use either, or
+reset the vault. If you unlock via chat, type the phrase when the assistant asks: that
+goes straight to the vault. A phrase written into your request reaches your configured
+LLM provider, though the history doesn't keep it — unlock from the UI if that matters.
+What you type into a chat while locked stays readable to the whole household, a hidden
+item's name included: withholding it would confirm a guess. Chats from before this
+feature can't be checked, so while anything older than them is hidden they read as a
+placeholder, until you unlock. Anyone can delete a place or label a hidden item is on,
+since they can't be told it is there: the item stays, and a place it was in is noted in
+its notes.
 
 ## AI features
 
@@ -363,7 +372,7 @@ integration uses). A normal Home Assistant backup includes all of it.
   `use_shared_postgres`, your inventory lives in that Postgres server. Back it
   up there. The HA backup still covers attachments and the key files.
 - **On-demand copy.** As the household's owner, open **Database → Download full backup** for a
-  ZIP with a consistent database snapshot plus all attachments (built-in SQLite
+  ZIP with a consistent database snapshot plus every attachment's file (built-in SQLite
   only). It needs a person signed in (API keys are refused) and, if you have hidden
   items, the vault unlocked, since the copy includes them. For a standalone
   Docker install, `scripts/backup.py` in the repository does the same from the
