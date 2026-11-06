@@ -47,6 +47,18 @@ def test_backup_download_zip_contains_valid_db_with_callers_items(app, auth_clie
     assert ("Cordless Drill",) in rows
 
 
+def test_backup_does_not_carry_deleted_rows(auth_client):
+    """A page copied whole brings its free space, where a deleted row's text sits until
+    the space is reused. Anyone could read it there with `strings`."""
+    item = _make_item(auth_client, "Zqxjdeleted Drill")
+    assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
+
+    r = auth_client.get("/api/v1/backup")
+
+    assert r.status_code == 200
+    assert b"Zqxjdeleted" not in zipfile.ZipFile(io.BytesIO(r.data)).read("homehoard.db")
+
+
 def test_backup_non_owner_returns_403(app, auth_client):
     with app.app_context():
         u = db.session.query(User).filter_by(email="t@t.com").first()

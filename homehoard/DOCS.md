@@ -83,7 +83,7 @@ to look.
 
 **What it is not:** encryption. Hidden rows are plaintext in the database, so
 anyone with the database file or a Home Assistant backup can read them whatever the
-lock state. **Database → Download full backup** and **Migrate to PostgreSQL** copy them
+lock state, and for a while after a reset, until SQLite reuses the space. **Database → Download full backup** and **Migrate to PostgreSQL** copy them
 too, so while you have hidden items they need the vault unlocked; if you forgot the
 passphrase, a reset deletes the hidden items and both work again. An API key can't use
 either. If you unlock via chat,

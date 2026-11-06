@@ -2505,6 +2505,7 @@ def test_reset_leaves_nothing_of_a_hidden_item_behind(auth_client, app):
 
     backup = zipfile.ZipFile(io.BytesIO(auth_client.get("/api/v1/backup").get_data()))
     assert not [n for n in backup.namelist() if MARK in n]
+    assert MARK.encode() not in backup.read("homehoard.db"), "still in the file's free space"
     assert not [n for n in backup.namelist()
                 if n.startswith("attachments/") and MARK.encode() in backup.read(n)]
     snapshot = os.path.join(str(app.config["DATA_DIR"]), "after-reset.db")
@@ -2917,7 +2918,8 @@ def test_with_no_hidden_items_the_whole_database_needs_no_unlock(owner, monkeypa
 
 
 def test_a_reset_frees_the_whole_database(owner):
-    """Forgot the passphrase: the way back, at the price of the hidden items."""
+    """Forgot the passphrase: the way back, at the price of the hidden items. All of them:
+    an owner who can't open the vault could otherwise reset it and read the file's bytes."""
     c, app = owner
     _hidden_with_a_photo(c, app)
     assert c.get("/api/v1/backup").status_code == 403
@@ -2926,4 +2928,5 @@ def test_a_reset_frees_the_whole_database(owner):
 
     r = c.get("/api/v1/backup")
     assert r.status_code == 200, r.get_data(as_text=True)
-    assert [n for n in zipfile.ZipFile(io.BytesIO(r.get_data())).namelist() if MARK in n] == []
+    assert b"Secret Telescope" not in _readable(r)
+    assert MARK.encode() not in _readable(r)

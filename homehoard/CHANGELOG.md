@@ -93,7 +93,9 @@
 - **Resetting the vault now removes what it says it does.** A hidden item's files
   and AI suggestions go with it, and so do the chat turns that looked it up or
   tried a passphrase, with the rest of those chats up to when it was hidden. Other
-  chats are left alone, and only an exact `{"confirm": true}` performs a reset.
+  chats are left alone, and only an exact `{"confirm": true}` performs a reset. A
+  full backup downloaded afterwards no longer carries their text in the database
+  file's free space.
 - **Hiding, unlocking and locking through the assistant no longer end in an
   error.** The action worked, but the reply and that turn of the chat were lost.
   Passphrases the assistant tries now count against the same limit as the vault

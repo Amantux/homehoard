@@ -470,7 +470,8 @@ This is access control **inside the app**, not encryption:
 
 - Hidden rows sit in the database in **plaintext**. Anyone with the database
   file or a filesystem backup, such as `scripts/backup.py` on the host or Home
-  Assistant's own backups, can read them regardless of lock state.
+  Assistant's own backups, can read them regardless of lock state, and for a while
+  after a reset too: SQLite leaves deleted text in the file until it reuses the space.
 - **Database → Download full backup** and **Migrate to PostgreSQL** copy hidden rows
   too, so while you have hidden items they refuse a session whose vault is locked:
   unlock first. If you forgot the passphrase, the reset above deletes the hidden items

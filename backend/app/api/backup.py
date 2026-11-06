@@ -25,8 +25,10 @@ bp = Blueprint("backup", __name__)
 def download_backup():
     """Stream a ZIP containing a consistent SQLite snapshot + attachments.
 
-    The DB snapshot is taken with sqlite3's online backup API — never a raw
-    file copy, which would tear a live WAL database mid-write.
+    The DB snapshot is taken with VACUUM INTO — never a raw file copy, which would
+    tear a live WAL database mid-write, nor the online backup API, which copies
+    pages whole: their free space is where a row a vault reset deleted still sits in
+    plain text, and the reset is what lets a locked owner download this at all.
 
     Owner-only and unlocked-only, deliberately: the database file inherently
     contains hidden (vault) items in PLAINTEXT — the vault passphrase gates the
@@ -58,15 +60,12 @@ def download_backup():
     snap_path = os.path.join(tmpdir, "homehoard.db")
     zip_path = os.path.join(tmpdir, "backup.zip")
     try:
-        # 1) Consistent snapshot via the online backup API (WAL-safe).
+        # 1) Consistent snapshot of what is live (WAL-safe).
         src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
-        dst = sqlite3.connect(snap_path)
         try:
-            with dst:
-                src.backup(dst)
+            src.execute("VACUUM INTO ?", (snap_path,))
         finally:
             src.close()
-            dst.close()
 
         # 2) Zip the snapshot + attachments. Written to a temp file (not RAM)
         #    so a large photo library doesn't balloon the worker.
