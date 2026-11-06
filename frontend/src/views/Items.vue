@@ -28,6 +28,7 @@ const labelFilter = ref('')
 const orderBy = ref('name')
 const includeArchived = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
+const isOwner = ref(false)
 const view = ref(localStorage.getItem(ITEM_VIEW) || 'grid')
 const page = ref(1)
 const pageSize = 24
@@ -233,6 +234,30 @@ async function setVaultPassphrase() {
   }
 }
 
+// Forgot the passphrase: the way back, at the price of what's inside. The server's preview
+// says what goes, as a count: it is the one thing a preview here can't name.
+async function resetVault() {
+  try {
+    const { willDestroy: n, warning } = await api.post('/vault/reset', {})
+    const what = `${n} hidden item${n === 1 ? '' : 's'}`
+    if (!await confirm({
+      title: n ? `Reset the vault and delete ${what}?` : 'Reset the vault?',
+      body: warning,
+      confirmLabel: n ? `Delete ${what}` : 'Reset vault',
+      danger: true,
+    })) return
+    const { filesLeft } = await api.post('/vault/reset', { confirm: true })
+    ui.toast(n ? `Vault reset: ${what} deleted.` : 'Vault reset.')
+    if (filesLeft) {
+      ui.error(`${filesLeft} of their files couldn’t be removed from the disk. Backups made here leave them out; whoever runs the server can delete them.`)
+    }
+  } catch (e) {
+    ui.error(e.status === 429 ? 'Too many tries — wait an hour, then try again.' : (e.message || 'Could not reset the vault.'))
+    return
+  }
+  await loadVault(); await load()
+}
+
 async function lockVault() {
   await api.post('/vault/lock', {})
   await loadVault(); await load()
@@ -262,6 +287,8 @@ watch([q, locationFilter, labelFilter, orderBy, includeArchived], () => {
   timer = setTimeout(load, 250)
 })
 loadVault()
+// Hides what only an owner can do; the server enforces it either way.
+api.get('/me').then((me) => { isOwner.value = !!me.isOwner }).catch(() => {})
 watch(page, load)
 watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
 
@@ -313,6 +340,9 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
             @click="setVaultPassphrase">Change phrase</button>
+    <button v-if="isOwner && vault.locked && (vault.configured || vault.hiddenCount)" class="ghost sm"
+            title="Forgot the passphrase? This deletes the hidden items."
+            @click="resetVault">Reset vault</button>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
   </div>
 

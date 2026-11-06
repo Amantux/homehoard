@@ -3565,6 +3565,20 @@ def test_a_locked_session_cannot_take_the_whole_database(owner, monkeypatch):
         assert "Unlock the vault" in r.get_json()["error"], "the SPA shows this message"
 
 
+def test_a_refused_backup_says_what_to_do_when_there_is_no_phrase_to_unlock_with(owner, monkeypatch):
+    """Any member can hide an item, and there may be no passphrase yet: "unlock the vault"
+    then only leads to "no vault passphrase is set"."""
+    c, app = owner
+    _secret(c, app)
+
+    r = c.get("/api/v1/backup")
+
+    assert r.status_code == 403
+    assert "Set a vault passphrase" in r.get_json()["error"]
+    _set_phrase(c)
+    assert "Unlock the vault" in c.get("/api/v1/backup").get_json()["error"]
+
+
 def test_an_unlocked_session_gets_the_whole_database_until_it_locks(owner, monkeypatch):
     c, app = owner
     _hidden_with_a_photo(c, app)
