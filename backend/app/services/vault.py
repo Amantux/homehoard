@@ -35,7 +35,7 @@ from itertools import groupby
 from flask import g, has_request_context, request
 from passlib.hash import bcrypt
 
-from ..backup_guard import paused as _backup_paused, refuse_during_backup
+from ..backup_guard import refuse_during_backup
 from ..extensions import db
 from ..models import (
     AiSuggestion, ChatSession, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
@@ -189,16 +189,9 @@ def is_unlocked(group=None) -> bool:
         q = db.session.query(VaultUnlock).filter_by(
             credential_fingerprint=fp, group_id=group.id)
         row = q.first()
-        if row is not None:
-            if row.expires_at and row.expires_at < _now():
-                # Expired: clear it so `status` reports the truth — unless an HA
-                # backup has writes paused: then it just reads as locked and a
-                # later request deletes it (a read must never 503).
-                if not _backup_paused():
-                    db.session.delete(row)
-                    db.session.commit()
-            else:
-                result = True
+        # An expired row reads as locked, and the next unlock or lock removes it. Removing
+        # it here would commit whatever the request had staged, halfway through.
+        result = row is not None and not (row.expires_at and row.expires_at < _now())
     if has_request_context():
         g.__dict__["_vault_unlocked"] = result
     return result

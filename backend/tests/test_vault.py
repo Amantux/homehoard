@@ -2739,6 +2739,25 @@ def test_changing_the_passphrase_closes_every_open_unlock(auth_client, app):
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "new phrase"}).status_code == 200
 
 
+def test_an_expired_unlock_commits_nothing_else_in_the_request(auth_client, app):
+    """Noticing one used to clear it and commit, mid-request. A form saved after expiry
+    could get a 404 for a hidden parent and still save half its fields."""
+    secret = _secret(auth_client, app)
+    plain = _item(auth_client, "Plain Hammer", description="kept")
+    _unlock(auth_client)
+    with app.app_context():
+        db.session.query(VaultUnlock).update({VaultUnlock.expires_at: datetime(2020, 1, 1)})
+        db.session.commit()
+
+    r = auth_client.patch(f"/api/v1/items/{plain['id']}", json={
+        "name": "CHANGED", "description": "", "parentId": secret["id"]})
+
+    assert r.status_code == 404
+    after = auth_client.get(f"/api/v1/items/{plain['id']}").get_json()
+    assert (after["name"], after["description"]) == ("Plain Hammer", "kept")
+    assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is True
+
+
 def test_a_refused_change_closes_nothing(auth_client, app):
     secret = _secret(auth_client, app)
     _unlock(auth_client)
