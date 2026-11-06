@@ -3058,6 +3058,37 @@ def test_reset_leaves_no_document_row_or_file_behind_that_nothing_points_at(auth
         auth_client.get("/api/v1/backup").get_data())).read("homehoard.db")
 
 
+def test_a_reset_cannot_delete_what_was_unhidden_as_it_began(auth_client, app, monkeypatch):
+    """It chose its rows, did a lot of other work, then deleted them: an unhide landing in
+    between lost an item nobody meant to delete. Taking the write lock first closes that."""
+    secret = _secret(auth_client, app)
+    _set_phrase(auth_client)
+    with app.app_context():
+        path = db.engine.url.database
+    real_seal = vault.seal_chat
+    unhid = []
+
+    def unhide_first(gid):
+        other = sqlite3.connect(path, timeout=0)
+        try:
+            other.execute("UPDATE items SET hidden = 0 WHERE id = ?", (secret["id"],))
+            other.commit()
+            unhid.append(True)
+        except sqlite3.OperationalError:
+            unhid.append(False)      # database is locked: the reset holds it
+        finally:
+            other.close()
+        real_seal(gid)
+
+    monkeypatch.setattr("app.services.vault.seal_chat", unhide_first)
+
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    assert unhid == [False], "the reset chose what to delete before it held the lock"
+    with app.app_context():
+        assert db.session.get(Item, secret["id"]) is None
+
+
 def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
     plain = _item(auth_client, "Ordinary Telescope")
     other = _item(auth_client, "Ordinary Mount")

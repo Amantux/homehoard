@@ -477,7 +477,11 @@ def destroy_hidden(group) -> tuple:
     """The reset: every hidden item gone for good, with what would otherwise outlive it
     and hand it back to the person the reset refused. Commits, and removes the files only
     once that has held. Returns how many items went and how many files wouldn't."""
-    hidden = (db.session.query(Item)
+    clear(group)                         # drop the phrase AND every open unlock
+    # That write took the lock first, and FOR UPDATE takes these rows' on Postgres: an
+    # unhide landing after this read would otherwise lose an item nobody meant to delete.
+    db.session.flush()
+    hidden = (db.session.query(Item).with_for_update()
               .filter(Item.group_id == group.id, Item.hidden.is_(True)).all())
     seal_chat(group.id)                  # before the rows that key it are gone
     # A file outlives its attachment row, and a maintenance video hangs off its entry.
@@ -504,7 +508,6 @@ def destroy_hidden(group) -> tuple:
     with db.session.no_autoflush:
         for row in (*clusters, *docs, *hidden):
             db.session.delete(row)       # an item cascades to its holdings/attachments/fields
-    clear(group)                         # drop the phrase AND every open unlock
     db.session.commit()
     left = 0
     for path in (p for path in paths for p in (path, thumbnails.thumb_path(path))):
