@@ -2196,7 +2196,7 @@ def test_a_guess_is_not_confirmed_by_what_is_hidden_later(auth_client, app, monk
 def test_a_decoy_cannot_confirm_a_hidden_items_name(auth_client, app, monkeypatch):
     """A tool can be made to return any name: make a visible item of that name and look it up.
     Only an id says which item a tool meant, so the turn stays as it was, in the history and
-    through a reset."""
+    through a reset, which would otherwise overwrite it for an item it never saw."""
     _secret(auth_client, app, "Engagement Ring")
     member = _member(auth_client, app)
     decoy = _item(member, "Engagement Ring")
@@ -2212,6 +2212,8 @@ def test_a_decoy_cannot_confirm_a_hidden_items_name(auth_client, app, monkeypatc
     for sid, line in ((guess, "first"), (control, "second")):
         assert [m["content"] for m in member.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]] == [
             line, "Here."]
+    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert [line for line, _ in _stored_lines(app, guess)[1]] == ["first", "Here."]
 
 
 def test_a_blank_named_hidden_item_seals_nothing(auth_client, app, gid):
