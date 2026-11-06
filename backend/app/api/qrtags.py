@@ -10,6 +10,7 @@ the app is reached through ingress.
 import io
 
 from flask import Blueprint, request, jsonify, abort, send_file
+from sqlalchemy.exc import IntegrityError
 
 from ..extensions import db
 from ..models import QrTag, Item, Bin, Location, KINDS, gen_token
@@ -17,6 +18,7 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 from ..schemas.serializers import qrtag_out
+from ..services import vault
 
 bp = Blueprint("qrtags", __name__)
 
@@ -41,11 +43,19 @@ def _target_or_404(kind: str, target_id: str):
     obj = db.session.get(model, target_id)
     if not obj or obj.group_id != current_group().id:
         abort(404, description="target not found")
+    # Knowing a hidden item's id is not authorisation, and accepting the write
+    # would confirm the item exists (same rule as adding one to a bin).
+    if kind == "item" and not vault.readable(obj):
+        abort(404, description="target not found")
     return obj
 
 
 def _get_tag(tag_id) -> QrTag:
+    """By-id loader for get / delete / image. A tag on a hidden item is
+    indistinguishable from an absent one while the vault is locked."""
     tag = get_owned_or_404(QrTag, tag_id)
+    if not vault.readable_tag(tag):
+        abort(404)
     return tag
 
 
@@ -61,7 +71,8 @@ def list_tags():
         if col is None:
             return jsonify({"error": "invalid kind"}), 422
         q = q.filter(QrTag.kind == kind, col == target_id)
-    return jsonify([qrtag_out(t, scan_url(t.token)) for t in q.all()])
+    return jsonify([qrtag_out(t, scan_url(t.token)) for t in q.all()
+                    if vault.readable_tag(t)])
 
 
 @bp.post("/qr-tags")
@@ -94,10 +105,9 @@ def create_tag():
             .first()
         )
         if existing:
-            return jsonify({
-                "error": "that code is already assigned",
-                "tag": qrtag_out(existing, scan_url(existing.token)),
-            }), 409
+            # Bare whoever holds it, so the answer doesn't tell a hidden item's code
+            # from a visible one's.
+            return jsonify({"error": "that code is already assigned"}), 409
         tag.code = value
         tag.token = value if len(value) <= 60 else gen_token()
         tag.code_format = data.get("codeFormat", "barcode")
@@ -107,7 +117,13 @@ def create_tag():
         tag.code_format = "qr"
 
     db.session.add(tag)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # A token is unique across households, and a generated one has no code for the
+        # check above to find.
+        db.session.rollback()
+        return jsonify({"error": "that code is already assigned"}), 409
     return jsonify(qrtag_out(tag, scan_url(tag.token))), 201
 
 
@@ -156,6 +172,6 @@ def resolve(value):
                 db.or_(QrTag.token == value, QrTag.code == value))
         .first()
     )
-    if not tag:
+    if not tag or not vault.readable_tag(tag):
         return jsonify({"error": "not found", "code": value}), 404
     return jsonify(qrtag_out(tag, scan_url(tag.token)))

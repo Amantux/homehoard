@@ -14,9 +14,9 @@ SILENT — a hidden item that quietly shows up looks exactly like a working app.
    member, or a machine token.
 
 What this is NOT: encryption. Hidden rows sit in the database in plaintext, so
-anyone with the DB file, a filesystem backup, or an admin token reads them
-regardless of lock state. This gates the *application's* surfaces — browsing,
-searching, the agent — not the box.
+anyone with the DB file or a filesystem backup reads them regardless of lock
+state, as does a household owner's signed-in session through GET /backup. This
+gates the *application's* surfaces — browsing, searching, the agent — not the box.
 """
 import logging
 from datetime import timedelta
@@ -230,6 +230,19 @@ def readable_holdings(holdings):
     if is_unlocked():
         return list(holdings)
     return [h for h in holdings if h.item is not None and not h.item.hidden]
+
+
+def readable_tag(tag) -> bool:
+    """May this QR tag be surfaced right now?
+
+    A tag is a window onto its target. An ITEM tag carries that item's summary
+    (name, description, asset id, price) and the label printed from it carries
+    its name, so it follows the item's visibility. Bin and location tags are
+    always readable: their serializers already drop the hidden items inside.
+    Callers 404 or skip, never 403, exactly as for `readable`."""
+    if tag.kind != "item" or tag.item is None:
+        return True
+    return readable(tag.item)
 
 
 def hidden_count(gid) -> int:

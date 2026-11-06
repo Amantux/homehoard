@@ -2,6 +2,7 @@ from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload, joinedload
 
 from ..models import Bin, Item, ItemHolding, Location, QrTag
@@ -84,7 +85,13 @@ def create_bin():
             token=code if len(code) <= 60 else gen_token(),
             code_format=data.get("codeFormat", "barcode"),
         ))
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # A token is unique across households, and a generated one has no code for the
+        # check above to find.
+        db.session.rollback()
+        return jsonify({"error": "that code is already assigned"}), 409
     return jsonify(bin_out(b)), 201
 
 

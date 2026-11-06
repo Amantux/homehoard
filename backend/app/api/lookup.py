@@ -49,9 +49,10 @@ def barcode_lookup(code):
                 db.or_(QrTag.token == code, QrTag.code == code))
         .first()
     )
-    if not tag or tag.target is None:
+    if not tag or tag.target is None or not vault.readable_tag(tag):
         # An item already carrying this product barcode? (Duplicates are allowed —
         # two identical items share a UPC — so resolve deterministically: oldest first.)
+        # A tag on a hidden item lands here too: it reads as unregistered while locked.
         item = (vault.visible(db.session.query(Item))
                 .filter_by(group_id=gid, barcode=code)
                 .order_by(Item.created_at.asc(), Item.id.asc()).first())
