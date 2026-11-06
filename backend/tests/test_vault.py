@@ -2749,6 +2749,20 @@ def test_a_refused_change_closes_nothing(auth_client, app):
     assert auth_client.get(f"/api/v1/items/{secret['id']}").status_code == 200
 
 
+def test_deleting_your_account_with_an_unlock_open_works(auth_client, app):
+    """Nothing clears an unlock when its user goes, and the foreign key then refused the
+    delete with a 500, even for an unlock that had expired hours ago."""
+    _secret(auth_client, app)
+    _set_phrase(auth_client)
+    member = _member(auth_client, app)
+    assert member.post("/api/v1/vault/unlock", json={"phrase": "open sesame"}).status_code == 200
+
+    assert member.delete("/api/v1/users/self").status_code == 204
+
+    with app.app_context():
+        assert db.session.query(VaultUnlock).count() == 0
+
+
 def test_a_non_owner_cannot_set_the_passphrase(auth_client, app):
     """It gates every member's view, so it is household config."""
     from app.models import User

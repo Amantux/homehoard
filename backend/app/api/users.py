@@ -225,6 +225,9 @@ def delete_self():
         if other_owners == 0:
             return jsonify({"error": "you are the last owner of this household — "
                             "make someone else an owner before leaving"}), 409
+    # An unlock row keeps the user it names, and nothing else clears one.
+    from ..services import vault
+    vault.lock_all_for_user(me.id)
     db.session.delete(me)
     db.session.commit()
     return "", 204
