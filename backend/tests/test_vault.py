@@ -1497,6 +1497,25 @@ def test_deleting_a_place_while_unlocked_leaves_the_notes_alone(auth_client, app
     assert auth_client.get(f"/api/v1/items/{secret['id']}").get_json()["notes"] == ""
 
 
+def test_deleting_a_hidden_item_takes_the_clusters_written_about_it(auth_client, app, gid):
+    """A cluster's label and rationale were written about all its members. With this one gone
+    nothing marks the suggestion as about a hidden item, and locked members could read it."""
+    plain = _item(auth_client, "Plain Saw")
+    secret = _secret(auth_client, app)
+    with app.app_context():
+        cluster = AiSuggestion(kind="cluster", label="Secret Telescope and friends", group_id=gid,
+                               payload=json.dumps({"itemIds": [plain["id"], secret["id"]]}))
+        db.session.add(cluster)
+        db.session.commit()
+        cluster_id = cluster.id
+    _unlock(auth_client)
+
+    assert auth_client.delete(f"/api/v1/items/{secret['id']}").status_code == 204
+
+    with app.app_context():
+        assert db.session.get(AiSuggestion, cluster_id) is None
+
+
 def test_a_hidden_item_cannot_be_taken_out_of_a_bin_while_locked(auth_client, app):
     """The 204 said "yes, that item is in this bin", and moved it."""
     box = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()

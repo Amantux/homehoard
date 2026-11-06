@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
-from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
+from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
                       Attachment, MaintenanceEntry, CheckoutEntry)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
@@ -676,7 +676,14 @@ def patch_item(item_id):
 @bp.delete("/items/<item_id>")
 @login_required
 def delete_item(item_id):
-    db.session.delete(_get(item_id))
+    item = _get(item_id)
+    if item.hidden:
+        # A cluster's label and rationale were written about all its members. With this
+        # one gone nothing would mark them as about a hidden item.
+        for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
+            if vault.about_hidden(s, {item.id}):
+                db.session.delete(s)
+    db.session.delete(item)
     db.session.commit()
     return "", 204
 
