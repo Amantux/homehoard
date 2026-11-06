@@ -104,6 +104,18 @@ def _require_owned(model, obj_id, gid):
     return obj_id
 
 
+def _refuse_parent_cycle(item) -> None:
+    """422 if the parent just set leads back to this item. Only as far up as this session
+    can read: stopping at a hidden item says nothing about it."""
+    seen, node_id = {item.id}, item.parent_id
+    while node_id:
+        if node_id in seen:
+            abort(422, description="an item can't be inside itself")
+        seen.add(node_id)
+        node = db.session.get(Item, node_id)
+        node_id = node.parent_id if vault.readable(node) else None
+
+
 def _validate_money(data: dict) -> None:
     """422 on a NaN/Infinity price. money.to_money would quietly store it as 0,
     which turns a client bug into silently wrong valuations; like quantity, a
@@ -238,6 +250,7 @@ def _apply(item: Item, data: dict):
         _cascade_child_locations(item, set())
     if "parentId" in data:
         item.parent_id = _require_owned(Item, data["parentId"], gid)
+        _refuse_parent_cycle(item)
 
     if "labelIds" in data:
         labels = (

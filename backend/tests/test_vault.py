@@ -2970,6 +2970,38 @@ def test_reset_says_when_a_file_could_not_be_removed(auth_client, app, monkeypat
     assert [n for n in backup.namelist() if n.startswith("attachments/")] == []
 
 
+@pytest.mark.parametrize("shape", ["its own parent", "each other's parent"])
+def test_a_parent_cycle_cannot_stop_a_reset(shape, auth_client, app):
+    """With the backup refused too, this is the only way out, and it died with a 500. A row
+    from before the API refused these can still be one."""
+    a = _item(auth_client, "Secret One")
+    b = _item(auth_client, "Secret Two")
+    child = _item(auth_client, "Plain Child", parentId=a["id"])
+    with app.app_context():
+        one, two = db.session.get(Item, a["id"]), db.session.get(Item, b["id"])
+        one.parent_id, two.parent_id = (one.id, one.id) if shape == "its own parent" else (two.id, one.id)
+        one.hidden = two.hidden = True
+        db.session.commit()
+
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+
+    assert r.status_code == 200 and r.get_json()["destroyed"] == 2, r.get_data(as_text=True)
+    assert auth_client.get(f"/api/v1/items/{child['id']}").get_json()["parent"] is None
+
+
+def test_an_item_cannot_be_put_inside_itself(auth_client):
+    a = _item(auth_client, "A")
+    b = _item(auth_client, "B", parentId=a["id"])
+    c = _item(auth_client, "C", parentId=b["id"])
+
+    for item, parent in ((a, a), (a, b), (a, c)):
+        r = auth_client.patch(f"/api/v1/items/{item['id']}", json={"parentId": parent["id"]})
+        assert r.status_code == 422, r.get_data(as_text=True)
+    assert auth_client.get(f"/api/v1/items/{a['id']}").get_json()["parent"] is None
+    assert auth_client.patch(f"/api/v1/items/{b['id']}", json={"parentId": None}).status_code == 200
+    assert auth_client.patch(f"/api/v1/items/{a['id']}", json={"parentId": c["id"]}).status_code == 200
+
+
 def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
     plain = _item(auth_client, "Ordinary Telescope")
     other = _item(auth_client, "Ordinary Mount")

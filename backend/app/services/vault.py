@@ -488,6 +488,10 @@ def destroy_hidden(group) -> tuple:
     clusters = [s for s in db.session.query(AiSuggestion).filter_by(group_id=group.id,
                                                                     kind="cluster")
                 if about_hidden(s, ids)]
+    # Any member can set a parent, and a cycle among these rows can't be sorted for deletion.
+    for item in hidden:
+        item.parent_id = None
+    db.session.flush()
     # In one flush: a file's attachment goes with the file and with the item, and two
     # flushes would delete that row twice.
     with db.session.no_autoflush:
