@@ -70,8 +70,8 @@ def _limiter_key() -> str:
     would let an attacker mint a fresh bucket per attempt. Register stays on
     the bare IP for the same reason, and because keying it on the submitted
     email would let one address mint unlimited accounts by varying the email.
-    Elsewhere: the credential (hash of the normalised Authorization header)
-    when present, else the remote IP. Never raises."""
+    Elsewhere: the credential (hash of the normalised relayed key or Authorization
+    header) when present, else the remote IP. Never raises."""
     ip = get_remote_address() or "unknown"
     try:
         if request.path.endswith(_LOGIN_PATH):
@@ -86,7 +86,11 @@ def _limiter_key() -> str:
             return ip
         if request.path.endswith(_REGISTER_PATH):
             return ip
-        cred = normalise_credential(request.headers.get("Authorization") or "")
+        # A relayed MCP call names its caller beside the sidecar's one shared token
+        # (auth.ACTING_KEY_HEADER). Auth re-verifies it, so one it can't vouch for is a 401
+        # and gets nothing out of the bucket it was given.
+        cred = normalise_credential(request.headers.get("X-HBOX-Acting-Key")
+                                    or request.headers.get("Authorization") or "")
         if cred:
             return "cred:" + _digest(cred)
     except Exception:  # noqa: BLE001 - a key function must never break a request

@@ -350,3 +350,46 @@ def test_someone_refused_a_vault_route_does_not_use_up_its_limit(limited_client,
         [403] * (limit + 1)
 
     assert _ingress(limited_client, "owner", path, {"phrase": "x"}) == 200
+
+
+def test_each_relayed_mcp_caller_has_its_own_unlock_attempts(limited_client):
+    """Every relayed call carries the sidecar's one token, so they all drew from one bucket:
+    a stranger's guesses at their own vault could keep the operator's unlock refused."""
+    from app.integration_token import ensure_integration_token
+
+    app = limited_client.application
+    sidecar = ensure_integration_token(app)
+
+    def household(email):
+        tok = _register_and_login(limited_client, email)
+        headers = {"Authorization": f"Bearer {tok}"}
+        assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+                                   headers=headers).status_code == 200
+        return limited_client.post("/api/v1/tokens", json={"name": "mcp", "scope": "mcp"},
+                                   headers=headers).get_json()["token"]
+
+    operator, stranger = household("o@o.com"), household("s@s.com")
+
+    def unlock(key, phrase):
+        return limited_client.post(
+            "/api/v1/vault/unlock", json={"phrase": phrase},
+            headers={"Authorization": f"Bearer {sidecar}", "X-HBOX-Acting-Key": key}).status_code
+
+    assert [unlock(stranger, "wrong") for _ in range(10)] == [403] * 10
+    assert unlock(stranger, "wrong") == 429
+
+    assert unlock(operator, "right") == 200
+
+
+def test_a_forged_acting_key_gets_no_guess_for_its_fresh_bucket(limited_client):
+    """It keys the bucket, so one that can't be vouched for must not reach the phrase."""
+    token = _register_and_login(limited_client)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+                               headers=headers).status_code == 200
+
+    codes = [limited_client.post("/api/v1/vault/unlock", json={"phrase": "right"},
+                                 headers={**headers, "X-HBOX-Acting-Key": f"hh_forged{i}"}).status_code
+             for i in range(12)]
+
+    assert set(codes) == {401}, codes
