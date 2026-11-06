@@ -71,6 +71,12 @@ def unlock_attempt_allowed() -> bool:
     return user_unlock_attempt_allowed()
 
 
+def _phrase(data, key="phrase") -> str:
+    """A passphrase field of a request body. Anything but a string counts as none."""
+    value = data.get(key)
+    return value if isinstance(value, str) else ""
+
+
 @bp.get("/vault/status")
 @login_required
 def status():
@@ -92,8 +98,8 @@ def set_passphrase():
     Changing an existing phrase requires the current one — otherwise anyone
     with an open session could silently re-key the vault and lock the owner out.
     """
-    data = request.get_json(silent=True) or {}
-    phrase = (data.get("phrase") or "").strip()
+    data = json_body()
+    phrase = _phrase(data).strip()
     if not phrase:
         return jsonify({"error": "phrase required"}), 422
     if len(phrase) > _MAX_PHRASE:
@@ -101,7 +107,7 @@ def set_passphrase():
 
     group = current_group()
     if vault.configured(group):
-        current = (data.get("currentPhrase") or "").strip()
+        current = _phrase(data, "currentPhrase").strip()
         if not vault.check_passphrase(group, current):
             # 403, not 401: a wrong vault phrase is a refused action, not a
             # dead session. The SPA treats every 401 as "signed out".
@@ -121,8 +127,7 @@ def unlock():
     # Credential bucket: the decorator above. User bucket: here, after auth.
     if not user_unlock_attempt_allowed():
         abort(429)
-    data = request.get_json(silent=True) or {}
-    phrase = (data.get("phrase") or "")[:_MAX_PHRASE]
+    phrase = _phrase(json_body())[:_MAX_PHRASE]
     group = current_group()
     if not vault.configured(group):
         return jsonify({"error": "no vault passphrase is set"}), 409
