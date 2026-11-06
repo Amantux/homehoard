@@ -59,11 +59,11 @@ def test_list_restock_excludes_hidden_items(auth_client, app, gid):
 # ---- checkouts -------------------------------------------------------------
 
 def test_check_out_then_list_then_check_in(auth_client, app, gid):
-    _item(auth_client, "Ladder")
+    ladder = _item(auth_client, "Ladder")
 
     with app.app_context():
         out = _tool(gid, "check_out_item", name_or_id="Ladder", person="Sam")
-        assert out == {"ok": True, "checkedOut": "Ladder", "to": "Sam"}
+        assert out == {"ok": True, "id": ladder["id"], "checkedOut": "Ladder", "to": "Sam"}
         listed = _tool(gid, "list_checkouts")
         db.session.commit()
     assert [(r["name"], r["to"], r["overdue"]) for r in listed] == \

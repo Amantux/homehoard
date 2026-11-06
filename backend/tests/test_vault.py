@@ -1528,6 +1528,33 @@ def test_agent_merge_candidates_do_not_name_a_hidden_item(auth_client, app, gid)
     assert sorted(c["name"] for c in out["candidates"]) == ["Ordinary Telescope", "Other Telescope"]
 
 
+@pytest.mark.parametrize("tool, args", [
+    ("hide_item", {"name_or_id": "Plain Ring"}),
+    ("where_is", {"name_or_id": "Plain Ring"}),
+    ("get_item", {"name_or_id": "Plain Ring"}),
+    ("add_label_to_item", {"item": "Plain Ring", "label": "Jewelry"}),
+    ("check_out_item", {"name_or_id": "Plain Ring"}),
+    ("check_in_item", {"name_or_id": "Plain Ring"}),
+    ("merge_duplicate_items", {"keep_name_or_id": "Plain Ring",
+                               "source_name_or_id": "Other Ring"}),
+    ("merge_duplicate_items", {"keep_name_or_id": "Plain Ring",
+                               "source_name_or_id": "Other Ring", "confirm": True}),
+])
+def test_every_tool_says_which_item_it_means_by_id(tool, args, auth_client, app, gid):
+    """A chat keeps the result, and an item is often renamed before it is hidden. The name in
+    the result then ties the turn to nothing, and the old name and place read to anyone."""
+    plain = _item(auth_client, "Plain Ring")
+    _item(auth_client, "Other Ring")
+    auth_client.post("/api/v1/labels", json={"name": "Jewelry"})
+
+    with app.app_context():
+        if tool == "check_in_item":
+            _tool(gid, "check_out_item", name_or_id="Plain Ring")
+        out = _tool(gid, tool, **args)
+
+    assert plain["id"] in json.dumps(out), out
+
+
 # ---- chat history ------------------------------------------------------------
 
 class _Scripted:

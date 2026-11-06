@@ -258,7 +258,9 @@ def _item_brief(gid, it) -> dict:
 
 
 def execute_tool(gid: str, name: str, args: dict):
-    """Run one tool against the group's data. Returns a JSON-serializable value."""
+    """Run one tool against the group's data. Returns a JSON-serializable value. Whatever
+    it says about an item carries that item's "id": the trace is kept, and only the id
+    ties a turn to an item that has since been renamed and hidden (services/vault.py)."""
     if not isinstance(args, dict):
         args = {}
 
@@ -272,7 +274,7 @@ def execute_tool(gid: str, name: str, args: dict):
             return {"error": "no matching item"}
         it.hidden = True
         db.session.flush()  # stage only — the request owns the single commit
-        return {"hidden": it.name,
+        return {"id": it.id, "hidden": it.name,
                 "note": "It won't appear anywhere until the vault is unlocked."}
 
     if name == "unhide_items":
@@ -317,7 +319,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
-        return {"name": it.name, "placements": _item_brief(gid, it)["placements"]}
+        return {"id": it.id, "name": it.name, "placements": _item_brief(gid, it)["placements"]}
 
     if name == "list_locations":
         rows = (db.session.query(Location).filter_by(group_id=gid)
@@ -339,7 +341,7 @@ def execute_tool(gid: str, name: str, args: dict):
         if lb not in it.labels:
             it.labels.append(lb)
             db.session.flush()  # stage only — the request owns the single commit
-        return {"ok": True, "item": it.name, "label": lb.name}
+        return {"ok": True, "id": it.id, "item": it.name, "label": lb.name}
 
     if name == "list_restock":
         from ..restock import restock_suggestions  # local: policy lives once
@@ -361,7 +363,7 @@ def execute_tool(gid: str, name: str, args: dict):
         if not it:
             return {"error": "no matching item"}
         if it.checked_out:
-            return {"error": "already checked out",
+            return {"id": it.id, "error": "already checked out",
                     "checkedOutTo": it.checked_out_to}
         person = (args.get("person") or "").strip()
         it.checked_out = True
@@ -371,14 +373,14 @@ def execute_tool(gid: str, name: str, args: dict):
         db.session.add(CheckoutEntry(action="out", person=person,
                                      due=it.checkout_due, item_id=it.id))
         db.session.flush()  # stage only — the request owns the single commit
-        return {"ok": True, "checkedOut": it.name, "to": person}
+        return {"ok": True, "id": it.id, "checkedOut": it.name, "to": person}
 
     if name == "check_in_item":
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
         if not it.checked_out:
-            return {"error": "not checked out"}
+            return {"id": it.id, "error": "not checked out"}
         db.session.add(CheckoutEntry(action="in", person=it.checked_out_to,
                                      item_id=it.id))
         it.checked_out = False
@@ -386,7 +388,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out_at = None
         it.checkout_due = None
         db.session.flush()
-        return {"ok": True, "checkedIn": it.name}
+        return {"ok": True, "id": it.id, "checkedIn": it.name}
 
     if name == "merge_duplicate_items":
         keep, cands = _resolve_item_strict(gid, args.get("keep_name_or_id", ""))
@@ -421,7 +423,7 @@ def execute_tool(gid: str, name: str, args: dict):
                     "note": "Nothing was merged. Show this preview, ask the user "
                             "to confirm, then call again with confirm=true."}
         _merge_items(keep, source)
-        return {"ok": True, "kept": keep.name, "merged": source.name,
+        return {"ok": True, "id": keep.id, "kept": keep.name, "merged": source.name,
                 "quantity": num(keep.quantity)}
 
     return {"error": f"unknown tool {name}"}
