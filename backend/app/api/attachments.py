@@ -85,8 +85,8 @@ def upload(item_id):
 def download(item_id, attachment_id):
     _get_item(item_id)
     att = db.session.get(Attachment, attachment_id)
-    if not att or att.item_id != item_id:
-        abort(404)
+    if not att or att.item_id != item_id or not att.document:
+        abort(404)  # a linked video has no file
     return _send_stored(att.document.path, att.document.title)
 
 

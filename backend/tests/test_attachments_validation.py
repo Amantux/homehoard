@@ -71,3 +71,12 @@ def test_every_kind_the_model_documents_can_be_uploaded_and_echoed_back(kind, au
     assert att["type"] == kind
     assert auth_client.put(f"/api/v1/items/{item['id']}/attachments/{att['id']}",
                            json={"type": kind}).status_code == 200
+
+
+def test_downloading_a_link_is_a_404_not_a_crash(auth_client):
+    """A linked video has no file. It's in the same table, under the same routes."""
+    item = _item(auth_client)
+    video = auth_client.post(f"/api/v1/items/{item['id']}/videos",
+                             json={"url": "https://youtu.be/dQw4w9WgXcQ"}).get_json()
+
+    assert auth_client.get(f"/api/v1/items/{item['id']}/attachments/{video['id']}").status_code == 404
