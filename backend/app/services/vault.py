@@ -470,10 +470,10 @@ def seal_chat(gid) -> None:
             session.title = WITHHELD
 
 
-def destroy_hidden(group) -> int:
+def destroy_hidden(group) -> tuple:
     """The reset: every hidden item gone for good, with what would otherwise outlive it
     and hand it back to the person the reset refused. Commits, and removes the files only
-    once that has held. Returns how many items went."""
+    once that has held. Returns how many items went and how many files wouldn't."""
     hidden = (db.session.query(Item)
               .filter(Item.group_id == group.id, Item.hidden.is_(True)).all())
     seal_chat(group.id)                  # before the rows that key it are gone
@@ -495,13 +495,18 @@ def destroy_hidden(group) -> int:
             db.session.delete(row)       # an item cascades to its holdings/attachments/fields
     clear(group)                         # drop the phrase AND every open unlock
     db.session.commit()
-    for path in paths:
+    left = 0
+    for path in (p for path in paths for p in (path, thumbnails.thumb_path(path))):
         try:
             os.remove(path)
-        except OSError:
-            pass                         # best-effort: the row is the source of truth
-        thumbnails.remove(path)
-    return len(hidden)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:           # the row has gone, so nothing can retry this
+            left += 1
+            # By its uuid alone: the rest of the name is the upload's.
+            _LOGGER.warning("vault reset could not remove file %s: %s",
+                            os.path.basename(path)[:36], type(exc).__name__)
+    return len(hidden), left
 
 
 def hidden_count(gid) -> int:

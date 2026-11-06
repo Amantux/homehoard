@@ -189,7 +189,7 @@ def reset():
                         "They cannot be recovered, and their names are not shown here."),
         })
 
-    count = vault.destroy_hidden(group)
+    count, files_left = vault.destroy_hidden(group)
     _LOGGER.info("vault reset for group %s: %s item(s) destroyed", group.id, count)
-    return jsonify({"destroyed": count, "confirmed": True,
+    return jsonify({"destroyed": count, "filesLeft": files_left, "confirmed": True,
                     **vault.status(group)})

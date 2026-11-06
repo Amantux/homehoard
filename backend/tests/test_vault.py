@@ -2941,6 +2941,35 @@ def test_reset_leaves_nothing_of_a_hidden_item_behind(auth_client, app):
         conn.close()
 
 
+def test_reset_says_when_a_file_could_not_be_removed(auth_client, app, monkeypatch, caplog):
+    """The row is gone by then, so nothing can retry, and a backup no longer carries the
+    file. Someone with the disk still has to hear about it: the reset had said it was gone."""
+    item = _item(auth_client, "Secret Telescope")
+    doc = _upload(auth_client, f"/api/v1/items/{item['id']}/attachments", f"{MARK}.png", _png(),
+                  type="photo")["attachments"][-1]["document"]["id"]
+    _set_phrase(auth_client)
+    _hide(app, item["id"])
+    with app.app_context():
+        path = db.session.get(Document, doc).path
+
+    def refuses(target):
+        if target.startswith(path):
+            raise PermissionError(1, "Operation not permitted", target)
+        os.unlink(target)
+
+    monkeypatch.setattr("app.services.vault.os.remove", refuses)
+    with caplog.at_level("WARNING", logger="homehoard.vault"):
+        r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+
+    assert r.status_code == 200 and r.get_json()["filesLeft"] == 2, r.get_json()    # and its thumbnail
+    assert os.path.exists(path)
+    assert any("could not remove" in m for m in caplog.messages)
+    assert MARK not in "".join(caplog.messages), "the log names the hidden item's file"
+    monkeypatch.undo()
+    backup = zipfile.ZipFile(io.BytesIO(auth_client.get("/api/v1/backup").get_data()))
+    assert [n for n in backup.namelist() if n.startswith("attachments/")] == []
+
+
 def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
     plain = _item(auth_client, "Ordinary Telescope")
     other = _item(auth_client, "Ordinary Mount")
