@@ -396,7 +396,8 @@ def test_chat_502_hides_upstream_text_and_gives_a_ref(auth_client, monkeypatch, 
         r = auth_client.post("/api/v1/chat", json={"message": "hi"})
     assert r.status_code == 502
     err = r.get_json()["error"]
-    assert err.startswith("The AI provider returned an error (ref ")
+    assert err.startswith("The AI service returned an error (ref ")
+    assert "provider" not in err.lower(), "the chat panel would say no provider is set up"
     assert "upstream-secret" not in err and "claude request failed" not in err
     assert any("ProviderError" in m for m in caplog.messages)  # detail logged, not sent
 
@@ -406,7 +407,8 @@ def test_chat_stream_error_event_hides_upstream_text(auth_client, monkeypatch):
     r = auth_client.post("/api/v1/chat/stream", json={"message": "hi"})
     events = [json.loads(line) for line in r.get_data(as_text=True).splitlines() if line]
     err = [e for e in events if e["type"] == "error"][0]["error"]
-    assert err.startswith("The AI provider returned an error (ref ")
+    assert err.startswith("The AI service returned an error (ref ")
+    assert "provider" not in err.lower(), "the chat panel would say no provider is set up"
     assert "upstream-secret" not in err and "claude request failed" not in err
 
 

@@ -32,10 +32,11 @@ _LOGGER = logging.getLogger("homehoard.chat")
 
 def _provider_error_message(exc: ProviderError) -> str:
     """Curated text for a failed provider call: the upstream detail goes to the
-    log (scrubbed, with the request id) and the client gets only the id."""
+    log (scrubbed, with the request id) and the client gets only the id. Not the word
+    "provider": the chat panel takes an error holding it to mean none is set up."""
     rid = request_id_var.get()
     _LOGGER.warning("AI provider error (ref %s): %s", rid, safe_upstream_detail(exc))
-    return f"The AI provider returned an error (ref {rid})."
+    return f"The AI service returned an error (ref {rid})."
 
 
 def _get_session(session_id) -> ChatSession:
