@@ -210,13 +210,15 @@ def test_limiter_key_ignores_authorization_spelling(limited_client):
 
 
 def test_header_spelling_rotation_does_not_mint_buckets(limited_client):
-    # /vault/passphrase: 10/hour on the credential key, and no per-user bucket
-    # to mask a regression in the key itself.
+    # /vault/passphrase: 10/hour on the credential key, and the guess budget, which is
+    # also per user, has one left at the last call, so it can't mask a regression in the
+    # key itself. A bare token isn't a Bearer: a 401, refused before the limit counts it.
     tok = _register_and_login(limited_client)
+    spellings = [s for s in _SPELLINGS if s != "{}"]
     codes = [
         limited_client.post("/api/v1/vault/passphrase", json={"phrase": "x"},
                             headers={"Authorization": s.format(tok)}).status_code
-        for s in _SPELLINGS
+        for s in [*spellings, spellings[0]]
     ]
     assert 429 not in codes[:10], codes
     assert codes[10] == 429, codes
@@ -330,3 +332,21 @@ def test_guessing_the_password_through_change_password_is_limited(limited_client
         "username": "v@v.com", "password": "password"}).get_json()["token"].split(" ", 1)[-1]
     assert fresh != token
     assert guess(fresh, "password") == 429, "a fresh session got a fresh budget"
+
+def _ingress(c, who, path, body):
+    return c.post(f"/api/v1/vault/{path}", json=body, environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+                  headers={"X-Remote-User-Id": who}).status_code
+
+
+@pytest.mark.parametrize("path, limit", [("reset", 5), ("passphrase", 10)])
+def test_someone_refused_a_vault_route_does_not_use_up_its_limit(limited_client, path, limit):
+    """Behind ingress everyone shares one address, and the limit ran before the check, so a
+    member could keep the owner's only way out of a forgotten phrase shut."""
+    assert _ingress(limited_client, "owner", "lock", {}) == 200
+    assert limited_client.get("/api/v1/me", environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+                              headers={"X-Remote-User-Id": "member"}).status_code == 200
+
+    assert [_ingress(limited_client, "member", path, {"phrase": "x"}) for _ in range(limit + 1)] == \
+        [403] * (limit + 1)
+
+    assert _ingress(limited_client, "owner", path, {"phrase": "x"}) == 200

@@ -90,8 +90,8 @@ def status():
 
 
 @bp.post("/vault/passphrase")
-@limiter.limit("10/hour")
 @owner_required
+@limiter.limit("10/hour")  # after the check: see the reset's
 def set_passphrase():
     """Set or change the household passphrase. Owner-only: it gates every
     member's view, so it is household config, not a personal preference.
@@ -154,11 +154,12 @@ def lock():
 
 
 @bp.post("/vault/reset")
-# Destructive and owner-gated, but still rate-limited: a reset is also a way to
-# repeatedly probe how much is hidden.
-@limiter.limit("5/hour")
 @owner_required
 @no_api_key  # a key can't read the vault, so it mustn't be able to erase it
+# Destructive and owner-gated, but still rate-limited: a reset is also a way to
+# repeatedly probe how much is hidden. After the checks: behind ingress everyone shares
+# one address, and a member refused here could otherwise keep the owner's way out shut.
+@limiter.limit("5/hour")
 def reset():
     """Forgot the passphrase: reset the vault, at the price of its contents.
 
