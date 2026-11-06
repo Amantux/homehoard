@@ -39,7 +39,7 @@ from passlib.hash import bcrypt
 from ..backup_guard import paused as _backup_paused, refuse_during_backup
 from ..extensions import db
 from ..models import (
-    AiSuggestion, ChatSession, Group, Item, VaultUnlock, hash_token, utcnow,
+    AiSuggestion, ChatSession, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
 )
 from . import thumbnails
 
@@ -263,6 +263,16 @@ def readable_tag(tag) -> bool:
     if tag.kind != "item" or tag.item is None:
         return True
     return readable(tag.item)
+
+
+def readable_tags(gid, code) -> list:
+    """The household's tags answering to a scanned code that may be surfaced right now,
+    oldest first. Every question about who holds a code goes through here: the first tag
+    found might be a hidden item's, and the code must then read as if it weren't there."""
+    tags = (db.session.query(QrTag)
+            .filter(QrTag.group_id == gid, db.or_(QrTag.token == code, QrTag.code == code))
+            .order_by(QrTag.created_at, QrTag.id))
+    return [t for t in tags if readable_tag(t)]
 
 
 def readable_attachment(att) -> bool:

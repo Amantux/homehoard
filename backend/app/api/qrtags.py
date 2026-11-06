@@ -10,10 +10,9 @@ the app is reached through ingress.
 import io
 
 from flask import Blueprint, request, jsonify, abort, send_file
-from sqlalchemy.exc import IntegrityError
 
 from ..extensions import db
-from ..models import QrTag, Item, Bin, Location, KINDS, gen_token
+from ..models import QrTag, Item, Bin, Location, KINDS
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
@@ -99,17 +98,13 @@ def create_tag():
         value = (data.get("code") or "").strip()
         if not value:
             return jsonify({"error": "code is required for external tags"}), 422
-        existing = (
-            db.session.query(QrTag)
-            .filter_by(group_id=current_group().id, code=value)
-            .first()
-        )
-        if existing:
-            # Bare whoever holds it, so the answer doesn't tell a hidden item's code
-            # from a visible one's.
+        # A hidden item's code reads as free while locked: a scan calls it unknown, so
+        # a refusal could only mean something hidden holds it. Its token stays generated
+        # for the same reason: tokens are unique across every household, so one that was
+        # the code would clash, or come back different, whenever anyone else holds it.
+        if vault.readable_tags(current_group().id, value):
             return jsonify({"error": "that code is already assigned"}), 409
         tag.code = value
-        tag.token = value if len(value) <= 60 else gen_token()
         tag.code_format = data.get("codeFormat", "barcode")
     else:
         # HomeHoard-generated QR: token doubles as the code.
@@ -117,13 +112,7 @@ def create_tag():
         tag.code_format = "qr"
 
     db.session.add(tag)
-    try:
-        db.session.commit()
-    except IntegrityError:
-        # A token is unique across households, and a generated one has no code for the
-        # check above to find.
-        db.session.rollback()
-        return jsonify({"error": "that code is already assigned"}), 409
+    db.session.commit()
     return jsonify(qrtag_out(tag, scan_url(tag.token))), 201
 
 
@@ -165,13 +154,7 @@ def resolve(value):
     code (barcode / own QR payload). If the scanned value is a full HomeHoard
     scan URL, the caller should pass just the token portion.
     """
-    gid = current_group().id
-    tag = (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == value, QrTag.code == value))
-        .first()
-    )
-    if not tag or not vault.readable_tag(tag):
+    tags = vault.readable_tags(current_group().id, value)
+    if not tags:
         return jsonify({"error": "not found", "code": value}), 404
-    return jsonify(qrtag_out(tag, scan_url(tag.token)))
+    return jsonify(qrtag_out(tags[0], scan_url(tags[0].token)))

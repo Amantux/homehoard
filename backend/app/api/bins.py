@@ -2,11 +2,9 @@ from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload, joinedload
 
 from ..models import Bin, Item, ItemHolding, Location, QrTag
-from ..models.qrtag import gen_token
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import list_limit, json_body
@@ -65,10 +63,9 @@ def create_bin():
     code = (data.get("code") or "").strip()
     if code:
         # Reject a code already in use BEFORE creating the bin, so a taken barcode
-        # never leaves an orphan bin behind (mirrors POST /qr-tags' 409).
-        taken = (db.session.query(QrTag)
-                 .filter_by(group_id=current_group().id, code=code).first())
-        if taken:
+        # never leaves an orphan bin behind (mirrors POST /qr-tags' 409, and why a
+        # hidden item's code reads as free).
+        if vault.readable_tags(current_group().id, code):
             return jsonify({"error": "that code is already assigned"}), 409
     b = Bin(
         name=data.get("name", ""),
@@ -84,16 +81,9 @@ def create_bin():
         db.session.add(QrTag(
             kind="bin", bin_id=b.id, group_id=current_group().id,
             source="external", code=code,
-            token=code if len(code) <= 60 else gen_token(),
             code_format=data.get("codeFormat", "barcode"),
         ))
-    try:
-        db.session.commit()
-    except IntegrityError:
-        # A token is unique across households, and a generated one has no code for the
-        # check above to find.
-        db.session.rollback()
-        return jsonify({"error": "that code is already assigned"}), 409
+    db.session.commit()
     return jsonify(bin_out(b)), 201
 
 

@@ -7,7 +7,7 @@ from flask import Blueprint, request, jsonify
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import Item, Bin, Location, QrTag, Label
+from ..models import Item, Bin, Location, Label
 from ..auth import login_required, current_group
 from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
 from ..services import resolve
@@ -43,13 +43,8 @@ def barcode_lookup(code):
     target; a product barcode already on an item returns that item. Inventory-only
     (no network) — external product identification is /items/identify/<code>."""
     gid = current_group().id
-    tag = (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == code, QrTag.code == code))
-        .first()
-    )
-    if not tag or tag.target is None or not vault.readable_tag(tag):
+    tag = next(iter(vault.readable_tags(gid, code)), None)
+    if not tag or tag.target is None:
         # An item already carrying this product barcode? (Duplicates are allowed —
         # two identical items share a UPC — so resolve deterministically: oldest first.)
         # A tag on a hidden item lands here too: it reads as unregistered while locked.

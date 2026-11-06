@@ -25,7 +25,7 @@ from werkzeug.datastructures import ImmutableMultiDict
 from app.extensions import db
 from app.integration_token import ensure_integration_token
 from app.models import (
-    AiSuggestion, ChatMessage, ChatSession, Document, Item, Job, QrTag, VaultUnlock,
+    AiSuggestion, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag, VaultUnlock,
 )
 from app.services import vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
@@ -2302,41 +2302,101 @@ def test_a_hidden_items_qr_tag_cannot_be_deleted_while_locked(auth_client, app):
         "the delete went through while locked"
 
 
-def test_a_taken_code_is_refused_the_same_whoever_holds_it(auth_client, app):
-    """The refusal echoed the holder's tag, summary and all, and a bare one for a hidden
-    holder alone would have told the two apart. That the code is taken does still show, and
-    can't stop showing while a code has one holder."""
+def _link(c, item, code):
+    return c.post("/api/v1/qr-tags", json={"kind": "item", "targetId": item["id"],
+                                           "source": "external", "code": code})
+
+
+def test_a_code_on_a_hidden_item_reads_as_free_while_locked(auth_client, app):
+    """A scan calls it unknown, so "already assigned" could only mean something hidden holds
+    it. The answer can't differ anywhere, the token it hands back included: a token is the
+    code when it can be, and only a clash would say otherwise."""
     mine = _item(auth_client, "Ordinary Telescope")
     _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
-    _tag(auth_client, _item(auth_client, "Visible Holder"), source="external", code="TAG-0001")
+    _secret_with_tag(auth_client, app, source="external", code="TAG-4712")
 
-    hidden = auth_client.post("/api/v1/qr-tags", json={
-        "kind": "item", "targetId": mine["id"], "source": "external", "code": "TAG-4711"})
-    shown = auth_client.post("/api/v1/qr-tags", json={
-        "kind": "item", "targetId": mine["id"], "source": "external", "code": "TAG-0001"})
+    held, free = _link(auth_client, mine, "TAG-4711"), _link(auth_client, mine, "TAG-0002")
+    held_bin = auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-4712"})
+    free_bin = auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-0003"})
 
-    assert hidden.status_code == shown.status_code == 409
-    assert hidden.get_json() == shown.get_json() == {"error": "that code is already assigned"}
-    for bit in _SECRET_BITS:
-        assert bit not in hidden.get_data(as_text=True)
+    assert held.status_code == free.status_code == held_bin.status_code == free_bin.status_code == 201
+    assert held.get_json()["code"] == "TAG-4711"
+    assert held.get_json()["token"] != "TAG-4711" and free.get_json()["token"] != "TAG-0002"
+    for bit in ("Secret Telescope", "behind the panel", "999"):
+        assert bit not in held.get_data(as_text=True)
 
 
-def test_a_generated_tags_token_as_a_code_is_refused_not_a_crash(auth_client, app):
-    """A generated tag keeps no code to find, so only the database's unique token stopped
-    this, as a 500. A locked scan calls that sticker unknown, so anyone can walk into it."""
+def test_a_code_shared_with_a_hidden_item_scans_as_what_this_session_may_see(auth_client, app):
+    """The scan took the first tag it found and gave up if that was the hidden one, so the
+    code just linked would read as unknown. Once unlocked, the one linked first wins."""
     mine = _item(auth_client, "Ordinary Telescope")
-    _, tag = _secret_with_tag(auth_client, app)
+    secret, _ = _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
+    assert _link(auth_client, mine, "TAG-4711").status_code == 201
 
-    linked = auth_client.post("/api/v1/qr-tags", json={
-        "kind": "item", "targetId": mine["id"], "source": "external", "code": tag["token"]})
-    binned = auth_client.post("/api/v1/bins", json={"name": "Crate", "code": tag["token"]})
+    def scanned():
+        barcode = auth_client.get("/api/v1/barcode/TAG-4711").get_json()
+        resolved = auth_client.get("/api/v1/qr-tags/resolve/TAG-4711").get_json()
+        assert barcode["targetId"] == resolved["targetId"]
+        return barcode["targetId"]
 
-    for r in (linked, binned):
-        assert r.status_code == 409, r.get_data(as_text=True)
-        assert r.get_json() == {"error": "that code is already assigned"}
-    assert auth_client.get("/api/v1/bins").get_json() == [], "the bin was left behind"
+    assert scanned() == mine["id"]
+    _unlock(auth_client)
+    assert scanned() == secret["id"]
+    auth_client.post("/api/v1/vault/lock", json={})
+    assert scanned() == mine["id"]
+
+
+def test_a_code_this_session_can_see_is_still_taken(auth_client, app):
+    """Two things answering to one code is what the refusal is for, so it goes on wherever
+    a scan would have found the holder: a visible item, a generated tag's token, a hidden
+    item with the vault open."""
+    mine = _item(auth_client, "Ordinary Telescope")
+    _tag(auth_client, _item(auth_client, "Visible Holder"), source="external", code="TAG-0001")
+    generated = _tag(auth_client, _item(auth_client, "Visible Generated"))
+    _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
+
+    def refused(code):
+        for r in (_link(auth_client, mine, code),
+                  auth_client.post("/api/v1/bins", json={"name": "Crate", "code": code})):
+            assert r.status_code == 409, r.get_data(as_text=True)
+            assert r.get_json() == {"error": "that code is already assigned"}
+
+    refused("TAG-0001")
+    refused(generated["token"])
+    assert _link(auth_client, mine, "TAG-4711").status_code == 201, "locked: it reads as free"
+    _unlock(auth_client)
+    assert auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-4711"}).status_code == 409
+    assert _link(auth_client, mine, "TAG-5555").status_code == 201
+    assert auth_client.get("/api/v1/bins").get_json() == [], "a refused bin was left behind"
+
+
+def test_another_households_code_is_not_this_ones_business(auth_client, app):
+    """A token is unique across every household, so one that was the code said a stranger's
+    item held it, hidden or not. Both households can use the same code."""
+    _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
+    stranger = app.test_client()
+    stranger.post("/api/v1/users/register", json={"email": "s@s.com", "password": "password", "name": "S"})
+    stranger.environ_base["HTTP_AUTHORIZATION"] = stranger.post(
+        "/api/v1/users/login", json={"username": "s@s.com", "password": "password"}).get_json()["token"]
+    theirs = _item(stranger, "Their Telescope")
+
+    assert _link(stranger, theirs, "TAG-4711").status_code == 201
+    assert stranger.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-4711"}).status_code == 409
+    assert stranger.get("/api/v1/qr-tags/resolve/TAG-4711").get_json()["targetId"] == theirs["id"]
+
+
+def test_an_old_tag_whose_token_is_its_code_clashes_with_nothing(auth_client, app):
+    """Tags made before this kept the code as their token, here and in other households."""
+    mine = _item(auth_client, "Ordinary Telescope")
     with app.app_context():
-        assert db.session.query(QrTag).count() == 1
+        elsewhere = Group(name="Elsewhere")
+        db.session.add(elsewhere)
+        db.session.flush()
+        db.session.add(QrTag(kind="location", group_id=elsewhere.id, source="external",
+                             code="OLD-1", token="OLD-1"))
+        db.session.commit()
+
+    assert _link(auth_client, mine, "OLD-1").status_code == 201
 
 
 def test_notifications_never_name_a_hidden_item_even_when_unlocked(auth_client, app):
