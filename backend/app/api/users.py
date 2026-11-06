@@ -185,6 +185,7 @@ def get_self():
 
 @bp.put("/users/self")
 @login_required
+@no_api_key  # with no password asked, a key could change the email the owner signs in with
 def update_self():
     data = json_body()
     user = current_user()

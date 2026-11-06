@@ -929,12 +929,21 @@ def test_a_key_cannot_change_the_password_for_a_session(auth_client, app):
     """It answers with a session, and that session isn't an API key: it could then take
     what is refused above. Without the password it was an oracle for finding it, and the
     real owner would have been signed out and locked out."""
-    c = _api_key_client("write key", auth_client, app)
+    c = _api_key_client("full key", auth_client, app)
 
     r = c.put("/api/v1/users/change-password", json={"current": "password", "new": "stolen-password"})
 
     assert r.status_code == 403, r.get_data(as_text=True)
     assert "token" not in r.get_json()
+    assert auth_client.post("/api/v1/users/login", json={
+        "username": "t@t.com", "password": "password"}).status_code == 200
+
+
+def test_a_key_cannot_change_the_email_the_owner_signs_in_with(auth_client, app):
+    """No password needed, and it locks them out just as well."""
+    c = _api_key_client("full key", auth_client, app)
+
+    assert c.put("/api/v1/users/self", json={"email": "stolen@example.com"}).status_code == 403
     assert auth_client.post("/api/v1/users/login", json={
         "username": "t@t.com", "password": "password"}).status_code == 200
 
