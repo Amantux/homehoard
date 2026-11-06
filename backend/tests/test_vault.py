@@ -191,6 +191,34 @@ def _tool(gid, name, **args):
     return execute_tool(gid, name, args)
 
 
+def test_a_csv_round_trip_keeps_a_hidden_item_hidden(auth_client, app):
+    """An unlocked export is how the README says to take a complete copy. Restoring it brought
+    the hidden items back in plain view, the same way undoing a merge used to."""
+    _secret(auth_client, app)
+    _item(auth_client, "Ordinary Hammer")
+    _unlock(auth_client)
+    exported = auth_client.get("/api/v1/items/export").get_data(as_text=True)
+    assert "Secret Telescope" in exported
+    for item in auth_client.get("/api/v1/items").get_json()["items"]:
+        assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
+
+    r = auth_client.post("/api/v1/items/import", json={"data": exported})
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    auth_client.post("/api/v1/vault/lock", json={})
+    listed = auth_client.get("/api/v1/items").get_data(as_text=True)
+    assert "Secret Telescope" not in listed and "Ordinary Hammer" in listed
+    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 1
+
+
+def test_a_csv_with_no_hidden_column_hides_nothing(auth_client):
+    """A homebox export, or one from before this column."""
+    r = auth_client.post("/api/v1/items/import", json={"data": "HB.name\nOrdinary Hammer\n"})
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 0
+
+
 def test_agent_can_hide_then_unlock_and_lock(auth_client, app, gid):
     item = _item(auth_client, "Secret Telescope")
     _set_phrase(auth_client, "open sesame")
