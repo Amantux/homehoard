@@ -204,10 +204,6 @@ def visible(query, *, include_hidden=None):
     listing or unhiding hidden items means unlocking first. `include_hidden`
     is accepted only so existing callers keep working; `True` no longer skips
     the vault (it means the same as None), `False` filters even when unlocked.
-
-    Deliberately NOT applied to the `misc.py` maintenance routines
-    (ensure_asset_ids, zero_time_fields, set_primary_photos): they repair data
-    across every row and surface nothing to a user.
     """
     if include_hidden is not False and is_unlocked():
         return query

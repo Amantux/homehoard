@@ -25,7 +25,8 @@ from werkzeug.datastructures import ImmutableMultiDict
 from app.extensions import db
 from app.integration_token import ensure_integration_token
 from app.models import (
-    AiSuggestion, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag, VaultUnlock,
+    AiSuggestion, Attachment, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag,
+    VaultUnlock,
 )
 from app.services import vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
@@ -1124,6 +1125,64 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /vault/unlock
     DELETE          /videos/<attachment_id>
 """.strip().splitlines() for m in line.split()[0].split(",") for r in line.split()[1:]}
+
+
+def test_the_maintenance_actions_leave_a_hidden_item_alone_while_locked(auth_client, app):
+    """Their counts said whether a hidden item has a photo or a date with a time in it, and
+    what they did to it was a locked write. Each now counts the visible item alone, until
+    someone unlocks."""
+    ids = {name: _item(auth_client, name, purchaseDate="2024-01-02T11:22:33",
+                       warrantyExpires="2025-01-02T11:22:33")["id"] for name in ("Plain", "Secret")}
+    for name, item_id in ids.items():
+        _upload(auth_client, f"/api/v1/items/{item_id}/attachments", f"{name}.png", _png(), type="photo")
+    with app.app_context():
+        for a in db.session.query(Attachment):
+            a.primary = False
+            os.remove(a.document.path + ".thumb.jpg")
+        for i in db.session.query(Item):
+            i.import_ref = ""
+        db.session.commit()
+    _hide(app, ids["Secret"])
+
+    def the_secret():
+        with app.app_context():
+            row = db.session.get(Item, ids["Secret"])
+            return (row.purchase_date, row.warranty_expires, row.import_ref,
+                    [a.primary for a in row.attachments],
+                    [os.path.exists(a.document.path + ".thumb.jpg") for a in row.attachments])
+
+    untouched = the_secret()
+    answers = {route: auth_client.post(f"/api/v1/actions/{route}", json={}).get_json()
+               for route in ("zero-item-time-fields", "set-primary-photos", "ensure-import-refs",
+                             "generate-thumbnails")}
+
+    assert answers == {"zero-item-time-fields": {"completed": 2},     # one item, two dates
+                       "set-primary-photos": {"completed": 1},
+                       "ensure-import-refs": {"completed": 1},
+                       "generate-thumbnails": {"generated": 1, "skipped": 0}}
+    assert the_secret() == untouched, "a locked session wrote to a hidden item"
+
+    _unlock(auth_client)
+    assert auth_client.post("/api/v1/actions/zero-item-time-fields", json={}).get_json() == {"completed": 2}
+    assert auth_client.post("/api/v1/actions/set-primary-photos", json={}).get_json() == {"completed": 1}
+    assert auth_client.post("/api/v1/actions/generate-thumbnails", json={}).get_json() == {
+        "generated": 1, "skipped": 1}
+
+
+def test_ensuring_asset_ids_skips_hidden_items_but_not_their_ids(auth_client, app, gid):
+    """A hidden item keeps its number, so a visible one mustn't be given it, and one with none
+    gets none until someone who can see it asks."""
+    with app.app_context():
+        db.session.add_all([Item(name="Secret Held", group_id=gid, hidden=True, asset_id=1),
+                            Item(name="Secret Bare", group_id=gid, hidden=True),
+                            Item(name="Plain", group_id=gid)])
+        db.session.commit()
+
+    assert auth_client.post("/api/v1/actions/ensure-asset-ids", json={}).get_json() == {"completed": 1}
+
+    with app.app_context():
+        ids = {i.name: i.asset_id for i in db.session.query(Item)}
+    assert ids == {"Secret Held": 1, "Secret Bare": 0, "Plain": 2}
 
 
 def test_every_write_route_says_how_a_hidden_item_can_reach_it(app):

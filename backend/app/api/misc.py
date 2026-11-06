@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
 from ..models import Group, Item, User
+from ..services import vault
 from ..services.csv_io import CsvImportError, export_items, import_items
 from ._validation import json_body
 
@@ -458,15 +459,17 @@ def bill_of_materials():
 @bp.post("/actions/ensure-asset-ids")
 @login_required
 def ensure_asset_ids():
+    gid = current_group().id
     items = (
-        db.session.query(Item)
-        .filter_by(group_id=current_group().id)
+        vault.visible(db.session.query(Item))
+        .filter_by(group_id=gid)
         .order_by(Item.created_at.asc())
         .all()
     )
     next_id = 1
     completed = 0
-    used = {i.asset_id for i in items if i.asset_id}
+    # From every row: an id a hidden item holds can't be given out again.
+    used = {a for (a,) in db.session.query(Item.asset_id).filter_by(group_id=gid) if a}
     for i in items:
         if not i.asset_id:
             while next_id in used:
@@ -489,7 +492,7 @@ def ensure_asset_ids():
 def ensure_import_refs():
     import uuid
 
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
         if not i.import_ref:
@@ -502,7 +505,7 @@ def ensure_import_refs():
 @bp.post("/actions/zero-item-time-fields")
 @login_required
 def zero_time_fields():
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
         for attr in ("purchase_date", "sold_date", "warranty_expires"):
@@ -517,7 +520,7 @@ def zero_time_fields():
 @bp.post("/actions/set-primary-photos")
 @login_required
 def set_primary_photos():
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
         photos = [a for a in i.attachments if a.type == "photo"]
@@ -556,8 +559,6 @@ def get_by_asset(asset_id):
             num = int(asset_id)
     except ValueError:
         return jsonify({"error": "invalid asset id"}), 422
-    from ..services import vault
-
     # Through the vault: asset ids are sequential, so an unfiltered lookup
     # would enumerate hidden items one id at a time while locked.
     items = (
@@ -580,8 +581,6 @@ def _whole_database_denied():
     denied = _instance_admin_or_403()
     if denied:
         return denied
-    from ..services import vault
-
     group = current_group()
     if vault.hidden_count(group.id) and not vault.is_unlocked(group):
         return jsonify({"error": "This copy would include your hidden items. "
