@@ -287,6 +287,45 @@ def test_endpoint_and_chat_attempts_share_one_counter(limited):
     assert "Too many" in _chat_guess(c, app, gid, phrase=PHRASE).get_json()["reply"]
 
 
+class _GuessesInOneTurn:
+    """One model turn that tries every phrase it was given."""
+    name = "fake"
+
+    def __init__(self, phrases):
+        self.phrases = phrases
+
+    def available(self):
+        return True
+
+    def chat(self, messages, system="", tools=None, max_tokens=2048):
+        phrases, self.phrases = self.phrases, []
+        if not phrases:
+            return ChatResult(content="Done.")
+        return ChatResult(tool_calls=[ToolCall(id=str(i), name="unhide_items", arguments={"phrase": p})
+                                      for i, p in enumerate(phrases)])
+
+
+def test_the_model_tries_phrases_from_the_same_bucket(limited, monkeypatch):
+    """A model that calls the tool, told to or not, is a third door onto the same secret,
+    and one turn can knock many times."""
+    c, app, gid = limited
+    _setup_vault(c, app, gid)
+    checked = []
+    real = vault.check_passphrase
+    monkeypatch.setattr(vault, "check_passphrase",
+                        lambda g, p: checked.append(p) or real(g, p))
+    guesses = [f"guess {i}" for i in range(40)]
+    monkeypatch.setattr("app.api.chat.get_provider",
+                        lambda: _GuessesInOneTurn([*guesses, PHRASE]))
+
+    r = c.post("/api/v1/chat", json={"message": "try these"})
+
+    assert r.status_code == 200, r.data[:200]
+    assert len(checked) == 10, "the tool went past the shared limit"
+    assert c.get("/api/v1/vault/status").get_json()["locked"] is True
+    assert c.post("/api/v1/vault/unlock", json={"phrase": PHRASE}).status_code == 429
+
+
 # --- provider errors are curated --------------------------------------------
 
 from app.services.ai.base import ProviderError  # noqa: E402
