@@ -553,6 +553,22 @@ def owner_required(fn):
     return wrapper
 
 
+def no_api_key(fn):
+    """Below `owner_required` or `login_required`, on a route that hands over the whole
+    database, hidden items included, or a session that could. An API key of any scope or
+    access can't: not a read-only one, and not the integration token, which is an owner
+    and which MCP callers relay through. These are for a person signed in."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _bearer_token(request.headers.get("Authorization", ""))
+        if token and token.startswith(TOKEN_PREFIX):
+            return jsonify({"error": "this can't be done with an API key: sign in instead",
+                            "requestId": request_id_var.get()}), 403
+        return fn(*args, **kwargs)
+
+    return wrapper
+
+
 def current_user() -> User:
     return g.current_user
 

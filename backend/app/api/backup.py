@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, send_file
 
-from ..auth import owner_required
+from ..auth import no_api_key, owner_required
 from ..extensions import db
 
 bp = Blueprint("backup", __name__)
@@ -20,6 +20,7 @@ bp = Blueprint("backup", __name__)
 
 @bp.get("/backup")
 @owner_required
+@no_api_key
 def download_backup():
     """Stream a ZIP containing a consistent SQLite snapshot + attachments.
 
@@ -29,7 +30,8 @@ def download_backup():
     Owner-only, deliberately: the database file inherently contains hidden
     (vault) items in PLAINTEXT — the vault passphrase gates the UI/API views,
     not the storage — and that completeness is exactly what makes this a full
-    backup. A member must not be able to bulk-exfiltrate the vault this way.
+    backup. A member must not be able to bulk-exfiltrate the vault this way, and
+    nor must an API key, whoever minted it.
 
     Restore is intentionally NOT offered here: restoring onto a live add-on
     (Supervisor-managed /data) is a documented open problem — see

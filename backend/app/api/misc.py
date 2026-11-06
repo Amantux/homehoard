@@ -9,7 +9,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..auth import current_group, login_required, owner_required
+from ..auth import current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
 from ..models import Group, Item
 from ..services.csv_io import CsvImportError, export_items, import_items
@@ -558,6 +558,7 @@ def get_by_asset(asset_id):
 
 @bp.post("/migrate/postgres")
 @owner_required
+@no_api_key
 def migrate_postgres():
     """Copy the whole SQLite database into an EMPTY PostgreSQL target, then the
     operator sets HBOX_DATABASE_URL + restarts to run on it. Owner-only; never

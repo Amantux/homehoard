@@ -9,6 +9,7 @@ from ..auth import (
     current_user,
     hash_password,
     login_required,
+    no_api_key,
     verify_password,
 )
 from flask_limiter.util import get_remote_address
@@ -151,6 +152,7 @@ def login():
 
 @bp.get("/users/refresh")
 @login_required
+@no_api_key  # or a read-only key trades itself for a session that can do anything
 def refresh():
     token = create_token(current_user())
     return jsonify({"token": f"Bearer {token}", "expiresAt": None})
