@@ -445,8 +445,8 @@ what goes before anything does:
 - the passphrase, and every open unlock;
 - in chat history, any turn where the assistant looked one up or was asked to unlock,
   and the later turns of that chat, except those run locked after the item was hidden.
-  In a chat from before this feature nothing says when it was hidden, so that is every
-  later turn. These read `[Removed when the vault was reset]` from then on. A chat that
+  An older chat doesn't record when it was hidden, so there that is every later turn.
+  These read `[Removed when the vault was reset]` from then on. A chat that
   only mentions a hidden name stays, as nothing can tell "the Will" from "it will rain".
 
 Standalone, the same thing works over HTTP with a signed-in owner's session. An API key
@@ -517,8 +517,8 @@ This is access control **inside the app**, not encryption:
   chat from before the item was hidden. What you type into a chat while locked stays
   readable to the whole household, a hidden item's name included: withholding it would
   tell anyone typing guesses that they had got one right.
-- Chats from before this feature recorded none of that, so while anything older than
-  them is hidden they read as a placeholder whole, until you unlock. After a reset they
+- Older chats, from before HomeHoard recorded any of that, read as a placeholder whole
+  while anything older than them is hidden, until you unlock. After a reset they
   read as written again, unless a tool had returned the item by the name it has now: one
   looked up under an older name can't be tied to it, and stays readable.
 - A locked session still sees that things are hidden: how many, and when one last

@@ -158,8 +158,8 @@ _RESET_WARNING = (
     "removes the passphrase and closes every open unlock. Visible items stored inside them stay. "
     "In chat history it overwrites any turn where the assistant looked one up or was asked to "
     "unlock, and the later turns of that chat, except those run locked after the item was hidden. "
-    "In chats from before this feature, that is every later turn. Their names are not shown here, "
-    "and nothing here can bring them back: take a Home Assistant or scripts/backup.py backup "
+    "In older chats, which don't record when, that is every later turn. Their names are not shown "
+    "here, and nothing here can bring them back: take a Home Assistant or scripts/backup.py backup "
     "first if you might want them."
 )
 

@@ -81,8 +81,8 @@ deletes everything inside it**, with its files, QR codes and AI suggestions, and
 the passphrase. If you might want those items back, take a Home Assistant backup first:
 one made before the reset still has everything. It also overwrites any chat turn where
 the assistant looked an item up or was asked to unlock, and the later turns of that chat,
-except those run locked after the item was hidden; in a chat from before this feature,
-every later turn. The button shows a count and asks first.
+except those run locked after the item was hidden; in older chats, every later turn. The
+button shows a count and asks first.
 It deletes rather than simply re-keying on purpose: if an owner could re-key
 their way in, the passphrase would protect nothing from the people most likely
 to look.
@@ -97,9 +97,9 @@ reset the vault. If you unlock via chat, type the phrase when the assistant asks
 goes straight to the vault. A phrase written into your request reaches your configured
 LLM provider, though the history doesn't keep it — unlock from the UI if that matters.
 What you type into a chat while locked stays readable to the whole household, a hidden
-item's name included: withholding it would confirm a guess. Chats from before this
-feature can't be checked, so while anything older than them is hidden they read as a
-placeholder, until you unlock. Anyone can delete a place or label a hidden item is on,
+item's name included: withholding it would confirm a guess. Older chats can't be checked,
+so while anything older than them is hidden they read as a placeholder, until you unlock.
+Anyone can delete a place or label a hidden item is on,
 since they can't be told it is there: the item stays, and a place it was in is noted in
 its notes.
 
