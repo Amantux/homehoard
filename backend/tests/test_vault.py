@@ -1458,6 +1458,45 @@ def test_a_suggestion_about_a_hidden_item_stays_out_of_the_review_queue(auth_cli
     assert r.status_code == 200
 
 
+def test_deleting_a_place_while_locked_keeps_where_a_hidden_item_was(auth_client, app):
+    """The place reads as empty to a locked session, and goes. Its placements go with it, as
+    anyone's do, but nobody deleting it could have known about this one, so it says where it
+    was, for whoever unlocks. A visible item's was in the count they were shown."""
+    house = auth_client.post("/api/v1/locations", json={"name": "House"}).get_json()
+    room = auth_client.post("/api/v1/locations", json={"name": "Safe Room",
+                                                       "parentId": house["id"]}).get_json()
+    closet = auth_client.post("/api/v1/locations", json={"name": "Closet",
+                                                         "parentId": room["id"]}).get_json()
+    box = auth_client.post("/api/v1/bins", json={"name": "Strongbox", "locationId": room["id"]}).get_json()
+    in_bin = _item(auth_client, "Secret Ring", binId=box["id"], notes="Grandma's")
+    in_closet = _item(auth_client, "Secret Coat", locationId=closet["id"])
+    plain = _item(auth_client, "Plain Coat", locationId=closet["id"])
+    _hide(app, in_bin["id"])
+    _hide(app, in_closet["id"])
+
+    assert auth_client.get(f"/api/v1/locations/{room['id']}").get_json()["itemCount"] == 0
+    assert auth_client.delete(f"/api/v1/locations/{room['id']}").status_code == 204
+
+    assert auth_client.get(f"/api/v1/items/{plain['id']}").get_json()["notes"] == ""
+    _unlock(auth_client)
+    ring = auth_client.get(f"/api/v1/items/{in_bin['id']}").get_json()
+    coat = auth_client.get(f"/api/v1/items/{in_closet['id']}").get_json()
+    assert ring["location"] is None and ring["notes"].startswith("Grandma's\n")
+    assert "House › Safe Room › Strongbox" in ring["notes"]
+    assert "House › Safe Room › Closet" in coat["notes"]
+
+
+def test_deleting_a_place_while_unlocked_leaves_the_notes_alone(auth_client, app):
+    """They saw it in the count, and said yes."""
+    room = auth_client.post("/api/v1/locations", json={"name": "Safe Room"}).get_json()
+    secret = _secret(auth_client, app, locationId=room["id"])
+    _unlock(auth_client)
+
+    assert auth_client.delete(f"/api/v1/locations/{room['id']}").status_code == 204
+
+    assert auth_client.get(f"/api/v1/items/{secret['id']}").get_json()["notes"] == ""
+
+
 def test_a_hidden_item_cannot_be_taken_out_of_a_bin_while_locked(auth_client, app):
     """The 204 said "yes, that item is in this bin", and moved it."""
     box = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()
