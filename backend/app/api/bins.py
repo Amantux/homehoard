@@ -35,8 +35,10 @@ def list_bins():
         q = q.filter(Bin.location_id == location_id)
     bins = q.order_by(Bin.name, Bin.id).limit(list_limit()).all()
     # itemCount from one grouped COUNT rather than hydrating every holding row.
+    # Through the vault, like bin_out's: a count reveals that something is there.
     counts = dict(
-        db.session.query(ItemHolding.bin_id, func.count(ItemHolding.id))
+        vault.visible(db.session.query(ItemHolding.bin_id, func.count(ItemHolding.id))
+                      .join(Item, Item.id == ItemHolding.item_id))
         .filter(ItemHolding.bin_id.in_([b.id for b in bins]))
         .group_by(ItemHolding.bin_id)
         .all()
@@ -169,7 +171,7 @@ def add_item(bin_id, item_id):
 def remove_item(bin_id, item_id):
     _get(bin_id)
     item = db.session.get(Item, item_id)
-    if not item or item.bin_id != bin_id:
+    if not item or item.bin_id != bin_id or not vault.readable(item):
         abort(404)
     item.bin_id = None
     ph = primary_holding(item)  # pull the primary placement out of the bin

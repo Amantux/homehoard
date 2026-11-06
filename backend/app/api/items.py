@@ -96,6 +96,10 @@ def _require_owned(model, obj_id, gid):
     row = db.session.get(model, obj_id)
     if row is None or row.group_id != gid:
         abort(404)
+    # parentId: binding to a hidden item would confirm it exists, and the response
+    # would then name it.
+    if model is Item and not vault.readable(row):
+        abort(404)
     return obj_id
 
 
@@ -381,6 +385,8 @@ def merge_items(item_id):
         "keepId": keep.id,
         "source": {
             "name": source.name,
+            # Or undoing the merge of a hidden item would bring it back in plain view.
+            "hidden": source.hidden,
             "description": source.description,
             "notes": source.notes,
             "serialNumber": source.serial_number,
@@ -460,13 +466,14 @@ def undo_merge():
         abort(422, description="not an undo-merge payload")
 
     keep = db.session.get(Item, str(data["keepId"]))
-    if keep is None:
+    if keep is None or (keep.group_id == current_group().id and not vault.readable(keep)):
         # The keeper itself is gone — the moved rows went with it (delete-orphan),
         # so there is nothing left to move back. Distinct from cross-group below.
+        # A hidden keeper answers the same: "this exists but is hidden" is the leak.
         return jsonify({"error": "the item this was merged into no longer "
                                  "exists — nothing to undo"}), 409
-    if keep.group_id != current_group().id or not vault.readable(keep):
-        abort(404)                             # foreign and hidden look identical
+    if keep.group_id != current_group().id:
+        abort(404)
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
@@ -728,8 +735,8 @@ def suggest_placement():
 @login_required
 def custom_field_names():
     names = (
-        db.session.query(ItemField.name)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.name)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
         .distinct()
         .all()
@@ -742,8 +749,8 @@ def custom_field_names():
 def custom_field_values():
     field = request.args.get("field")
     q = (
-        db.session.query(ItemField.text_value)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.text_value)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
     )
     if field:

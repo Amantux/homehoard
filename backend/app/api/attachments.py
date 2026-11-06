@@ -220,6 +220,10 @@ def bin_delete(bin_id, attachment_id):
 @login_required
 def get_document(document_id):
     doc = get_owned_or_404(Document, document_id)
+    # A file with no attachment left belonged to something deleted (a vault reset
+    # among them): nothing links to it, so nothing may read it.
+    if doc.attachment is None or not vault.readable_attachment(doc.attachment):
+        abort(404)
     if request.args.get("thumb"):
         # Serve the sibling thumbnail when one exists; pre-pipeline photos and
         # non-image files fall through to the original, so ?thumb=1 is always
@@ -318,7 +322,7 @@ def _get_video(attachment_id: str) -> Attachment:
     # Tenancy: reach the owning item either directly or through the maintenance
     # entry, and check the group. Never trust the id alone.
     item = att.item or (att.maintenance_entry.item if att.maintenance_entry else None)
-    if item is None or item.group_id != current_group().id:
+    if item is None or item.group_id != current_group().id or not vault.readable(item):
         abort(404)
     return att
 

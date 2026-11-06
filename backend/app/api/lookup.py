@@ -185,7 +185,7 @@ def _search_bins(gid, q, limit):
             "id": b.id,
             "name": b.name,
             "where": location_path_str(b.location) if b.location else "",
-            "count": len(b.items),
+            "count": len(vault.readable_items(b.items)),
             "description": b.description or "",
         }
         for b in query.order_by(Bin.name.asc()).limit(_RANK_POOL).all()
@@ -203,7 +203,7 @@ def _search_locations(gid, q, limit):
             "id": loc.id,
             "name": loc.name,
             "where": location_path_str(loc.parent) if loc.parent else "",
-            "count": len(loc.items),
+            "count": len(vault.readable_items(loc.items)),
             "description": loc.description or "",
         }
         for loc in query.order_by(Location.name.asc()).limit(_RANK_POOL).all()
@@ -265,7 +265,10 @@ def resolve_one():
     # An id is an unambiguous handle — never a fuzzy match.
     model = {"item": Item, "bin": Bin, "location": Location}[kind]
     direct = db.session.get(model, q)
-    if direct is not None and direct.group_id == gid:
+    # Knowing a hidden item's id is not authorisation (see vault.readable). It falls
+    # through to the search below, which can't see it either: "nothing matched".
+    if (direct is not None and direct.group_id == gid
+            and (kind != "item" or vault.readable(direct))):
         return jsonify({"confidence": "high", "matchedOn": "id",
                         "match": _resolved_out(kind, direct)})
 

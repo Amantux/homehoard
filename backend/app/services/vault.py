@@ -18,6 +18,7 @@ anyone with the DB file or a filesystem backup reads them regardless of lock
 state, as does a household owner's signed-in session through GET /backup. This
 gates the *application's* surfaces — browsing, searching, the agent — not the box.
 """
+import json
 import logging
 from datetime import timedelta
 
@@ -243,6 +244,30 @@ def readable_tag(tag) -> bool:
     if tag.kind != "item" or tag.item is None:
         return True
     return readable(tag.item)
+
+
+def readable_attachment(att) -> bool:
+    """May this attachment's file or link be surfaced right now? It follows the item it
+    hangs off, directly or through a maintenance entry. A bin's is always readable, as
+    bins are never hidden."""
+    item = att.item or (att.maintenance_entry.item if att.maintenance_entry else None)
+    return item is None or readable(item)
+
+
+def hidden_ids(gid) -> set:
+    """The item ids this session may not see: every hidden one while locked, none once
+    unlocked. For rows that name items by id without a relationship to filter."""
+    if is_unlocked():
+        return set()
+    return {i for (i,) in db.session.query(Item.id)
+            .filter(Item.group_id == gid, Item.hidden.is_(True))}
+
+
+def about_hidden(suggestion, hidden) -> bool:
+    """Does this AI suggestion name one of these item ids? A cluster holds its members
+    in JSON, and its label and rationale were written about all of them."""
+    ids = (json.loads(suggestion.payload) if suggestion.payload else {}).get("itemIds", [])
+    return suggestion.item_id in hidden or not hidden.isdisjoint(ids)
 
 
 def hidden_count(gid) -> int:

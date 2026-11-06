@@ -168,7 +168,7 @@ def _enrich_job(job: Job) -> dict:
     """Describe items missing a search_text (up to _ENRICH_MAX per run), via the
     configured provider + Ollama web search. Commits per item so progress + partial
     results survive a worker kill."""
-    from . import enrich
+    from . import enrich, vault
     from .ai.base import ProviderError
     from .ai.registry import resolve_job_provider
     from ..api.items import _apply_description, _describe_fields  # local: api↔services
@@ -187,7 +187,9 @@ def _enrich_job(job: Job) -> dict:
         raise JobError(str(exc)) from exc
 
     def missing_q():
-        return (db.session.query(Item)
+        # never_hidden: these names go to a web search and the AI provider, and a
+        # background run belongs to no session that could have unlocked the vault.
+        return (vault.never_hidden(db.session.query(Item))
                 .filter(Item.group_id == gid, Item.archived.is_(False),
                         db.or_(Item.search_text.is_(None), Item.search_text == "")))
 

@@ -285,8 +285,9 @@ def item_out(i):
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,
                                 reverse=True)
             ],
-            "parent": item_summary(i.parent) if i.parent else None,
-            "children": [item_summary(c) for c in i.children],
+            # A relative is reached through a RELATIONSHIP too, so through the vault.
+            "parent": item_summary(i.parent) if vault.readable(i.parent) else None,
+            "children": [item_summary(c) for c in vault.readable_items(i.children)],
             "fields": [field_out(f) for f in i.fields],
             "attachments": [attachment_out(a) for a in i.attachments],
             # Per-placement quantities, largest first. quantity above is the total.
