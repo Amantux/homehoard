@@ -5,7 +5,7 @@ import sqlite3
 import zipfile
 
 from app.extensions import db
-from app.models import User
+from app.models import Document, User
 
 
 def _make_item(auth_client, name="Cordless Drill"):
@@ -14,13 +14,36 @@ def _make_item(auth_client, name="Cordless Drill"):
     return r.get_json()
 
 
-def test_backup_download_zip_contains_valid_db_with_callers_items(app, auth_client):
-    _make_item(auth_client, "Cordless Drill")
-    # An attachment file on disk must ride along in the zip.
+def _attach(auth_client, item, name, type_="attachment"):
+    """Upload a file to an item; returns its document's id."""
+    r = auth_client.post(f"/api/v1/items/{item['id']}/attachments", content_type="multipart/form-data",
+                         data={"file": (io.BytesIO(_png()), name), "type": type_})
+    assert r.status_code == 201, r.get_json()
+    return r.get_json()["attachments"][-1]["document"]["id"]
+
+
+def _png():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _path(app, doc_id):
     with app.app_context():
-        att_dir = app.config["attachments_dir"]()
-    with open(os.path.join(att_dir, "photo-1.jpg"), "wb") as f:
-        f.write(b"jpegbytes")
+        return db.session.get(Document, doc_id).path
+
+
+def _attachments_in(r):
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return {n.removeprefix("attachments/") for n in zipfile.ZipFile(io.BytesIO(r.data)).namelist()
+            if n.startswith("attachments/")}
+
+
+def test_backup_download_zip_contains_valid_db_with_callers_items(app, auth_client):
+    item = _make_item(auth_client, "Cordless Drill")
+    # An attachment's file on disk must ride along in the zip.
+    doc = _attach(auth_client, item, "photo-1.jpg")
 
     r = auth_client.get("/api/v1/backup")
 
@@ -32,7 +55,7 @@ def test_backup_download_zip_contains_valid_db_with_callers_items(app, auth_clie
     zf = zipfile.ZipFile(io.BytesIO(r.data))
     names = zf.namelist()
     assert "homehoard.db" in names
-    assert "attachments/photo-1.jpg" in names
+    assert f"attachments/{os.path.basename(_path(app, doc))}" in names
 
     # The DB member must be a *valid* sqlite database holding the caller's item.
     tmp = os.path.join(str(app.config["DATA_DIR"]), "extracted.db")
@@ -74,3 +97,40 @@ def test_backup_unauthenticated_returns_401(client):
     r = client.get("/api/v1/backup")
 
     assert r.status_code == 401
+
+
+def test_backup_carries_each_attachments_file_and_thumbnail(app, auth_client):
+    item = _make_item(auth_client, "Cordless Drill")
+    photo = os.path.basename(_path(app, _attach(auth_client, item, "photo.png", "photo")))
+    manual = os.path.basename(_path(app, _attach(auth_client, item, "manual.png")))
+    bin_ = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()
+    r = auth_client.post(f"/api/v1/bins/{bin_['id']}/attachments", content_type="multipart/form-data",
+                         data={"file": (io.BytesIO(_png()), "crate.png"), "type": "photo"})
+    crate = os.path.basename(_path(app, r.get_json()["attachments"][-1]["document"]["id"]))
+
+    assert _attachments_in(auth_client.get("/api/v1/backup")) == {
+        photo, photo + ".thumb.jpg", manual, crate, crate + ".thumb.jpg"}
+
+
+def test_backup_carries_no_file_nothing_points_at(app, auth_client):
+    """A file outlives its row: a delete leaves it behind, and a reset removes it only after
+    committing, so anyone polling this while one runs read what it was destroying. What the
+    snapshot can't name isn't part of the backup."""
+    item = _make_item(auth_client, "Cordless Drill")
+    gone = _attach(auth_client, item, "gone-item.png", "photo")
+    on_disk = _path(app, gone)
+    assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
+    assert os.path.exists(on_disk), "this test needs the delete to have left the file"
+    with app.app_context():
+        with open(os.path.join(app.config["attachments_dir"](), "stray-file.jpg"), "wb") as f:
+            f.write(b"jpegbytes")
+
+    assert _attachments_in(auth_client.get("/api/v1/backup")) == set()
+
+
+def test_backup_survives_a_file_gone_from_disk(app, auth_client):
+    """It could be deleted while the zip is being built."""
+    item = _make_item(auth_client, "Cordless Drill")
+    os.remove(_path(app, _attach(auth_client, item, "missing.png")))
+
+    assert _attachments_in(auth_client.get("/api/v1/backup")) == set()

@@ -14,9 +14,27 @@ from flask import Blueprint, current_app, jsonify, send_file
 
 from ..auth import no_api_key, owner_required
 from ..extensions import db
+from ..services import thumbnails
 from .misc import _whole_database_denied
 
 bp = Blueprint("backup", __name__)
+
+
+def _attached_files(snapshot) -> set:
+    """The files this snapshot's attachments name, with their thumbnails. Only those: a
+    file can outlive its row (a delete leaves it, and a reset removes it after committing),
+    and holds what nothing may read any more. A damaged table gives what could be read."""
+    names = set()
+    conn = sqlite3.connect(snapshot)
+    try:
+        for (path,) in conn.execute("SELECT d.path FROM documents d "
+                                    "JOIN attachments a ON a.document_id = d.id"):
+            names |= {os.path.basename(path), os.path.basename(path) + thumbnails.THUMB_SUFFIX}
+    except sqlite3.DatabaseError:
+        current_app.logger.exception("full backup: could not read every attachment")
+    finally:
+        conn.close()
+    return names
 
 
 @bp.get("/backup")
@@ -73,11 +91,11 @@ def download_backup():
         att_dir = current_app.config["attachments_dir"]()
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(snap_path, "homehoard.db")
-            if os.path.isdir(att_dir):
-                for name in sorted(os.listdir(att_dir)):
-                    p = os.path.join(att_dir, name)
-                    if os.path.isfile(p):
-                        zf.write(p, f"attachments/{name}")
+            for name in sorted(_attached_files(snap_path)):
+                try:
+                    zf.write(os.path.join(att_dir, name), f"attachments/{name}")
+                except FileNotFoundError:
+                    pass  # no thumbnail was made, or it was deleted just now
         os.remove(snap_path)
 
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
