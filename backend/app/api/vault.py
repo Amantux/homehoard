@@ -105,6 +105,8 @@ def set_passphrase():
         return jsonify({"error": "phrase required"}), 422
     if len(phrase) > _MAX_PHRASE:
         return jsonify({"error": "phrase is too long"}), 422
+    if "\x00" in phrase:  # bcrypt raises on one
+        return jsonify({"error": "phrase has a character it can't hold"}), 422
 
     group = current_group()
     if vault.configured(group):

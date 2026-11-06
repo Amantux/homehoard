@@ -2407,6 +2407,11 @@ def test_a_phrase_that_is_not_text_is_just_a_wrong_phrase(phrase, auth_client):
         "phrase": "second", "currentPhrase": phrase}).status_code == 403
 
 
+def test_a_phrase_bcrypt_refuses_is_refused_not_a_crash(auth_client):
+    assert auth_client.post("/api/v1/vault/passphrase",
+                            json={"phrase": "new\u0000phrase"}).status_code == 422
+
+
 @pytest.mark.parametrize("route", ["unlock", "passphrase", "reset"])
 def test_a_body_that_is_not_an_object_is_refused(route, auth_client):
     assert auth_client.post(f"/api/v1/vault/{route}", json=["x"]).status_code == 422
