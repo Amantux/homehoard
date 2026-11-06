@@ -1835,6 +1835,37 @@ def test_a_passphrase_given_to_the_assistant_is_not_readable_while_locked(
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
+@pytest.mark.parametrize("typed, handed", [
+    ("unhide it, the phrase is open sesame", "open sesame"),
+    ("unhide it, the phrase is OPEN SESAME", "open sesame"),     # the model tidies it up
+    ("the phrase is open sesam", "open sesam"),                  # a near miss is nearly the phrase
+    ("please unhide everything in the vault for me, the phrase is open sesame", "open sesame"),
+])
+def test_a_passphrase_given_to_the_assistant_is_not_kept(typed, handed, path, auth_client, app,
+                                                         gid, monkeypatch):
+    """The database goes further than the API does: with nothing hidden any more a locked
+    owner can download the backup, and a phrase from it opens whatever is hidden next. It
+    goes back to the provider with every later turn, too. It isn't kept anywhere, then."""
+    _set_phrase(auth_client, "open sesame")
+    script = _Scripted(("unhide_items", {"phrase": handed}), "Done with open sesame.", "Hello.")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
+    sid = _say(auth_client, path, typed)
+    _say(auth_client, path, "thanks", sid)
+
+    title, lines = _stored_lines(app, sid)
+    assert "sesam" not in json.dumps([title, lines]).lower()
+    assert "[vault passphrase]" in lines[0][0]
+    assert "[vault passphrase]" in lines[1][1], "the trace should say a phrase was tried"
+    assert title == lines[0][0][:60], "a title only stands while its first line vouches for it"
+    assert "sesam" not in script.seen[-1].lower(), "the next turn sent it back to the provider"
+
+    auth_client.post("/api/v1/vault/lock", json={})
+    r = auth_client.get("/api/v1/backup")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert b"sesam" not in zipfile.ZipFile(io.BytesIO(r.get_data())).read("homehoard.db").lower()
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
 def test_a_passphrase_in_a_chats_first_message_is_not_readable_by_a_member(
         path, auth_client, app, monkeypatch):
     """Its title is that message. A member who posts into the chat can't bring it back, and

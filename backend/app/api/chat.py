@@ -6,6 +6,7 @@ persisted so a conversation survives a reload.
 """
 import json
 import logging
+import re
 
 from flask import Blueprint, jsonify, Response, stream_with_context
 from sqlalchemy.orm import selectinload
@@ -85,15 +86,33 @@ def _history(session) -> list[dict]:
             for m in session.messages]
 
 
-def _stored_trace(trace, stamp) -> str:
-    """The trace to persist, with the stamp taken as the turn began: open instead if the
-    vault is now (a tool can open it midway; one that started open is stamped so already)."""
-    return json.dumps([*trace, vault.OPEN_VAULT_TURN if vault.is_unlocked() else stamp])
-
-
 # What lands in history instead of the phrase. The phrase itself must never be
 # persisted or forwarded — history is re-sent to the provider on every later turn.
 _PHRASE_PLACEHOLDER = "[vault passphrase]"
+
+
+def _hands_a_phrase(t) -> bool:
+    return (t.get("tool") == "unhide_items" and isinstance(t.get("args"), dict)
+            and bool(t["args"].get("phrase")))
+
+
+def _without_phrase(trace, text: str) -> str:
+    """A line to persist: the model was handed the phrase in a message and passed it on,
+    so that message holds it, however the model spelled it."""
+    for t in filter(_hands_a_phrase, trace):
+        phrase = str(t["args"]["phrase"]).strip()
+        if phrase:
+            text = re.sub(re.escape(phrase), _PHRASE_PLACEHOLDER, text, flags=re.IGNORECASE)
+    return text
+
+
+def _stored_trace(trace, stamp) -> str:
+    """The trace to persist, with the stamp taken as the turn began: open instead if the
+    vault is now (a tool can open it midway; one that started open is stamped so already).
+    It keeps that a phrase was tried, as a turn with one is withheld, but not the phrase."""
+    kept = [{**t, "args": {**t["args"], "phrase": _PHRASE_PLACEHOLDER}} if _hands_a_phrase(t) else t
+            for t in trace]
+    return json.dumps([*kept, vault.OPEN_VAULT_TURN if vault.is_unlocked() else stamp])
 
 
 def _trace_needs_passphrase(trace) -> bool:
@@ -189,9 +208,12 @@ def chat():
         return jsonify({"error": _provider_error_message(exc)}), 502
 
     pos = _next_position(session)
-    user_msg = ChatMessage(role="user", content=message, position=pos, session_id=session.id)
+    stored = _without_phrase(result["trace"], message)
+    if not session_id:
+        session.title = stored[:60]
+    user_msg = ChatMessage(role="user", content=stored, position=pos, session_id=session.id)
     assistant_msg = ChatMessage(
-        role="assistant", content=result["reply"],
+        role="assistant", content=_without_phrase(result["trace"], result["reply"]),
         tool_trace=_stored_trace(result["trace"], stamp),
         position=pos + 1, session_id=session.id)
     db.session.add_all([user_msg, assistant_msg])
@@ -291,10 +313,13 @@ def chat_stream():
 
         try:
             pos = _next_position(session)
-            user_msg = ChatMessage(role="user", content=message, position=pos,
+            stored = _without_phrase(trace, message)
+            if existing is None:
+                session.title = stored[:60]
+            user_msg = ChatMessage(role="user", content=stored, position=pos,
                                    session_id=session.id)
             assistant_msg = ChatMessage(
-                role="assistant", content=reply,
+                role="assistant", content=_without_phrase(trace, reply),
                 tool_trace=_stored_trace(trace, stamp),
                 position=pos + 1, session_id=session.id)
             db.session.add_all([user_msg, assistant_msg])
