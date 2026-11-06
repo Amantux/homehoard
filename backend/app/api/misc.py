@@ -284,8 +284,8 @@ def _instance_admin_or_403():
     add-on options and drives outbound calls (Ollama URL, hosted-search key) shared by
     every household. `owner_required` only proves ownership of the caller's OWN group,
     so it would let any self-registered household's owner repoint that shared backend
-    (SSRF / cross-tenant leakage). Restrict to the founding household's owner — the
-    lowest-id group, which in the normal single-household add-on is simply the owner.
+    (SSRF / cross-tenant leakage). Restrict to the founding household's owner, which
+    in the normal single-household add-on is simply the owner.
     Returns a 403 response tuple when the caller isn't that admin, else None."""
     # Group ids are random UUIDs, so "founding" is the earliest-created group
     # (id as a stable tiebreaker), not the lexicographically-smallest id. Only a group

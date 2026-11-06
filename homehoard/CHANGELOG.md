@@ -53,9 +53,8 @@
   no longer finds it while the vault is locked.
 - **The vault can now be unlocked through Home Assistant.** Behind Ingress, and
   with `disable_auth` on, the right passphrase was refused as incorrect, on the
-  vault screen and through the assistant, so a reset that deletes the hidden items
-  was the only way to get one back. Through Home Assistant an unlock belongs to
-  your HA user: your phone and laptop share it, and another HA user stays locked.
+  vault screen and through the assistant. Through Home Assistant an unlock belongs
+  to your HA user: your phone and laptop share it, and another HA user stays locked.
   With `disable_auth` on and no Home Assistant identity (the app's port reached
   directly, or any MCP client), there is one shared local user, so one unlock opens
   the vault for everyone reaching it until someone locks it or 12 hours pass.
