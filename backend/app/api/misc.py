@@ -556,13 +556,29 @@ def get_by_asset(asset_id):
     )
 
 
+def _whole_database_denied():
+    """For the routes that hand over the whole database: hidden rows are in it, and a
+    locked vault returns nothing. Returns a 403 response tuple while this household has
+    hidden items and this session is locked, else None."""
+    from ..services import vault
+
+    group = current_group()
+    if vault.hidden_count(group.id) and not vault.is_unlocked(group):
+        return jsonify({"error": "This copy would include your hidden items. "
+                                 "Unlock the vault on the Items page, then try again."}), 403
+    return None
+
+
 @bp.post("/migrate/postgres")
 @owner_required
 @no_api_key
 def migrate_postgres():
     """Copy the whole SQLite database into an EMPTY PostgreSQL target, then the
-    operator sets HBOX_DATABASE_URL + restarts to run on it. Owner-only; never
-    touches the SQLite source."""
+    operator sets HBOX_DATABASE_URL + restarts to run on it. Owner-only, and refused
+    while the vault is locked (see GET /backup); never touches the SQLite source."""
+    denied = _whole_database_denied()
+    if denied:
+        return denied
     from ..services.db_copy import (
         DbCopyError,
         TargetNotEmpty,

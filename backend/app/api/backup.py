@@ -14,6 +14,7 @@ from flask import Blueprint, current_app, jsonify, send_file
 
 from ..auth import no_api_key, owner_required
 from ..extensions import db
+from .misc import _whole_database_denied
 
 bp = Blueprint("backup", __name__)
 
@@ -27,17 +28,23 @@ def download_backup():
     The DB snapshot is taken with sqlite3's online backup API — never a raw
     file copy, which would tear a live WAL database mid-write.
 
-    Owner-only, deliberately: the database file inherently contains hidden
-    (vault) items in PLAINTEXT — the vault passphrase gates the UI/API views,
-    not the storage — and that completeness is exactly what makes this a full
-    backup. A member must not be able to bulk-exfiltrate the vault this way, and
-    nor must an API key, whoever minted it.
+    Owner-only and unlocked-only, deliberately: the database file inherently
+    contains hidden (vault) items in PLAINTEXT — the vault passphrase gates the
+    UI/API views, not the storage — and that completeness is exactly what makes
+    this a full backup. A member must not be able to bulk-exfiltrate the vault this
+    way, nor an API key, whoever minted it, nor the owner while this session is
+    locked. A forgotten passphrase leaves the reset, which destroys the hidden items
+    and so frees this; scripts/backup.py and HA's own backup are filesystem access.
 
     Restore is intentionally NOT offered here: restoring onto a live add-on
     (Supervisor-managed /data) is a documented open problem — see
     docs/disaster-recovery.md ("Not yet covered") and
     docs/runbooks/restore-failure.md for the manual stop→restore→verify runbook.
     """
+    denied = _whole_database_denied()
+    if denied:
+        return denied
+
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
     if not uri.startswith("sqlite"):
         return jsonify({

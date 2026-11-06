@@ -23,8 +23,8 @@ SILENT — a hidden item that quietly shows up looks exactly like a working app.
 
 What this is NOT: encryption. Hidden rows sit in the database in plaintext, so
 anyone with the DB file or a filesystem backup reads them regardless of lock
-state, as does a household owner's signed-in session through GET /backup. This
-gates the *application's* surfaces — browsing, searching, the agent — not the box.
+state. This gates the *application's* surfaces — browsing, searching, the agent,
+the in-app backup — not the box.
 """
 import json
 import logging

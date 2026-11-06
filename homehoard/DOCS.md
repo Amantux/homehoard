@@ -82,10 +82,13 @@ their way in, the passphrase would protect nothing from the people most likely
 to look.
 
 **What it is not:** encryption. Hidden rows are plaintext in the database, so
-anyone with the database file or a backup can read them whatever the lock state,
-and so can the household owner through **Database → Download full backup**. An
-API key can't. If you unlock via chat, the passphrase reaches your configured LLM
-provider and stays in chat history — unlock from the UI if that matters. What you
+anyone with the database file or a Home Assistant backup can read them whatever the
+lock state. **Database → Download full backup** and **Migrate to PostgreSQL** copy them
+too, so while you have hidden items they need the vault unlocked; if you forgot the
+passphrase, a reset deletes the hidden items and both work again. An API key can't use
+either. If you unlock via chat,
+the passphrase reaches your configured LLM provider and stays in chat history —
+unlock from the UI if that matters. What you
 type into a chat while locked stays readable to the whole household, a hidden
 item's name included: withholding it would confirm a guess.
 
@@ -358,7 +361,8 @@ integration uses). A normal Home Assistant backup includes all of it.
   up there. The HA backup still covers attachments and the key files.
 - **On-demand copy.** As owner, open **Database → Download full backup** for a
   ZIP with a consistent database snapshot plus all attachments (built-in SQLite
-  only). It takes a signed-in session: API keys are refused. For a standalone
+  only). It needs a person signed in (API keys are refused) and, if you have hidden
+  items, the vault unlocked, since the copy includes them. For a standalone
   Docker install, `scripts/backup.py` in the repository does the same from the
   command line
   (`python scripts/backup.py --data-dir /data --out <dir>`).

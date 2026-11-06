@@ -469,9 +469,12 @@ Owner-only, rate-limited, and two-step: the first call always previews.
 This is access control **inside the app**, not encryption:
 
 - Hidden rows sit in the database in **plaintext**. Anyone with the database
-  file or a filesystem backup can read them regardless of lock state, and so can
-  a household owner signed in to the app, through **Database → Download full
-  backup**. An API key can't, whatever its scope or access.
+  file or a filesystem backup, such as `scripts/backup.py` on the host or Home
+  Assistant's own backups, can read them regardless of lock state.
+- **Database → Download full backup** and **Migrate to PostgreSQL** copy hidden rows
+  too, so while you have hidden items they refuse a session whose vault is locked:
+  unlock first. If you forgot the passphrase, the reset above deletes the hidden items
+  and both work again. An API key can't use either, whatever its scope or access.
 - If you unlock through the chat assistant, the passphrase is an ordinary chat
   message: it reaches whichever LLM provider you configured and stays in chat
   history. Unlock from the UI if that matters to you.

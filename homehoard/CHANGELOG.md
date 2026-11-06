@@ -84,6 +84,12 @@
   Postgres migration now need a signed-in owner, so a read-only key or the Home
   Assistant integration's token can't carry a locked vault away. Nor can a key be
   traded for a signed-in session, which also let a read-only key write.
+- **A locked vault now covers the full backup and the Postgres migration too.**
+  Both copy hidden items, so while you have any they ask you to unlock the vault
+  first. If you've forgotten the passphrase, resetting the vault deletes the hidden
+  items and both work again. Home Assistant's own backups and `scripts/backup.py` on
+  the host read the files directly, so they still include everything: keep those
+  somewhere safe.
 - **Resetting the vault now removes what it says it does.** A hidden item's files
   and AI suggestions go with it, and so do the chat turns that looked it up or
   tried a passphrase, with the rest of those chats up to when it was hidden. Other

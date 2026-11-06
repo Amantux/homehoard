@@ -126,7 +126,8 @@ async function doExport() {
       database (every item, bin, location, user and setting) plus all uploaded photos and documents —
       everything needed to recover this instance. Because it is complete, the database file also
       contains your <strong>hidden (vault) items in plain text</strong>, so this download is
-      owner-only: store the file somewhere safe. Restoring is a manual, offline procedure — see the
+      owner-only and, while you have hidden items, needs the vault unlocked. Store the file
+      somewhere safe. Restoring is a manual, offline procedure — see the
       disaster-recovery docs.</p>
     <button class="secondary" :disabled="backupBusy" @click="doBackup">
       {{ backupBusy ? 'Preparing backup…' : '⬇️ Download full backup' }}</button>

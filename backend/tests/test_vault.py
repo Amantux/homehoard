@@ -360,12 +360,7 @@ MARK = "Zqxjvault"
 
 # A GET route the sweep does not call needs a reason here, and a route that is
 # neither called nor listed fails it.
-_SWEEP_SKIPS = {
-    "/api/v1/backup": "the signed-in owner's full copy, hidden rows included, by design "
-                      "(see its docstring). A ZIP's compressed bytes would pass any check "
-                      "of its body, so test_only_a_signed_in_owner_can_take_the_whole_"
-                      "database covers it.",
-}
+_SWEEP_SKIPS = {}
 
 # Every path argument of a GET route, or the rule it differs for. A new argument
 # fails the sweep until it has a real value here.
@@ -450,6 +445,7 @@ def _param_combinations(w):
 # fixture and arguments reach its data, rather than a 404 for the wrong reason.
 _SHOWN_WHEN_UNLOCKED = {
     "/api/v1/assets/<asset_id>",
+    "/api/v1/backup",
     "/api/v1/barcode/<code>",
     "/api/v1/bins/<bin_id>",
     "/api/v1/chat/sessions",
@@ -486,6 +482,8 @@ _SHOWN_WHEN_UNLOCKED = {
 # A locked vault answers exactly as if the hidden item did not exist, apart from these.
 _ALLOWED_TO_DIFFER = {
     "/api/v1/vault/status": "hiddenCount: a count, so the UI can show a vault exists",
+    "/api/v1/backup": "refuses while there are hidden items, as hiddenCount already says "
+                      "there are, and is a ZIP of whatever else there is once there are none",
     "/api/v1/changes": "a cursor: a hidden item's edit moves it, but a timestamp is not "
                        "contents (see its docstring)",
     "/api/v1/users/refresh": "a fresh JWT on every call",
@@ -693,6 +691,16 @@ def _sweep_urls(app, w):
 _VOLATILE_HEADERS = {"Date", "X-Request-Id"}
 
 
+def _readable(r) -> bytes:
+    """A response's body, with a ZIP opened: its compressed bytes would pass any check for
+    a marker. Text sits uncompressed in the SQLite file inside, so a marker is found there."""
+    body = r.get_data()
+    if r.mimetype != "application/zip":
+        return body
+    with zipfile.ZipFile(io.BytesIO(body)) as zf:
+        return b"\n".join(name.encode() + b"\n" + zf.read(name) for name in zf.namelist())
+
+
 def _walk(c, urls):
     """{(rule, url): (status, body + headers)}: a count or a file name can leave in a
     header as easily as in the body."""
@@ -700,7 +708,7 @@ def _walk(c, urls):
     for rule, url in urls:
         r = c.get(url)
         headers = sorted(f"{k}: {v}" for k, v in r.headers if k not in _VOLATILE_HEADERS)
-        out[rule, url] = (r.status_code, r.get_data() + "\n".join(headers).encode())
+        out[rule, url] = (r.status_code, _readable(r) + "\n".join(headers).encode())
     return out
 
 
@@ -897,6 +905,7 @@ def test_only_a_signed_in_owner_can_take_the_whole_database(who, auth_client, ap
     from app.models import User
     _secret(auth_client, app)
     c = auth_client if who == "session" else _ingress_client(app)
+    _unlock(c)
 
     r = c.get("/api/v1/backup")
 
@@ -2820,3 +2829,101 @@ def test_one_ha_users_unlock_opens_no_route_for_another(auth_client, app):
 
     leaks = sorted(url for (_, url), (_, body) in locked.items() if MARK.encode() in body)
     assert leaks == [], f"another HA user read the hidden item from: {leaks}"
+
+
+# ---- the whole database and a locked vault --------------------------------------------
+
+@pytest.fixture(params=["signed in", "ingress, auth on", "ingress, open mode", "open mode"])
+def owner(request):
+    """The household's owner, as (their client, the app), every way one can arrive."""
+    if request.param == "signed in":
+        return request.getfixturevalue("auth_client"), request.getfixturevalue("app")
+    app = request.getfixturevalue("noauth_app" if "open mode" in request.param else "app")
+    return (app.test_client() if request.param == "open mode" else _ingress_client(app)), app
+
+
+def _hidden_with_a_photo(c, app):
+    item = _item(c, "Secret Telescope")
+    _upload(c, f"/api/v1/items/{item['id']}/attachments", f"{MARK}.png", _png(),
+            type="photo", name=f"{MARK}.png")
+    _set_phrase(c)
+    _hide(app, item["id"])
+    return item
+
+
+def test_a_locked_session_cannot_take_the_whole_database(owner, monkeypatch):
+    """It answers 404 for the hidden item, and could still download it, its files and the
+    passphrase hash, or copy them to a database of its choosing."""
+    c, app = owner
+    item = _hidden_with_a_photo(c, app)
+    monkeypatch.setattr("app.services.db_copy.migrate_sqlite_to_postgres", _must_not_run)
+    assert c.get(f"/api/v1/items/{item['id']}").status_code == 404
+
+    backup = c.get("/api/v1/backup")
+    migrate = c.post("/api/v1/migrate/postgres", json={"targetUrl": "postgresql://h/d"})
+
+    for r in (backup, migrate):
+        assert r.status_code == 403, r.get_data(as_text=True)
+        assert "Unlock the vault" in r.get_json()["error"], "the SPA shows this message"
+
+
+def test_an_unlocked_session_gets_the_whole_database_until_it_locks(owner, monkeypatch):
+    c, app = owner
+    _hidden_with_a_photo(c, app)
+    copied = []
+    monkeypatch.setattr("app.services.db_copy.migrate_sqlite_to_postgres",
+                        lambda _source, target: copied.append(target) or {"total": 1})
+    _open(c)
+
+    r = c.get("/api/v1/backup")
+
+    assert r.status_code == 200, r.get_data(as_text=True)
+    zf = zipfile.ZipFile(io.BytesIO(r.get_data()))
+    assert b"Secret Telescope" in zf.read("homehoard.db")
+    assert [n for n in zf.namelist() if n.startswith("attachments/") and MARK in n]
+    assert c.post("/api/v1/migrate/postgres",
+                  json={"targetUrl": "postgresql://h/d"}).status_code == 200
+    assert copied == ["postgresql://h/d"]
+
+    assert c.post("/api/v1/vault/lock", json={}).status_code == 200
+    assert c.get("/api/v1/backup").status_code == 403
+    assert c.post("/api/v1/migrate/postgres",
+                  json={"targetUrl": "postgresql://h/d"}).status_code == 403
+    assert copied == ["postgresql://h/d"], "copied while locked"
+
+
+def test_with_no_hidden_items_the_whole_database_needs_no_unlock(owner, monkeypatch):
+    """A passphrase with nothing behind it, or a vault that has been emptied, keeps nothing
+    from anyone: asking for a phrase here would only stop someone backing up."""
+    c, app = owner
+    _set_phrase(c)
+    item = _item(c, "Ordinary Telescope")
+    monkeypatch.setattr("app.services.db_copy.migrate_sqlite_to_postgres",
+                        lambda _source, _target: {"total": 1})
+    assert c.get("/api/v1/vault/status").get_json()["locked"] is True
+
+    def answers():
+        return (c.get("/api/v1/backup").status_code,
+                c.post("/api/v1/migrate/postgres",
+                       json={"targetUrl": "postgresql://h/d"}).status_code)
+
+    assert answers() == (200, 200)
+    _hide(app, item["id"])
+    assert answers() == (403, 403)
+    _open(c)
+    assert c.patch(f"/api/v1/items/{item['id']}", json={"hidden": False}).status_code == 200
+    c.post("/api/v1/vault/lock", json={})
+    assert answers() == (200, 200)
+
+
+def test_a_reset_frees_the_whole_database(owner):
+    """Forgot the passphrase: the way back, at the price of the hidden items."""
+    c, app = owner
+    _hidden_with_a_photo(c, app)
+    assert c.get("/api/v1/backup").status_code == 403
+
+    assert c.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+
+    r = c.get("/api/v1/backup")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert [n for n in zipfile.ZipFile(io.BytesIO(r.get_data())).namelist() if MARK in n] == []
