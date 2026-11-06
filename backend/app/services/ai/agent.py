@@ -271,12 +271,13 @@ def execute_tool(gid: str, name: str, args: dict):
         if not it:
             return {"error": "no matching item"}
         it.hidden = True
-        db.session.commit()
+        db.session.flush()  # stage only — the request owns the single commit
         return {"hidden": it.name,
                 "note": "It won't appear anywhere until the vault is unlocked."}
 
     if name == "unhide_items":
         from .. import vault
+        from ...api.vault import unlock_attempt_allowed  # local: api imports services
         group = vault.group_for(gid)
         phrase = (args.get("phrase") or "").strip()
         if not vault.configured(group):
@@ -284,6 +285,11 @@ def execute_tool(gid: str, name: str, args: dict):
         if not phrase:
             return {"needsPassphrase": True,
                     "message": "Ask the user for the vault passphrase."}
+        # The one bucket every surface that takes a phrase draws from: one turn can
+        # make many calls.
+        if not unlock_attempt_allowed():
+            return {"error": "too many passphrase attempts, try again later",
+                    "unlocked": False}
         # Pass the real user: a VaultUnlock with a NULL user_id would never be
         # cleared by the logout auto-lock, quietly outliving the session.
         if not vault.unlock(group, _current_user_or_none(), phrase):

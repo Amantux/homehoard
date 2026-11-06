@@ -90,7 +90,8 @@ def check_passphrase(group, phrase: str) -> bool:
 
 def unlock(group, user, phrase: str) -> bool:
     """Verify and open THIS session. Returns False without changing anything on
-    a wrong phrase; the attempted value is never logged."""
+    a wrong phrase; the attempted value is never logged. The caller commits: a
+    tool runs inside the chat turn's savepoint, and a commit there ends the turn."""
     if not check_passphrase(group, phrase):
         _LOGGER.info("vault unlock refused for group %s", group.id)
         return False
@@ -101,13 +102,14 @@ def unlock(group, user, phrase: str) -> bool:
     db.session.add(VaultUnlock(
         group_id=group.id, user_id=getattr(user, "id", None),
         credential_fingerprint=fp, expires_at=_now() + UNLOCK_TTL))
-    db.session.commit()
+    db.session.flush()
     g.__dict__.pop("_vault_unlocked", None)
     return True
 
 
 def lock(group) -> int:
-    """Close this session's unlock. Returns how many rows were cleared."""
+    """Close this session's unlock. Returns how many rows were cleared. The caller
+    commits, as for `unlock`."""
     fp = _fingerprint()
     if not fp:
         return 0
@@ -116,7 +118,6 @@ def lock(group) -> int:
     n = (db.session.query(VaultUnlock)
          .filter_by(group_id=group.id, credential_fingerprint=fp)
          .delete(synchronize_session=False))
-    db.session.commit()
     g.__dict__.pop("_vault_unlocked", None)
     return n
 

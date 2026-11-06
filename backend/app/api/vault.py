@@ -129,6 +129,7 @@ def unlock():
         # Deliberately the same message whatever went wrong, and the attempted
         # value is never echoed or logged.
         return jsonify({"error": "incorrect passphrase"}), 403
+    db.session.commit()
     return jsonify(vault.status(group))
 
 
@@ -137,6 +138,7 @@ def unlock():
 def lock():
     group = current_group()
     vault.lock(group)
+    db.session.commit()
     return jsonify(vault.status(group))
 
 
