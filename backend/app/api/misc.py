@@ -587,7 +587,8 @@ def _whole_database_denied():
                else "Set a vault passphrase on the Items page, unlock with it")
         return jsonify({"error": f"This copy would include your hidden items. {how}, then try "
                                  "again. Forgotten it? Items > Reset vault deletes them instead, "
-                                 "and a Home Assistant backup still covers everything."}), 403
+                                 "and a Home Assistant or scripts/backup.py backup still "
+                                 "covers everything."}), 403
     return None
 
 

@@ -99,7 +99,9 @@ LLM provider, though the history doesn't keep it — unlock from the UI if that 
 What you type into a chat while locked stays readable to the whole household, a hidden
 item's name included: withholding it would confirm a guess. Older chats can't be checked,
 so while anything older than them is hidden they read as a placeholder, until you unlock.
-Anyone can delete a place or label a hidden item is on,
+After a reset they read as written again, even one that looked an item up under a name it
+has since lost, as nothing ties that to the item. Anyone can delete a place or label a
+hidden item is on,
 since they can't be told it is there: the item stays, and a place it was in is noted in
 its notes.
 
