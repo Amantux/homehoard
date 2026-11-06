@@ -177,8 +177,9 @@ def reset():
     """
     group = current_group()
 
-    # Strict: "false" is truthy, and this deletes for good.
-    if json_body().get("confirm") is not True:
+    # Strict: "false" is truthy, and this deletes for good. And only as real JSON, which a
+    # web page can't send with no preflight: with auth off it needs no credential either.
+    if not request.is_json or json_body().get("confirm") is not True:
         count = (db.session.query(Item)
                  .filter(Item.group_id == group.id, Item.hidden.is_(True)).count())
         return jsonify({

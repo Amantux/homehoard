@@ -3147,6 +3147,20 @@ def test_no_api_key_can_reset_the_vault(kind, auth_client, app):
         assert db.session.get(Item, secret["id"]) is not None
 
 
+def test_a_reset_needs_a_real_json_request(auth_client, app):
+    """A web page can POST text/plain to any address with no preflight, and the body's parsed
+    regardless of its type. In open mode that page needs no credential, so visiting it would
+    wipe the vault. Anything but JSON only gets the preview."""
+    secret = _secret(auth_client, app)
+
+    r = auth_client.post("/api/v1/vault/reset", data='{"confirm": true}', content_type="text/plain",
+                         headers={"Origin": "https://evil.example"})
+
+    assert r.status_code == 200 and r.get_json()["confirmed"] is False, r.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.get(Item, secret["id"]) is not None
+
+
 def test_reset_also_closes_any_open_unlock(auth_client, app):
     """Otherwise a session unlocked before the reset keeps seeing a vault that
     no longer exists."""
