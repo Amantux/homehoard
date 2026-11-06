@@ -80,8 +80,8 @@ TOOLS = [
     },
     {
         "name": "list_hidden",
-        "description": "List what is in the vault (names only). Works locked or "
-        "unlocked, so a hidden item can always be found and brought back.",
+        "description": "List what is in the vault (names only). Returns nothing "
+        "while the vault is locked: unlock it with unhide_items first.",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
     {

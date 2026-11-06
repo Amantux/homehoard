@@ -199,7 +199,6 @@ def test_agent_can_hide_then_unlock_and_lock(auth_client, app, gid):
         db.session.commit()
     assert "Secret Telescope" not in auth_client.get("/api/v1/items").get_data(as_text=True)
 
-    # the agent must be able to say WHAT is hidden even while locked
     r = auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
     assert r.status_code == 200
     assert "Secret Telescope" in auth_client.get("/api/v1/items").get_data(as_text=True)
