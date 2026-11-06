@@ -46,7 +46,8 @@ def download_backup():
     The DB snapshot is taken with VACUUM INTO — never a raw file copy, which would
     tear a live WAL database mid-write, nor the online backup API, which copies
     pages whole: their free space is where a row a vault reset deleted still sits in
-    plain text, and the reset is what lets a locked owner download this at all.
+    plain text, and the reset is what lets a locked owner download this at all. A
+    damaged file is the exception, as it can't be taken any other way.
 
     Instance-admin and unlocked only, deliberately: the database file inherently
     contains every household's rows, password hashes included, and hidden (vault)
@@ -82,7 +83,19 @@ def download_backup():
         # 1) Consistent snapshot of what is live (WAL-safe).
         src = sqlite3.connect(f"file:{src_db}?mode=ro", uri=True)
         try:
-            src.execute("VACUUM INTO ?", (snap_path,))
+            try:
+                src.execute("VACUUM INTO ?", (snap_path,))
+            except sqlite3.DatabaseError:
+                # It reads every row, so a damaged file stops it, when a backup matters
+                # most. Whole pages copy regardless, free space and all.
+                current_app.logger.exception("full backup: database damaged, copying its pages")
+                if os.path.exists(snap_path):
+                    os.remove(snap_path)
+                dst = sqlite3.connect(snap_path)
+                try:
+                    src.backup(dst)
+                finally:
+                    dst.close()
         finally:
             src.close()
 

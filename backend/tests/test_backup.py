@@ -5,7 +5,7 @@ import sqlite3
 import zipfile
 
 from app.extensions import db
-from app.models import Document, User
+from app.models import Document, Item, User
 
 
 def _make_item(auth_client, name="Cordless Drill"):
@@ -134,3 +134,44 @@ def test_backup_survives_a_file_gone_from_disk(app, auth_client):
     os.remove(_path(app, _attach(auth_client, item, "missing.png")))
 
     assert _attachments_in(auth_client.get("/api/v1/backup")) == set()
+
+
+def test_backup_still_answers_on_a_damaged_database(app, auth_client, gid):
+    """VACUUM INTO has to read every row, so one bad page refused the backup at the moment it
+    matters most. The rows around the damage are still worth having."""
+    item = _make_item(auth_client, "Cordless Drill")
+    doc = _attach(auth_client, item, "photo.png")
+    with app.app_context():
+        db.session.add_all(Item(name=f"filler {i:05}", group_id=gid) for i in range(2000))
+        db.session.commit()
+        src_db = db.engine.url.database
+        db.session.remove()
+        db.engine.dispose()
+    conn = sqlite3.connect(src_db)
+    conn.execute("PRAGMA wal_checkpoint(FULL)")
+    page = conn.execute("PRAGMA page_size").fetchone()[0]
+    conn.close()
+    with open(src_db, "rb") as f:
+        at = f.read().find(b"filler 01000") // page * page
+    with open(src_db, "r+b") as f:
+        f.seek(at)
+        good = f.read(page)
+        f.seek(at)
+        f.write(os.urandom(page))
+    try:
+        r = auth_client.get("/api/v1/backup")
+
+        assert _attachments_in(r) == {os.path.basename(_path(app, doc))}
+        copy = os.path.join(str(app.config["DATA_DIR"]), "copy.db")
+        with open(copy, "wb") as f:
+            f.write(zipfile.ZipFile(io.BytesIO(r.data)).read("homehoard.db"))
+        conn = sqlite3.connect(copy)
+        assert conn.execute("SELECT email FROM users").fetchone() == ("t@t.com",)
+        conn.close()
+    finally:
+        with app.app_context():
+            db.session.remove()
+            db.engine.dispose()
+        with open(src_db, "r+b") as f:     # or the fixture can't clean up
+            f.seek(at)
+            f.write(good)
