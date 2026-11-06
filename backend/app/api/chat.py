@@ -100,9 +100,10 @@ def _without_phrase(trace, text: str) -> str:
     """A line to persist: the model was handed the phrase in a message and passed it on,
     so that message holds it, however the model spelled it."""
     for t in filter(_hands_a_phrase, trace):
-        phrase = str(t["args"]["phrase"]).strip()
-        if phrase:
-            text = re.sub(re.escape(phrase), _PHRASE_PLACEHOLDER, text, flags=re.IGNORECASE)
+        words = str(t["args"]["phrase"]).split()
+        if words:
+            text = re.sub(r"\s+".join(map(re.escape, words)), _PHRASE_PLACEHOLDER, text,
+                          flags=re.IGNORECASE)
     return text
 
 

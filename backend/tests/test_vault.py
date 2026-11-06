@@ -1985,6 +1985,7 @@ def test_a_passphrase_given_to_the_assistant_is_not_readable_while_locked(
 @pytest.mark.parametrize("typed, handed", [
     ("unhide it, the phrase is open sesame", "open sesame"),
     ("unhide it, the phrase is OPEN SESAME", "open sesame"),     # the model tidies it up
+    ("unhide it, the phrase is open   sesame", "open sesame"),
     ("the phrase is open sesam", "open sesam"),                  # a near miss is nearly the phrase
     ("please unhide everything in the vault for me, the phrase is open sesame", "open sesame"),
 ])
