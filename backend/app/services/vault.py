@@ -20,7 +20,9 @@ gates the *application's* surfaces — browsing, searching, the agent — not th
 """
 import json
 import logging
+import re
 from datetime import timedelta
+from itertools import groupby
 
 from flask import g, has_request_context, request
 from passlib.hash import bcrypt
@@ -268,6 +270,141 @@ def about_hidden(suggestion, hidden) -> bool:
     in JSON, and its label and rationale were written about all of them."""
     ids = (json.loads(suggestion.payload) if suggestion.payload else {}).get("itemIds", [])
     return suggestion.item_id in hidden or not hidden.isdisjoint(ids)
+
+
+# ---- chat history ------------------------------------------------------------
+# A transcript is the one place hidden names sit outside the items table: the assistant
+# said them while the vault was open, or before the item was hidden, and any member can
+# open any of the household's chats. It is also what the model reads back next turn, so
+# a locked session that saw it could be told it by the assistant.
+#
+# Each turn is saved with a stamp of what the vault kept from it, because withholding
+# what a LOCKED session wrote would confirm its guesses: "is there an Engagement Ring?"
+# coming back as the placeholder says there is. A turn can't hold what was kept from it,
+# so it is never judged against those items, and comes back as written.
+
+# What a locked session reads in place of a line about a hidden item.
+WITHHELD = "[Hidden while the vault is locked]"
+# The stamp of a turn run with the vault open: even a reply naming nothing ("it's behind
+# the panel") came from it.
+OPEN_VAULT_TURN = {"tool": "vault_open"}
+# The stamp of a turn run locked, with the ids hidden from it under "hidden".
+_LOCKED_TURN = "vault_locked"
+# A turn that tried a passphrase: the model hands it to this tool and the trace keeps it.
+_PHRASE_TOOL = "unhide_items"
+
+
+def turn_stamp(gid) -> dict:
+    """The stamp for a turn, taken as it starts: an item it hides itself was not kept
+    from it, and its name is in the trace."""
+    if is_unlocked():
+        return OPEN_VAULT_TURN
+    return {"tool": _LOCKED_TURN, "hidden": sorted(hidden_ids(gid))}
+
+
+def served_trace(trace) -> list:
+    """A stored trace as the API returns it. The stamps are bookkeeping, and one of them
+    lists what is hidden."""
+    return [t for t in trace if t.get("tool") not in (OPEN_VAULT_TURN["tool"], _LOCKED_TURN)]
+
+
+def hidden_terms(gid) -> dict:
+    """Every hidden item, as {id: (its name case-folded, a pattern for its id or name as
+    whole words of case-folded text)}. A blank name is allowed, and matches nothing."""
+    rows = (db.session.query(Item.id, Item.name)
+            .filter(Item.group_id == gid, Item.hidden.is_(True)).all())
+    terms = {}
+    for item_id, name in rows:
+        name = name.strip().casefold()
+        either = "|".join(re.escape(t) for t in (item_id, name) if t)
+        terms[item_id] = (name, re.compile(rf"(?<!\w)(?:{either})(?!\w)"))
+    return terms
+
+
+def locked_terms(gid):
+    """`hidden_terms` for a locked session; None, nothing to withhold, for an unlocked one."""
+    return None if is_unlocked() else hidden_terms(gid)
+
+
+def _strings(value):
+    """Every string inside a value from a stored trace."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for v in (value.values() if isinstance(value, dict) else value):
+            yield from _strings(v)
+
+
+def _mentioned(items, lines, trace) -> set:
+    """The items a turn mentions, in what was said or in a tool's arguments or result.
+    For reading: a false alarm costs a placeholder until someone unlocks."""
+    said = [[m.content for m in lines], [[t.get("args"), t.get("result")] for t in trace]]
+    text = "\n".join(_strings(said)).casefold()
+    return {i for i, (_, pattern) in items.items() if pattern.search(text)}
+
+
+def _looked_up(items, lines, trace) -> set:
+    """The items a tool returned to a turn, by id or exact name. For overwriting, which
+    nothing undoes: "it will rain" mentions a hidden Will, and "the Telescope Mount" a
+    hidden Telescope, without being about either."""
+    returned = {s.casefold() for t in trace for s in _strings(t.get("result")) if s}
+    return {i for i, (name, _) in items.items() if i in returned or name in returned}
+
+
+def _vault_turns(messages, items, evidence, marks) -> list:
+    """The turns about the vault, as lists of lines (a question and its answer share
+    `position // 2`). `evidence` says which items a turn names, and `marks` are tools
+    that put it here whatever it names.
+
+    Once a turn names an item the later ones go too, or "what's its serial?" and its
+    answer would stay readable, and be read back to the model. Never an item kept from
+    the turn, though: see the stamp above."""
+    named, turns = set(), []
+    for _, group in groupby(messages, key=lambda m: m.position // 2):
+        lines = list(group)
+        trace = [t for m in lines if m.tool_trace for t in json.loads(m.tool_trace)]
+        kept_from_it = {i for t in trace if t.get("tool") == _LOCKED_TURN
+                        for i in t.get("hidden", ())}
+        about = (named | evidence(items, lines, trace)) - kept_from_it
+        named |= about
+        if about or marks & {t.get("tool") for t in trace}:
+            turns.append(lines)
+    return turns
+
+
+# While locked, withhold a turn run with the vault open too, even with nothing to name.
+_WITHHELD_MARKS = {OPEN_VAULT_TURN["tool"], _PHRASE_TOOL}
+
+
+def withheld_lines(session, items) -> set:
+    """Ids of the session's messages a locked session may not read, by whole turns:
+    "where's my telescope?" doesn't contain the full name the answer's trace does."""
+    if items is None:
+        return set()
+    turns = _vault_turns(session.messages, items, _mentioned, _WITHHELD_MARKS)
+    return {m.id for lines in turns for m in lines}
+
+
+def _first_turn(session) -> list:
+    return [m for m in session.messages if m.position < 2]
+
+
+def _titled_after(first_turn, title) -> bool:
+    """A chat is titled after the start of its first question, so only that line can
+    vouch for a title. A turn that failed once kept its title with no line behind it,
+    and whoever posts into that chat next must not bring it back."""
+    return bool(first_turn) and first_turn[0].content.startswith(title)
+
+
+def chat_title(session, items) -> str:
+    """What a session reads as a chat's title: it goes when the first turn does."""
+    if items is None:
+        return session.title
+    first = _first_turn(session)
+    if (_titled_after(first, session.title)
+            and not _vault_turns(first, items, _mentioned, _WITHHELD_MARKS)):
+        return session.title
+    return WITHHELD
 
 
 def hidden_count(gid) -> int:

@@ -8,6 +8,7 @@ import json
 import logging
 
 from flask import Blueprint, jsonify, Response, stream_with_context
+from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
 from ..models import ChatSession, ChatMessage, utcnow
@@ -47,16 +48,20 @@ def list_sessions():
     sessions = (
         db.session.query(ChatSession)
         .filter_by(group_id=current_group().id)
+        # A title depends on the first turn alone, so that is all a listing loads.
+        .options(selectinload(ChatSession.messages.and_(ChatMessage.position < 2)))
         .order_by(ChatSession.updated_at.desc())
         .all()
     )
-    return jsonify({"items": [chat_session_summary(s) for s in sessions]})
+    withhold = vault.locked_terms(current_group().id)
+    return jsonify({"items": [chat_session_summary(s, withhold) for s in sessions]})
 
 
 @bp.get("/chat/sessions/<session_id>")
 @login_required
 def get_session(session_id):
-    return jsonify(chat_session_out(_get_session(session_id)))
+    return jsonify(chat_session_out(_get_session(session_id),
+                                    vault.locked_terms(current_group().id)))
 
 
 @bp.delete("/chat/sessions/<session_id>")
@@ -69,6 +74,20 @@ def delete_session(session_id):
 
 def _next_position(session) -> int:
     return (max((m.position for m in session.messages), default=-1)) + 1
+
+
+def _history(session) -> list[dict]:
+    """The conversation so far as the model gets it: what this session may read, or
+    the assistant would repeat a hidden item's name to a locked session."""
+    withheld = vault.withheld_lines(session, vault.locked_terms(session.group_id))
+    return [{"role": m.role, "content": vault.WITHHELD if m.id in withheld else m.content}
+            for m in session.messages]
+
+
+def _stored_trace(trace, stamp) -> str:
+    """The trace to persist, with the stamp taken as the turn began: open instead if the
+    vault is now (a tool can open it midway; one that started open is stamped so already)."""
+    return json.dumps([*trace, vault.OPEN_VAULT_TURN if vault.is_unlocked() else stamp])
 
 
 # What lands in history instead of the phrase. The phrase itself must never be
@@ -93,6 +112,7 @@ def _vault_phrase_turn(session, phrase: str) -> str:
     assistant-style reply."""
     group = current_group()
     session.awaiting_vault_phrase = False
+    stamp = vault.turn_stamp(group.id)
     if not unlock_attempt_allowed():
         # Same bucket as POST /vault/unlock: no attempt is made once exhausted.
         reply = "Too many passphrase attempts — try again later."
@@ -107,7 +127,7 @@ def _vault_phrase_turn(session, phrase: str) -> str:
         ChatMessage(role="user", content=_PHRASE_PLACEHOLDER, position=pos,
                     session_id=session.id),
         ChatMessage(role="assistant", content=reply, position=pos + 1,
-                    session_id=session.id),
+                    tool_trace=_stored_trace([], stamp), session_id=session.id),
     ])
     session.updated_at = utcnow()
     db.session.commit()
@@ -151,12 +171,13 @@ def chat():
         # sites must keep that contract — never embed raw upstream bodies.
         return jsonify({"error": str(exc)}), 503
 
+    stamp = vault.turn_stamp(gid)
     if session is None:
         session = ChatSession(title=message[:60] or "New chat", group_id=gid)
         db.session.add(session)
         db.session.flush()
 
-    history = [{"role": m.role, "content": m.content} for m in session.messages]
+    history = _history(session)
 
     try:
         result = run_chat(gid, provider, history, message)
@@ -170,7 +191,8 @@ def chat():
     user_msg = ChatMessage(role="user", content=message, position=pos, session_id=session.id)
     assistant_msg = ChatMessage(
         role="assistant", content=result["reply"],
-        tool_trace=json.dumps(result["trace"]), position=pos + 1, session_id=session.id)
+        tool_trace=_stored_trace(result["trace"], stamp),
+        position=pos + 1, session_id=session.id)
     db.session.add_all([user_msg, assistant_msg])
     # The tool asked for the passphrase: flag the session so the next inbound
     # message is intercepted before it can reach the provider or history.
@@ -235,8 +257,8 @@ def chat_stream():
         # upstream detail already scrubbed by safe_upstream_detail(). New raise
         # sites must keep that contract — never embed raw upstream bodies.
         return jsonify({"error": str(exc)}), 503
-    history = ([{"role": m.role, "content": m.content} for m in existing.messages]
-               if existing is not None else [])
+    history = _history(existing) if existing is not None else []
+    stamp = vault.turn_stamp(gid)
 
     def generate():
         if existing is not None:
@@ -269,7 +291,8 @@ def chat_stream():
             user_msg = ChatMessage(role="user", content=message, position=pos,
                                    session_id=session.id)
             assistant_msg = ChatMessage(
-                role="assistant", content=reply, tool_trace=json.dumps(trace),
+                role="assistant", content=reply,
+                tool_trace=_stored_trace(trace, stamp),
                 position=pos + 1, session_id=session.id)
             db.session.add_all([user_msg, assistant_msg])
             if _trace_needs_passphrase(trace):
