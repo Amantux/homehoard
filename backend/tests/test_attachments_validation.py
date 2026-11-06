@@ -2,6 +2,8 @@
 import io
 import os
 
+import pytest
+
 
 def _item(c):
     return c.post("/api/v1/items", json={"name": "Drill", "quantity": 1}).get_json()
@@ -54,3 +56,18 @@ def test_download_of_missing_file_is_404(auth_client, app):
     r = auth_client.get(f"/api/v1/items/{item['id']}/attachments/{a['id']}")
     assert r.status_code == 404
     assert "no longer on disk" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("kind", ["attachment", "manual", "warranty", "wifi", "photo", "receipt"])
+def test_every_kind_the_model_documents_can_be_uploaded_and_echoed_back(kind, auth_client):
+    """The list was cut to what the UI sends, and refused the rest with a 422, including a
+    client echoing back a row it had uploaded before that."""
+    item = _item(auth_client)
+
+    r = _upload(auth_client, item, type=kind)
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    att = r.get_json()["attachments"][-1]
+    assert att["type"] == kind
+    assert auth_client.put(f"/api/v1/items/{item['id']}/attachments/{att['id']}",
+                           json={"type": kind}).status_code == 200

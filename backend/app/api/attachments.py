@@ -15,9 +15,10 @@ from ..services import vault
 
 bp = Blueprint("attachments", __name__)
 
-# The kinds the UI creates ("photo"/"attachment" on upload, "video" via the
-# videos routes). Anything else is a client error, not a free-form label.
-ATTACHMENT_TYPES = ("attachment", "photo", "video")
+# The kinds models/attachment.py documents; the UI itself only creates "photo",
+# "attachment" and, via the videos routes, "video". Anything else is a client error,
+# not a free-form label.
+ATTACHMENT_TYPES = ("attachment", "manual", "warranty", "wifi", "photo", "receipt", "video")
 TITLE_MAX = 200
 
 
