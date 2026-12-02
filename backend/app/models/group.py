@@ -38,6 +38,9 @@ class Group(IDMixin, TimestampMixin, db.Model):
     jobs = relationship("Job", back_populates="group", cascade="all, delete-orphan")
     ai_suggestions = relationship(
         "AiSuggestion", back_populates="group", cascade="all, delete-orphan")
+    attention_acks = relationship(
+        "AttentionAck", back_populates="group", cascade="all, delete-orphan"
+    )
 
 
 class GroupInvitation(IDMixin, TimestampMixin, db.Model):
