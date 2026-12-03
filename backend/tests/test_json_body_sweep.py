@@ -35,6 +35,7 @@ def _attachment(c):
 # body-independent validation, so a [] body is the only reason it can fail.
 ROUTES = {
     "attachments": ("put", _attachment),
+    "attention": ("post", lambda c: f"{H}/attention/ack"),
     "bins": ("post", lambda c: f"{H}/bins"),
     "chat": ("post", lambda c: f"{H}/chat"),
     "groups": ("put", lambda c: f"{H}/groups"),

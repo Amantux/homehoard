@@ -14,6 +14,7 @@ from .maintenance import MaintenanceEntry  # noqa: F401
 from .checkout import CheckoutEntry  # noqa: F401
 from .notifier import Notifier  # noqa: F401
 from .app_setting import AppSetting  # noqa: F401
+from .attention_ack import AttentionAck  # noqa: F401
 from .vault import VaultUnlock  # noqa: F401
 from .chat import ChatSession, ChatMessage  # noqa: F401
 from .job import Job  # noqa: F401
@@ -50,6 +51,7 @@ __all__ = [
     "MaintenanceEntry",
     "CheckoutEntry",
     "Notifier",
+    "AttentionAck",
     "gen_uuid",
     "utcnow",
 ]

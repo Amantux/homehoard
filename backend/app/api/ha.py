@@ -20,6 +20,9 @@ from ..services import money
 # never disagree about what counts as an alert.
 from ..services.alerts import active_warranty_items as _active_warranty_items
 from ..services.alerts import open_maintenance as _open_maintenance
+from ..services.alerts import hidden_ack_pairs
+from ..services.alerts import hidden_attention_counts
+from ..services.alerts import recent_ack_actions
 from ..services import vault
 from ..timeutil import as_utc, to_local, utcnow
 
@@ -45,6 +48,9 @@ def summary():
     # Calendar dates (warranty, maintenance) compare by .date() against the
     # household's local day; checkout_due is a calendar date too.
     today = to_local(now).date()
+    # Acked / snoozed attention rows step aside here — the same live-ack rule the
+    # digest applies — and the summary reports how many were set aside.
+    hidden = hidden_ack_pairs(gid, today=today)
     # Aggregates and short lists in SQL: the summary never loads every item.
     def items():
         return vault.visible(db.session.query(Item).filter(Item.group_id == gid))
@@ -60,10 +66,14 @@ def summary():
     item_count = len(priced)
 
     warranty_items = _active_warranty_items(gid)
-    exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
-    exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=90)]
+    exp_30 = [i for i in warranty_items
+              if today <= i.warranty_expires.date() <= today + timedelta(days=30)
+              and ("warranty", i.id) not in hidden]
+    exp_90 = [i for i in warranty_items
+              if today <= i.warranty_expires.date() <= today + timedelta(days=90)
+              and ("warranty", i.id) not in hidden]
 
-    maint = _open_maintenance(gid)
+    maint = [m for m in _open_maintenance(gid) if ("maintenance", m.item_id) not in hidden]
     overdue = [m for m in maint if m.scheduled_date.date() < today]
     upcoming_30 = [m for m in maint if today <= m.scheduled_date.date() <= today + timedelta(days=30)]
 
@@ -73,7 +83,10 @@ def summary():
     # integration token).
     named = vault.never_hidden(db.session.query(Item).filter(Item.group_id == gid))
     recent_items = named.order_by(Item.created_at.desc()).limit(6).all()
-    checked_out_items = named.filter(Item.checked_out.is_(True)).all()
+    checked_out_items = [
+        i for i in named.filter(Item.checked_out.is_(True)).all()
+        if ("checkout", i.id) not in hidden
+    ]
     locations = (
         db.session.query(Location)
         .filter_by(group_id=gid)
@@ -84,7 +97,8 @@ def summary():
     from ..services.restock import in_several_places, restock_suggestions
     # include_hidden=False, NOT the default, for the same reason as the lists above;
     # and the digest blueprint puts this feed on a phone.
-    restock = restock_suggestions(gid, include_hidden=False)
+    restock = [r for r in restock_suggestions(gid, include_hidden=False)
+               if ("restock", r["id"]) not in hidden]
     restock_shown = restock[:20]
     several = in_several_places([r["id"] for r in restock_shown])
 
@@ -161,6 +175,13 @@ def summary():
                     for m in sorted(maint, key=lambda x: x.scheduled_date)
                 ],
             },
+            # How many alerts the household has set aside (acked / snoozed) — the
+            # dashboard shows this as "N acknowledged" without the rows nagging.
+            "hiddenAttention": hidden_attention_counts(hidden),
+            # The household's short acknowledgement / snooze log — the dashboard's
+            # "Recently handled" feed, newest first, undone actions already gone. The
+            # same source of truth as the notifier digest's recentActions.
+            "recentActions": recent_ack_actions(gid),
         }
     )
 

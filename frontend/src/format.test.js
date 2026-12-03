@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({ api: { get: vi.fn() } }))
 
-const { shortDate, loadCurrency, currencySymbol } = await import('./format')
+const { shortDate, loadCurrency, currencySymbol, formatDateTime } = await import('./format')
 const { api } = await import('./api')
 
 describe('shortDate', () => {
@@ -15,6 +15,15 @@ describe('shortDate', () => {
   })
   it('returns a dash for empty values', () => {
     expect(shortDate(null)).toBe('—')
+  })
+})
+
+describe('formatDateTime', () => {
+  it('formats an ISO-8601 UTC timestamp as the local reading of that instant', () => {
+    expect(formatDateTime('2026-11-27T09:00:00+00:00')).toBe(new Date('2026-11-27T09:00:00+00:00').toLocaleString())
+  })
+  it('returns a dash for empty values', () => {
+    expect(formatDateTime(null)).toBe('—')
   })
 })
 

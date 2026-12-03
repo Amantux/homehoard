@@ -320,6 +320,33 @@ def notifier_out(n):
     }
 
 
+def attention_ack_out(a) -> dict:
+    """The stored ack/snooze state for one (group, kind, item) — the write
+    responses of POST /attention/ack and /attention/snooze."""
+    return {
+        "id": a.id,
+        "kind": a.kind,
+        "itemId": a.item_id,
+        "reason": a.reason,
+        "ackedAt": iso(a.acked_at),
+        "untilDate": a.until_date.isoformat() if a.until_date else None,
+    }
+
+
+def attention_hidden_out(ack, item) -> dict:
+    """The stored ack/snooze plus the item it addresses — GET /attention/hidden,
+    the rows the dashboard's "Show N acknowledged" reveal offers, carrying the
+    reason and the snooze-until-date that hide them."""
+    return {
+        "kind": ack.kind,
+        "itemId": ack.item_id,
+        "name": item.name,
+        "reason": ack.reason,
+        "ackedAt": iso(ack.acked_at),
+        "untilDate": ack.until_date.isoformat() if ack.until_date else None,
+    }
+
+
 def bin_summary(b):
     primary = next((a for a in b.attachments if a.primary), None)
     return {
