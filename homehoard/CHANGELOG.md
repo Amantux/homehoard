@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Security:** the JWT signing secret behind the test suite's auth-enabled app
+  fixtures is now an obvious non-credential placeholder rather than a
+  credential-looking literal, so the publisher's secret scan clears the bundle.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
