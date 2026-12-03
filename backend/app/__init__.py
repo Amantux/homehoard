@@ -452,6 +452,7 @@ def _migrate(app):
 
 
 def _register_blueprints(app):
+    from .api.attention import bp as attention_bp
     from .api.attachments import bp as attachments_bp
     from .api.backup import bp as backup_bp
     from .api.bins import bp as bins_bp
@@ -477,6 +478,7 @@ def _register_blueprints(app):
 
     prefix = "/api/v1"
     for bp in (
+        attention_bp,
         users_bp,
         groups_bp,
         locations_bp,
