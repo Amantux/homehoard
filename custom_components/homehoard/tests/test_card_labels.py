@@ -15,7 +15,7 @@ output is pinned here at the source level:
 from pathlib import Path
 
 CARD_PATH = (
-    Path(__file__).resolve().parents[2] / "custom_components" / "homehoard" / "homehoard-card.js"
+    Path(__file__).resolve().parents[3] / "custom_components" / "homehoard" / "homehoard-card.js"
 )
 
 
