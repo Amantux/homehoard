@@ -1,14 +1,16 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
-import { money, loadCurrency } from '../format'
+import { money, loadCurrency, formatDateTime } from '../format'
+import { useUI } from '../stores/ui'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
+const ui = useUI()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -16,6 +18,18 @@ const locations = ref([])
 // The dashboard is the landing page, so a silent failure here reads as "the app
 // is broken" rather than "one request failed".
 const attention = ref(null)
+// The household's short "recently handled" feed — the digest payload's recentActions
+// (newest first, undone actions already gone) — rendered as a compact section under
+// the attention strip; undo drops an entry out of it optimistically.
+const handledLog = ref([])
+// Optimistic ack / snooze: rows the household just handled locally, keyed
+// `${kind}:${itemId}`, until the write lands — or is undone. The "needs attention"
+// strip reads this ledger to skip handled rows, so a click updates instantly; Undo
+// is the way back.
+const handled = ref({})
+// The inline snooze prompt: which attention row is being deferred, and the optional
+// short reason that goes with it.
+const snoozeFor = ref(null)
 const { loading, error, reload: load } = useLoader(async () => {
   await loadCurrency()
   const [s, r, l, ha] = await Promise.all([
@@ -38,8 +52,108 @@ const { loading, error, reload: load } = useLoader(async () => {
     restock: ha.restock?.count || 0,
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
+    // The per-row sources the strip's Ack / Snooze actions render (same payload, same
+    // filters: acked / snoozed rows are already gone from these lists).
+    maintRows: (ha.maintenance?.entries || []).filter((m) => m.overdue),
+    restockRows: ha.restock?.items || [],
+    warrantyRows: ha.warrantiesExpiring?.items || [],
   }
+  // The digest payload's acknowledgement / snooze log — the household's "Recently
+  // handled" feed, newest first, undone actions already gone (the ack/snooze records
+  // the attention strip's rows are keyed off).
+  handledLog.value = ha.recentActions || []
 })
+
+// The live attention rows the strip offers Acknowledge / Snooze on, one per underlying
+// alert: overdue checkouts, overdue maintenance, running-low consumables, warranties
+// expiring soon. Optimistically-handled rows are skipped, so an ack / snooze updates
+// the view before the server confirms — Undo is the way back.
+const attentionRows = computed(() => {
+  const a = attention.value
+  if (!a) return []
+  const rows = []
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  const DAY = 86400000
+  const offer = (r) => { if (!handled.value[r.kind + ':' + r.itemId]) rows.push(r) }
+  for (const i of a.overdueLends || []) {
+    offer({ key: 'checkout-' + i.id, kind: 'checkout', itemId: i.id, name: i.name, sub: i.to ? `out to ${i.to}` : 'still out', label: 'overdue', badge: 'danger', to: '/checkouts' })
+  }
+  for (const m of a.maintRows || []) {
+    offer({ key: 'maintenance-' + m.itemId, kind: 'maintenance', itemId: m.itemId, name: m.name, sub: m.scheduled ? `due ${m.scheduled}` : '', label: 'overdue', badge: 'danger', to: '/maintenance' })
+  }
+  for (const r of a.restockRows || []) {
+    offer({ key: 'restock-' + r.id, kind: 'restock', itemId: r.id, name: r.name, sub: `buy ${r.suggestedQuantity}`, label: 'low', badge: 'warn', to: '/restock' })
+  }
+  for (const w of a.warrantyRows || []) {
+    const expires = new Date(String(w.expires || '').slice(0, 10) + 'T00:00:00')
+    // The strip is the "expiring within 30 days" one, so keep rows to that window.
+    if (expires.getTime() - startOfToday.getTime() > 30 * DAY) continue
+    offer({ key: 'warranty-' + w.id, kind: 'warranty', itemId: w.id, name: w.name, sub: `expires ${w.expires}`, label: 'expiring', badge: 'warn', to: '/report' })
+  }
+  return rows
+})
+
+async function ackRow(r) {
+  const key = r.kind + ':' + r.itemId
+  // Optimistic: the row steps aside before the write resolves.
+  handled.value[key] = { action: 'ack', name: r.name }
+  ui.toast(`Acknowledged ${r.name}`, 'success', { action: { label: 'Undo', run: () => undoAck(r) } })
+  try {
+    await api.post('/attention/ack', { kind: r.kind, itemId: r.itemId })
+    // The write landed: the server truth (its ack) takes over from the optimistic state.
+    await load()
+  } catch (e) {
+    // Roll the optimistic update back: the row goes straight back to needs-attention.
+    delete handled.value[key]
+    const stale = ui.toasts[ui.toasts.length - 1]
+    if (stale) ui.dismiss(stale.id)
+    ui.error(e.message || `Could not acknowledge “${r.name}”.`)
+  }
+}
+
+async function snoozeRow(r, days = 3, reason = null) {
+  const key = r.kind + ':' + r.itemId
+  handled.value[key] = { action: 'snooze', name: r.name }
+  ui.toast(`Snoozed ${r.name}`, 'success', { action: { label: 'Undo', run: () => undoAck(r) } })
+  try {
+    await api.post('/attention/snooze', { kind: r.kind, itemId: r.itemId, days, reason })
+    snoozeFor.value = null
+    // The write landed: the server truth (its snooze) takes over from the optimistic state.
+    await load()
+  } catch (e) {
+    delete handled.value[key]
+    snoozeFor.value = null
+    const stale = ui.toasts[ui.toasts.length - 1]
+    if (stale) ui.dismiss(stale.id)
+    ui.error(e.message || `Could not snooze “${r.name}”.`)
+  }
+}
+
+async function undoAck(r) {
+  const key = r.kind + ':' + r.itemId
+  const idx = handledLog.value.findIndex((a) => a.kind + ':' + a.itemId === key)
+  const entry = idx >= 0 ? handledLog.value[idx] : null
+  // Optimistic: undoing means the action is no longer "recently handled", so its feed
+  // entry steps out before the write resolves — Undo is the way back if it fails.
+  if (entry) handledLog.value.splice(idx, 1)
+  try {
+    await api.post('/attention/undo', { kind: r.kind, itemId: r.itemId })
+    // Undo IS clearing the ack: the row goes back to being live.
+    delete handled.value[key]
+    await load()
+    ui.toast(`Undone — ${r.name} is back on the list`)
+  } catch (e) {
+    // Roll the optimistic update back: the action is handled again, so its feed entry
+    // re-enters the list (and the row goes straight back to needs-attention).
+    if (entry) handledLog.value.splice(idx, 0, entry)
+    ui.error(e.message || `Could not undo that for “${r.name}”.`)
+  }
+}
+
+function openSnooze(r) {
+  snoozeFor.value = { kind: r.kind, itemId: r.itemId, name: r.name, days: 3, reason: '' }
+}
 
 const tiles = () => [
   { icon: '📦', label: 'Items', value: stats.value.totalItems, to: '/items' },
@@ -64,25 +178,35 @@ const tiles = () => [
   <template v-else>
     <!-- The briefing: only rendered when something needs attention, so a calm
          household gets a calm dashboard. Each line goes to where you act on it. -->
-    <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
+    <div v-if="attentionRows.length" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.overdueLends.length }} overdue</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
-        </router-link>
-        <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.maintOverdue }}</span>
-          <span>maintenance job{{ attention.maintOverdue === 1 ? '' : 's' }} overdue</span>
-        </router-link>
-        <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.restock }}</span>
-          <span>consumable{{ attention.restock === 1 ? '' : 's' }} running low</span>
-        </router-link>
-        <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.warranty30 }}</span>
-          <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
-        </router-link>
+        <div v-for="r in attentionRows" :key="r.key" class="row" style="gap:8px;align-items:center">
+          <span class="badge" :class="r.badge">{{ r.label }}</span>
+          <router-link :to="r.to" class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}{{ r.sub ? ` — ${r.sub}` : '' }}</router-link>
+          <button class="secondary sm" :aria-label="'Acknowledge: ' + r.name" @click="ackRow(r)">✓ Ack</button>
+          <template v-if="snoozeFor && snoozeFor.kind === r.kind && snoozeFor.itemId === r.itemId">
+            <input class="input-block" style="max-width:220px" v-model="snoozeFor.reason" placeholder="Reason (optional)" />
+            <button class="secondary sm" @click="snoozeFor = null">Cancel</button>
+            <button class="sm" @click="snoozeRow(r, snoozeFor.days, snoozeFor.reason)">Snooze {{ snoozeFor.days }}d</button>
+          </template>
+          <button v-if="!(snoozeFor && snoozeFor.kind === r.kind && snoozeFor.itemId === r.itemId)" class="secondary sm" :aria-label="'Snooze: ' + r.name" @click="openSnooze(r)">Snooze</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- The household's short memory of what it just handled: the digest payload's
+         recentActions, newest first, with the snooze's resurface date. -->
+    <div v-if="handledLog.length" class="card" style="margin-bottom:16px">
+      <h2 style="margin:0 0 8px">Recently handled</h2>
+      <div class="stack" style="gap:6px">
+        <div v-for="a in handledLog" :key="a.kind + ':' + a.itemId" class="row" style="gap:8px;align-items:center">
+          <span class="badge" :class="a.action === 'snooze' ? 'warn' : 'ok'">{{ a.action }}</span>
+          <span class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ a.name }}</span>
+          <span class="muted txt-sm">{{ formatDateTime(a.timestamp) }}</span>
+          <span v-if="a.action === 'snooze' && a.untilDate" class="muted txt-sm">resurfaces {{ a.untilDate }}</span>
+          <button class="secondary sm" :aria-label="'Undo: ' + a.name" @click="undoAck(a)">Undo</button>
+        </div>
       </div>
     </div>
 
