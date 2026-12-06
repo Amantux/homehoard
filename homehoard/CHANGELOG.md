@@ -64,6 +64,8 @@
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
 
+- Runs on Python 3.15.
+
 ## 1.1.55
 
 - Maintenance release.
