@@ -20,6 +20,7 @@ from ..schemas.serializers import iso
 from ..services import money
 from ..services import report_registry
 from ..services import vault
+from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..services.csv_io import _csv_safe
 from ..timeutil import utcnow
 
@@ -47,8 +48,12 @@ def _row(i, gid, now):
     # onto the inventory row keys it owns. A row that fails validation raises
     # here — a stale row is never serialized into a response.
     row = report_registry.build_item_row(i, now=now, action_url=f"/#/items/{i.id}")
-    return report_registry.serialize_item_row(
+    r = report_registry.serialize_item_row(
         report_registry.validate_report_row(row, group_id=gid, db=db), i, now=now)
+    # Data-completeness: which key facts this item actually has. Derived from the
+    # item itself so the flags and the row can never disagree.
+    r["completeness"] = completeness_flags(i)
+    return r
 
 
 @bp.get("/reports/inventory")
@@ -78,6 +83,14 @@ def inventory_report():
                 b["value"] = round(b["value"] + _value(i), 2)
         return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
 
+    # Per-field missing counts over the group-scoped rows, plus the items missing each.
+    missing = {f: {"count": 0, "items": []} for f in COMPLETENESS_FIELDS}
+    for r in rows:
+        for f in COMPLETENESS_FIELDS:
+            if not r["completeness"][f]:
+                missing[f]["count"] += 1
+                missing[f]["items"].append(r["id"])
+
     return jsonify({
         "generatedAt": iso(now),
         "currency": group.currency,
@@ -88,6 +101,7 @@ def inventory_report():
             "uninsuredValue": round(total_value - insured_value, 2),
             "insuredCount": sum(1 for r in rows if r["insured"]),
             "warranty": warranty,
+            "completeness": missing,
         },
         "byLocation": _by("location"),
         "byLabel": _by("labels"),
