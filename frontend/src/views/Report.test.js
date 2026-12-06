@@ -23,12 +23,37 @@ const ATTENTION = [
   { id: 'i2', name: 'Soon Drill', severity: 'expiring', reasons: ['warranty_expiring'], gap: 'warranty expires on 2026-03-31', due: '2026-03-31T13:00:00+00:00' },
 ]
 
+// The GET /reports/inventory item rows, in the shape the backend sends: each
+// carries the per-item completeness flags (the key facts the report treats as
+// the shape of a complete item), and the two ranked attention rows above line
+// up with the same ids and names.
 const ITEMS = [
-  { id: 'i1', name: 'Old Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '', purchaseDate: '2026-01-01T00:00:00Z', purchasePrice: 100, quantity: 1, lineValue: 100, insured: true, warrantyStatus: 'expired', imageId: null },
-  { id: 'i2', name: 'Soon Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '', purchaseDate: '2026-01-01T00:00:00Z', purchasePrice: 25, quantity: 1, lineValue: 25, insured: false, warrantyStatus: 'expiring', imageId: null },
+  { id: 'i1', name: 'Old Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2026-01-01T00:00:00Z', purchasePrice: 0, quantity: 1, lineValue: 0, insured: true,
+    warrantyStatus: 'expired', imageId: null,
+    completeness: { value: false, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
+  { id: 'i2', name: 'Soon Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '', purchasePrice: 25, quantity: 1, lineValue: 25, insured: false,
+    warrantyStatus: 'expiring', imageId: null,
+    completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: false } },
+  { id: 'i3', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2026-02-05T00:00:00Z', purchasePrice: 100, quantity: 1, lineValue: 100, insured: true,
+    warrantyStatus: 'lifetime', imageId: 'd3',
+    completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
 ]
 
 function makeReport(attention = ATTENTION) {
+  // The summary's completeness block carries one {count, items} entry per key
+  // fact, derived from the rows so flags and counts can never disagree.
+  const completeness = {
+    value: { count: 0, items: [] }, photo: { count: 0, items: [] }, location: { count: 0, items: [] },
+    label: { count: 0, items: [] }, warrantyDate: { count: 0, items: [] }, purchaseDate: { count: 0, items: [] },
+  }
+  for (const it of ITEMS) {
+    for (const key of Object.keys(it.completeness)) {
+      if (!it.completeness[key]) completeness[key].count += 1, completeness[key].items.push(it.id)
+    }
+  }
   return {
     generatedAt: '2026-11-22T10:00:00Z',
     currency: 'usd',
@@ -37,8 +62,9 @@ function makeReport(attention = ATTENTION) {
       totalValue: 125,
       insuredValue: 100,
       uninsuredValue: 25,
-      insuredCount: 1,
-      warranty: { lifetime: 0, active: 0, expiring: 1, expired: 1, none: 0 },
+      insuredCount: 2,
+      warranty: { lifetime: 1, active: 0, expiring: 1, expired: 1, none: 0 },
+      completeness,
       attention,
     },
     byLocation: [],
@@ -100,6 +126,53 @@ describe('Report inventory report', () => {
     await retry.trigger('click')
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the empty state when the group has no items', async () => {
+    api.get.mockImplementation(async () => ({ summary: { totalItems: 0 } }))
+    wrapper = await mountReport()
+    expect(wrapper.text()).toContain('No items yet')
+  })
+
+  it('renders the missing-field counts from the report payload', async () => {
+    wrapper = await mountReport()
+    const text = wrapper.text()
+    expect(text).toContain('Data completeness')
+    expect(text).toContain('Missing value')
+    expect(text).toContain('Missing purchase date')
+    expect(text).toContain('1 missing')
+  })
+
+  it('links every missing gap to the item list filter', async () => {
+    wrapper = await mountReport()
+    // The attention rows also link, straight to an item as a plain path; the
+    // gap links are the object-form ones pointing at the filtered item list.
+    const gapLinks = wrapper.findAllComponents({ name: 'RouterLink' })
+      .filter((l) => typeof l.props('to') !== 'string')
+    const gaps = []
+    for (const l of gapLinks) {
+      const to = l.props('to') || {}
+      expect(to.path).toBe('/items')
+      expect(to.query.missing).toBeTruthy()
+      gaps.push(to.query.missing)
+    }
+    // The fixture has exactly two gaps with missing entries: an unvalued item and
+    // one that never got a purchase date.
+    expect(gapLinks.length).toBe(2)
+    expect(gaps).toContain('value')
+    expect(gaps).toContain('purchaseDate')
+  })
+
+  it('shows the all-complete state when nothing is missing', async () => {
+    api.get.mockImplementation(async () => ({
+      ...makeReport(),
+      summary: { ...makeReport().summary, completeness: {
+        value: { count: 0, items: [] }, photo: { count: 0, items: [] }, location: { count: 0, items: [] },
+        label: { count: 0, items: [] }, warrantyDate: { count: 0, items: [] }, purchaseDate: { count: 0, items: [] },
+      } },
+    }))
+    wrapper = await mountReport()
+    expect(wrapper.text()).toContain('All key facts present')
   })
 
   it('renders the ranked attention rows with severity chip, gap, due date and item link', async () => {
