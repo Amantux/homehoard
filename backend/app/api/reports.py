@@ -22,7 +22,6 @@ from ..extensions import db
 from ..services.csv_io import _csv_safe
 from .reports_registry import REPORTS, ReportSpec
 
-
 bp = Blueprint("reports", __name__)
 
 

@@ -25,6 +25,7 @@ from ..schemas.serializers import iso, num
 from ..services import money
 from ..services import vault
 from ..services.alerts import alert_digest
+from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..timeutil import as_utc, utcnow
 
 _EXPIRING_SOON_DAYS = 60
@@ -69,7 +70,7 @@ def _items(gid):
 
 
 def _row(i, now):
-    return {
+    r = {
         "id": i.id,
         "name": i.name,
         "location": i.location.name if i.location else "",
@@ -84,6 +85,11 @@ def _row(i, now):
         "warrantyStatus": _warranty_status(i, now),
         "imageId": next((a.document_id for a in i.attachments if a.primary), None),
     }
+    # Data-completeness: which key facts this item actually has. Derived from the
+    # item itself so the flags and the row can never disagree, and so _row stays
+    # the single owner of the per-item shape.
+    r["completeness"] = completeness_flags(i)
+    return r
 
 
 def _by(attr_name, items):
@@ -113,6 +119,16 @@ def inventory_payload(db, group_id) -> dict:
     for r in rows:
         warranty[r["warrantyStatus"]] += 1
 
+    # Data-completeness gaps for the summary: per key fact, how many items lack
+    # it and which ones. Aggregated from the rows' per-item flags (set by _row),
+    # so the summary counts and the row flags can never disagree.
+    missing = {f: {"count": 0, "items": []} for f in COMPLETENESS_FIELDS}
+    for r in rows:
+        for f in COMPLETENESS_FIELDS:
+            if not r["completeness"][f]:
+                missing[f]["count"] += 1
+                missing[f]["items"].append(r["id"])
+
     return {
         "generatedAt": iso(now),
         "currency": group.currency,
@@ -123,6 +139,7 @@ def inventory_payload(db, group_id) -> dict:
             "uninsuredValue": round(total_value - insured_value, 2),
             "insuredCount": sum(1 for r in rows if r["insured"]),
             "warranty": warranty,
+            "completeness": missing,
         },
         "byLocation": _by("location", items),
         "byLabel": _by("labels", items),

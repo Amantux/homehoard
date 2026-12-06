@@ -37,6 +37,53 @@ const INVENTORY = {
 // the "no printable layout yet" branch instead of the inventory template.
 const DIGEST = { generatedAt: '2026-01-01T00:00:00Z', currency: 'usd', isEmpty: false, counts: {} }
 
+// The GET /reports/inventory payload with data-completeness gaps, in the shape
+// the backend registry sends it: every item row carries its per-item completeness
+// flags, and the summary's completeness block carries one {count, items} entry
+// per key fact the report treats as the shape of a complete item.
+const GAP_ITEMS = [
+  { id: 'i1', name: 'NoValue', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2026-01-05T00:00:00Z', purchasePrice: 0, quantity: 1, lineValue: 0, insured: false,
+    warrantyStatus: 'active', imageId: 'd1',
+    completeness: { value: false, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
+  { id: 'i2', name: 'NoPurchaseDate', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '', purchasePrice: 20, quantity: 1, lineValue: 20, insured: true,
+    warrantyStatus: 'lifetime', imageId: 'd2',
+    completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: false } },
+  { id: 'i3', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2026-02-05T00:00:00Z', purchasePrice: 100, quantity: 1, lineValue: 100, insured: true,
+    warrantyStatus: 'lifetime', imageId: 'd3',
+    completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
+]
+
+function makeGapReport() {
+  const completeness = {
+    value: { count: 0, items: [] }, photo: { count: 0, items: [] }, location: { count: 0, items: [] },
+    label: { count: 0, items: [] }, warrantyDate: { count: 0, items: [] }, purchaseDate: { count: 0, items: [] },
+  }
+  for (const it of GAP_ITEMS) {
+    for (const key of Object.keys(it.completeness)) {
+      if (!it.completeness[key]) completeness[key].count += 1, completeness[key].items.push(it.id)
+    }
+  }
+  return {
+    generatedAt: '2026-11-22T10:00:00Z',
+    currency: 'usd',
+    summary: {
+      totalItems: GAP_ITEMS.length,
+      totalValue: 120,
+      insuredValue: 120,
+      uninsuredValue: 0,
+      insuredCount: 2,
+      warranty: { lifetime: 2, active: 0, expiring: 0, expired: 0, none: 0 },
+      completeness,
+    },
+    byLocation: [],
+    byLabel: [],
+    items: GAP_ITEMS,
+  }
+}
+
 function makeRouter() {
   return createRouter({
     history: createMemoryHistory(),
@@ -44,6 +91,7 @@ function makeRouter() {
       { path: '/reports/:id', component: Report },
       { path: '/report', component: Report },
       { path: '/reports', component: { template: '<div/>' } },
+      { path: '/items', component: { template: '<div/>' } },
       { path: '/:pathMatch(.*)*', component: { template: '<div/>' } },
     ],
   })
@@ -70,6 +118,13 @@ describe('Report (registry-driven)', () => {
     wrapper = undefined
   })
   afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('shows the loading state while the report is in flight', async () => {
+    api.getReport.mockReturnValue(new Promise(() => {}))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.text()).toContain('Loading your inventory report')
+  })
 
   it('loads the chosen registered report through the shared loader', async () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
@@ -189,5 +244,58 @@ describe('Report (registry-driven)', () => {
     await csv.trigger('click')
     await flushPromises()
     expect(errorSpy).toHaveBeenCalledWith('Could not download the CSV.')
+  })
+})
+
+describe('Report inventory data-completeness', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(makeGapReport())
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders the missing-field counts from the report payload', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const text = wrapper.text()
+    expect(text).toContain('Data completeness')
+    expect(text).toContain('Missing value')
+    expect(text).toContain('Missing purchase date')
+    expect(text).toContain('1 missing')
+  })
+
+  it('links every missing gap to the item list filter', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+    const gaps = []
+    for (const l of links) {
+      const to = l.props('to') || {}
+      expect(to.path).toBe('/items')
+      expect(to.query.missing).toBeTruthy()
+      gaps.push(to.query.missing)
+    }
+    // The fixture has exactly two gaps with missing entries: an unvalued item and
+    // one that never got a purchase date.
+    expect(links.length).toBe(2)
+    expect(gaps).toContain('value')
+    expect(gaps).toContain('purchaseDate')
+  })
+
+  it('shows the all-complete state when nothing is missing', async () => {
+    api.getReport.mockResolvedValue({
+      ...makeGapReport(),
+      summary: { ...makeGapReport().summary, completeness: {
+        value: { count: 0, items: [] }, photo: { count: 0, items: [] }, location: { count: 0, items: [] },
+        label: { count: 0, items: [] }, warrantyDate: { count: 0, items: [] }, purchaseDate: { count: 0, items: [] },
+      } },
+    })
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.text()).toContain('All key facts present')
   })
 })
