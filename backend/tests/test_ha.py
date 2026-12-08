@@ -1,9 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from app.extensions import db
-from app.models import Item
+from app.models import AttentionAck, Item, MaintenanceEntry
 from app.services.alerts import alert_digest
 from app.services.restock import restock_state
 
@@ -235,3 +235,89 @@ def test_a_tap_on_something_gone_since_the_digest_is_refused(auth_client, gone):
 
     assert _tap_bought(auth_client, item["id"], shown).status_code == 422
     assert _on_hand(auth_client, item["id"]) == 0
+
+
+# --- acked / snoozed attention rows step aside ----------------------------------
+
+def test_summary_hides_acked_attention_and_reports_hidden_counts(auth_client, app, gid):
+    """An acked alert stops nagging; the summary says how many were set aside."""
+    with app.app_context():
+        drill = Item(name="Drill", group_id=gid, checked_out=True, checked_out_to="Bob",
+                     checkout_due=datetime.utcnow() - timedelta(days=2))
+        db.session.add(drill)
+        db.session.flush()
+        db.session.add(AttentionAck(group_id=gid, kind="checkout", item_id=drill.id,
+                                    reason="borrowed for the deck"))
+        batteries = Item(name="AA batteries", group_id=gid, quantity=1, min_quantity=4,
+                          warranty_expires=datetime.utcnow() + timedelta(days=10))
+        db.session.add(batteries)
+        db.session.flush()
+        db.session.add(AttentionAck(group_id=gid, kind="warranty", item_id=batteries.id,
+                                    until_date=date.today() + timedelta(days=5)))
+        furnace = Item(name="Furnace", group_id=gid)
+        db.session.add(furnace)
+        db.session.flush()
+        db.session.add(MaintenanceEntry(name="Filter change", item_id=furnace.id,
+                                       scheduled_date=datetime.utcnow() - timedelta(days=3)))
+        db.session.add(AttentionAck(group_id=gid, kind="maintenance", item_id=furnace.id))
+        db.session.add(AttentionAck(group_id=gid, kind="restock", item_id=batteries.id))
+        db.session.commit()
+
+    s = auth_client.get("/api/v1/ha/summary").get_json()
+
+    assert s["checkedOutItems"] == []
+    assert s["totals"]["checkedOut"] == 0
+    assert s["warrantiesExpiring"]["days30"] == 0 and s["warrantiesExpiring"]["items"] == []
+    assert s["maintenance"]["overdue"] == 0 and s["maintenance"]["entries"] == []
+    assert s["restock"]["count"] == 0 and s["restock"]["items"] == []
+    assert s["hiddenAttention"] == {"checkout": 1, "restock": 1, "warranty": 1, "maintenance": 1}
+
+
+def test_summary_snoozed_checkout_reappears_once_the_snooze_runs_out(
+        auth_client, app, monkeypatch, gid):
+    """A snooze hides its row until until_date passes; after that the row is back."""
+    import app.api.ha as ha
+    now = datetime(2026, 12, 1, 12, 0, 0)
+    monkeypatch.setattr(ha, "utcnow", lambda: now)
+    with app.app_context():
+        drill = Item(name="Drill", group_id=gid, checked_out=True,
+                     checkout_due=datetime(2026, 12, 1))
+        db.session.add(drill)
+        db.session.flush()
+        drill_id = drill.id
+        db.session.add(AttentionAck(group_id=gid, kind="checkout", item_id=drill_id,
+                                    until_date=date(2026, 12, 3)))
+        db.session.commit()
+
+    snoozed = auth_client.get("/api/v1/ha/summary").get_json()
+    assert snoozed["checkedOutItems"] == []
+    assert snoozed["hiddenAttention"]["checkout"] == 1
+
+    with app.app_context():
+        db.session.query(AttentionAck).filter_by(group_id=gid, kind="checkout",
+                                                 item_id=drill_id).one().until_date = date(2026, 12, 1)
+        db.session.commit()
+    back = auth_client.get("/api/v1/ha/summary").get_json()
+    assert len(back["checkedOutItems"]) == 1
+
+
+def test_summary_carries_the_recent_ack_actions(auth_client, app, gid):
+    """The dashboard reads the attention digest from /ha/summary, so the recent-actions
+    log rides along there too — the same source of truth as the notifier digest."""
+    with app.app_context():
+        drill = Item(name="Drill", group_id=gid, checked_out=True, checked_out_to="Bob",
+                     checkout_due=datetime.utcnow() - timedelta(days=2))
+        db.session.add(drill)
+        db.session.flush()
+        db.session.add(AttentionAck(group_id=gid, kind="checkout", item_id=drill.id,
+                                    reason="borrowed for the deck",
+                                    acked_at=datetime(2026, 11, 27, 9, 0, 0)))
+        db.session.commit()
+        drill_id = drill.id
+
+    summary = auth_client.get("/api/v1/ha/summary").get_json()
+
+    assert summary["recentActions"] == [{
+        "action": "ack", "kind": "checkout", "itemId": drill_id, "name": "Drill",
+        "timestamp": "2026-11-27T09:00:00+00:00", "untilDate": None,
+    }]
