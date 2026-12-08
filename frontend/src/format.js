@@ -43,3 +43,11 @@ export function shortDate(v) {
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(v)
   return d.toLocaleDateString()
 }
+
+// Full timestamps (a handled-at / acked-at instant) arrive ISO-8601 UTC; render the
+// local reading of the same instant for the human reading the feed.
+export function formatDateTime(v) {
+  if (!v) return '—'
+  const d = new Date(v)
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString()
+}

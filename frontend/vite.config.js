@@ -23,6 +23,13 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion()),
   },
+  // Vitest reads its own options off the vite config. The happy-dom environment
+  // needs the browser globals (localStorage in particular) on the Node global the
+  // tests execute against; without this setup every DOM test backed by the ui store
+  // or api layer crashes at store creation.
+  test: {
+    setupFiles: ['./src/test/setup.js'],
+  },
   server: {
     port: 5173,
     proxy: {
