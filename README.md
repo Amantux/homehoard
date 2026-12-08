@@ -59,6 +59,23 @@ from chat or voice.
 | **Bins** | **Items grid** |
 | ![Bin detail](docs/screenshots/bin-detail.png) | ![Items](docs/screenshots/items.png) |
 
+## 🚀 Getting started
+
+Open HomeHoard with an empty inventory and the dashboard shows a short
+**getting-started checklist** — it disappears once you own your first item.
+Three steps:
+
+1. **Create your household** — register from the sign-in page (**Sign in →
+   Need an account? Register**); the household is created with it (API:
+   `POST /users/register`). Running behind the Home Assistant add-on, or with
+   `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
+   this step is done for you.
+2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
+   the **Items** page (API: `POST /items`).
+3. **Open the inventory report** — **Report** under Utilities in the sidebar: a
+   valuation and insurance snapshot of everything you own (API:
+   `GET /reports/inventory`, or `GET /reports/inventory.csv` for the CSV).
+
 ## ✨ What's new
 
 - **⚡ One-click check-out** — one tap checks an item out immediately; add who
