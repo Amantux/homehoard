@@ -688,3 +688,202 @@ describe('Restock one-tap Bought', () => {
     })
   })
 })
+
+describe('Restock Shop mode', () => {
+  let wrapper, ui, router
+  let list       // what GET /restock answers
+  let shopList   // what GET /restock/shopping-list answers (the low-stock rows)
+  let ticks      // the server's persisted check state: item id -> ISO timestamp
+
+  // The server half of the shopping-list endpoints, so a check write and the
+  // refresh it triggers (App.vue's write hook) agree: the GET answers rows with
+  // the persisted tick overlaid, a check POST persists it, and a completed
+  // purchase clears it — as backend/app/api/items.py does.
+  const server = async (url, body) => {
+    if (url === '/restock/shopping-list/check') {
+      if (body.checked) ticks[body.item_id] = new Date().toISOString()
+      else delete ticks[body.item_id]
+      ui.dataChanged()
+      return { checked: ticks[body.item_id] ?? null }
+    }
+    throw new Error(`unexpected POST ${url}`)
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.resetAllMocks()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    list = [BAGS, BATTERIES, CUPS]
+    shopList = [BAGS, BATTERIES, CUPS]
+    ticks = {}
+    api.get.mockImplementation(async (url) => {
+      if (url === '/restock') return { items: list.map((r) => ({ ...r })) }
+      if (url === '/restock/shopping-list')
+        return { items: shopList.map((r) => ({ ...r, checked: ticks[r.id] ?? null })) }
+      throw new Error(`unexpected GET ${url}`)
+    })
+    api.post.mockImplementation(server)
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    ui.toasts.slice().forEach((t) => ui.dismiss(t.id))
+    vi.useRealTimers()
+  })
+
+  const button = (name) => wrapper.find(`button[aria-label$=": ${name}"]`)
+  const row = (name) => wrapper.findAll('tbody tr').find((tr) => tr.find('strong').text() === name)
+  const tick = (name) => row(name).find('input[type=checkbox]')
+  const shopToggle = () => wrapper.find('.shop-toggle input')
+  const clearButton = () => wrapper.findAll('button').filter((b) => b.text() === 'Clear checked')
+  const restockGets = () => api.get.mock.calls.filter(([u]) => u === '/restock').length
+  const shoppingGets = () => api.get.mock.calls.filter(([u]) => u === '/restock/shopping-list').length
+  const slots = () => wrapper.findAll('tbody tr').map((tr) => tr.find('strong').text())
+  const errors = () => ui.toasts.filter((t) => t.type === 'error').map((t) => t.message)
+  const lastToast = () => ui.toasts[ui.toasts.length - 1]
+  const later = (ms = 1000) => vi.setSystemTime(Date.now() + ms)
+  async function enableShop() {
+    await shopToggle().setValue(true)
+    await flushPromises()
+  }
+  async function setTick(name, checked) {
+    await tick(name).setValue(checked)
+    await flushPromises()
+  }
+  async function tap(name) {
+    await button(name).trigger('click')
+    await flushPromises()
+  }
+
+  it('has no row ticks until Shop mode is on, then loads the shopping list', async () => {
+    expect(wrapper.find('tbody input[type=checkbox]').exists()).toBe(false)
+    expect(clearButton()).toHaveLength(0)
+
+    await enableShop()
+
+    expect(shoppingGets()).toBe(1)
+    expect(wrapper.findAll('tbody input[type=checkbox]')).toHaveLength(3)
+    expect(button('AA batteries').text()).toBe('Bought 4') // the purchase flow is untouched
+  })
+
+  it('toggling Shop mode off switches the loader back to GET /restock', async () => {
+    await enableShop()
+    const before = restockGets()
+
+    await shopToggle().setValue(false)
+    await flushPromises()
+
+    expect(restockGets()).toBe(before + 1)
+    expect(wrapper.find('tbody input[type=checkbox]').exists()).toBe(false)
+  })
+
+  it('ticking a row POSTs the check and ticks the row', async () => {
+    await enableShop()
+
+    await setTick('Bags', true)
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/restock/shopping-list/check', { item_id: 'b', checked: true })
+    expect(tick('Bags').element.checked).toBe(true)
+    // The refresh the write triggered re-read the list from the server: the tick persisted.
+    expect(tick('Bags').element.checked).toBe(true)
+    expect(ticks.b).toBeDefined()
+  })
+
+  it('unticking a row clears the tick on the row and on the server', async () => {
+    ticks = { b: '2026-12-09T10:00:00.000Z' }
+    await enableShop()
+    expect(tick('Bags').element.checked).toBe(true)
+
+    await setTick('Bags', false)
+
+    expect(api.post).toHaveBeenCalledWith('/restock/shopping-list/check', { item_id: 'b', checked: false })
+    expect(tick('Bags').element.checked).toBe(false)
+    expect(ticks.b).toBeUndefined()
+  })
+
+  it('a failed check reverts the tick and shows an error toast', async () => {
+    await enableShop()
+    api.post.mockRejectedValue(apiError(500, 'HomeHoard hit an error. Try again.'))
+
+    await setTick('Bags', true)
+
+    expect(tick('Bags').element.checked).toBe(false)
+    expect(errors()).toEqual(['HomeHoard hit an error. Try again.'])
+  })
+
+  it('buying from Shop mode still POSTs /restock/<id>/restocked, and no stale tick remains', async () => {
+    ticks = { b: '2026-12-09T10:00:00.000Z' }
+    await enableShop()
+    expect(tick('Bags').element.checked).toBe(true)
+
+    api.post.mockImplementation(async (url, body) => {
+      if (url === '/restock/b/restocked') {
+        delete ticks.b // a completed purchase clears the item's tick
+        ui.dataChanged()
+        return BAGS_BOUGHT
+      }
+      return server(url, body)
+    })
+    shopList = [BATTERIES, CUPS] // Bags is no longer low: the server's list drops it
+    const before = restockGets()
+
+    await tap('Bags')
+
+    expect(api.post).toHaveBeenCalledWith('/restock/b/restocked', { quantity: 6 })
+    expect(lastToast().type).toBe('success')
+    expect(lastToast().message).toContain('Bags')
+    // The held row keeps its slot with Undo, and the tick it carried is gone.
+    expect(button('Bags').text()).toBe('Undo')
+    expect(tick('Bags').element.checked).toBe(false)
+    // The refresh after the write re-read the SHOPPING list, not the plain one.
+    expect(restockGets()).toBe(before)
+    expect(shoppingGets()).toBeGreaterThan(1)
+
+    // Once the hold lapses, the row leaves the list for good.
+    later(61000)
+    ui.dataChanged()
+    await flushPromises()
+    expect(slots()).not.toContain('Bags')
+  })
+
+  it('Clear checked posts an uncheck for every checked row', async () => {
+    ticks = { b: '2026-12-09T10:00:00.000Z', c: '2026-12-09T10:05:00.000Z' }
+    await enableShop()
+    expect(clearButton()).toHaveLength(1)
+    const clear = clearButton()[0]
+
+    await clear.trigger('click')
+    await flushPromises()
+
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(api.post).toHaveBeenCalledWith('/restock/shopping-list/check', { item_id: 'b', checked: false })
+    expect(api.post).toHaveBeenCalledWith('/restock/shopping-list/check', { item_id: 'c', checked: false })
+    expect(tick('Bags').element.checked).toBe(false)
+    expect(tick('Cups').element.checked).toBe(false)
+    expect(tick('AA batteries').element.checked).toBe(false) // untouched
+    // Nothing is checked any more, so the button is gone.
+    expect(clearButton()).toHaveLength(0)
+  })
+
+  it('Clear checked is not offered in normal mode', async () => {
+    ticks = { b: '2026-12-09T10:00:00.000Z' }
+    ui.dataChanged()
+    await flushPromises()
+
+    expect(clearButton()).toHaveLength(0)
+    expect(wrapper.find('tbody input[type=checkbox]').exists()).toBe(false)
+  })
+})

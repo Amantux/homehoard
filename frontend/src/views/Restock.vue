@@ -21,6 +21,8 @@ const router = useRouter()
 const ui = useUI()
 const heading = ref(null)
 const rows = ref([])
+const shopMode = ref(false)        // Shop mode reads the same rows with each item's persisted tick
+const clearingChecked = ref(false) // true while Clear checked works through the list
 const busy = ref({})        // item id -> the label its button shows while a write is pending
 const bought = ref({})      // item id -> { res, before }: POST response + row as it was, while held
 const multiPlaced = ref({}) // item id -> true once the server refused a tap (several placements)
@@ -30,13 +32,17 @@ let rowsMovedAt = 0         // when a row last changed slot
 let writesDone = 0          // purchases and Undos this page has seen land
 const { loading, error, reload: load, refresh } = useLoader(async () => {
   const before = writesDone
-  const { items } = await api.get('/restock')
+  // Shop mode reads the same list from /restock/shopping-list — the same rows
+  // with each item's tick overlaid. Every refresh, including the ones after
+  // writes, re-fetches whichever list is active.
+  const { items } = await api.get(shopMode.value ? '/restock/shopping-list' : '/restock')
   // A list fetched before a write landed shows the old count, which would look like
   // someone else's change. Each write asks for a newer list, so skip this one.
   if (before === writesDone) await placeRows(items)
 })
 
 const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
+const anyChecked = computed(() => shopMode.value && rows.value.some((r) => r.checked))
 const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${r.suggestedQuantity}`)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
@@ -149,6 +155,45 @@ async function undoBought(r) {
   }
   refresh()
 }
+
+// ---- Shop mode ------------------------------------------------------------------
+
+function setShopMode(on) {
+  shopMode.value = on
+  load()
+}
+
+// The tick is the shopper's, the list is the server's: tick the row at once,
+// persist the tick, and put it back if the write failed. A completed purchase
+// clears the server's tick, so the refresh after it brings the row back unticked
+// — or off the list, having stopped being low.
+async function toggleChecked(r, checked) {
+  const before = r.checked
+  rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, checked } : x))
+  try {
+    await api.post('/restock/shopping-list/check', { item_id: r.id, checked })
+  } catch (e) {
+    rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, checked: before } : x))
+    ui.error(e.message || `Could not update the list for “${r.name}”.`)
+  }
+}
+
+// The list is small and there is no bulk endpoint: one POST per checked row,
+// each row unticking as its own write lands.
+async function clearChecked() {
+  if (clearingChecked.value) return
+  clearingChecked.value = true
+  try {
+    for (const r of rows.value.filter((x) => x.checked)) {
+      await api.post('/restock/shopping-list/check', { item_id: r.id, checked: false })
+      rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, checked: null } : x))
+    }
+  } catch (e) {
+    ui.error(e.message || 'Could not clear the checked items.')
+  } finally {
+    clearingChecked.value = false
+  }
+}
 </script>
 
 <template>
@@ -156,6 +201,11 @@ async function undoBought(r) {
     <h1 ref="heading" tabindex="-1">Restock</h1>
     <span v-if="lowCount" class="badge warn">{{ lowCount }} low</span>
     <div class="grow"></div>
+    <label class="shop-toggle"><input type="checkbox" :checked="shopMode"
+                                      @change="setShopMode($event.target.checked)" /> Shop mode</label>
+    <!-- aria-disabled, not disabled, like the row buttons: focus survives a pending write. -->
+    <button v-if="anyChecked" class="secondary sm" :aria-disabled="clearingChecked"
+            @click="clearChecked">Clear checked</button>
   </div>
 
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
@@ -169,7 +219,15 @@ async function undoBought(r) {
       <tbody>
         <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
             @click="router.push('/items/' + r.id)">
-          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
+          <td>
+            <!-- @click.stop like every control in a clickable row: ticking a shopping
+                 item must not also open the item. -->
+            <label v-if="shopMode" class="tick" @click.stop>
+              <input type="checkbox" :checked="!!r.checked" :aria-label="`Check off: ${r.name}`"
+                     @change="toggleChecked(r, $event.target.checked)" />
+            </label>
+            <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+          </td>
           <td>{{ r.onHand }}</td>
           <td class="roomy-only">{{ r.threshold }}</td>
           <td class="roomy-only">
@@ -202,6 +260,9 @@ async function undoBought(r) {
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
 .restock-table .badge { white-space: nowrap; }
 .restock-table tr.done td { color: var(--muted); }
+/* The Shop mode switch sits in the page head; the row tick sits beside the name. */
+.shop-toggle { display: inline-flex; align-items: center; gap: 0.45em; cursor: pointer; white-space: nowrap; }
+.tick { display: inline-flex; margin-right: 0.55em; }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
 .restock-table button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
