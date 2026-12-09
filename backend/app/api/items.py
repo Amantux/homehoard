@@ -10,10 +10,10 @@ from ..extensions import db, limiter
 from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
                       Attachment, MaintenanceEntry, CheckoutEntry)
 from ..auth import login_required, current_group
-from ..completeness import missing_clause, normalize_gap
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 from ..schemas.serializers import item_out, item_summary, num
+from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
 from .lookup import location_path_str
 from ..services import money

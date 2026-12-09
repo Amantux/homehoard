@@ -8,18 +8,18 @@ missing a key fact — and they must answer it identically:
   the per-field missing counts in ``summary.completeness``;
 * the item list's gap filter: ``backend/app/api/items.py::list_items`` behind
   ``GET /api/v1/items?missing=<gap>`` (the SQL inverse of the reasons lives in
-  ``backend/app/completeness.py::missing_clause``).
+  ``backend/app/services/completeness.py::missing_clause``).
 
-Both read the shared derivation in ``backend/app/completeness.py``, so the only
-way they can still disagree is a regression in one of the call sites. This is the
-parity guard: seed the shared fixture set, ask both surfaces, and fail naming
-both call sites on any disagreement.
+Both read the shared derivation in ``backend/app/services/completeness.py``, so
+the only way they can still disagree is a regression in one of the call sites.
+This is the parity guard: seed the shared fixture set, ask both surfaces, and
+fail naming both call sites on any disagreement.
 """
 from datetime import timedelta
 
 from app.api.items import list_items
 from app.api.reports import inventory_report
-from app.completeness import COMPLETENESS_FIELDS, completeness_reasons
+from app.services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from app.extensions import db
 from app.models import Attachment, Document, Item, Label, Location
 from app.timeutil import utcnow
@@ -27,6 +27,12 @@ from app.timeutil import utcnow
 # The two call sites the parity test holds to the same answer.
 REPORT_CALL_SITE = f"{inventory_report.__module__}.{inventory_report.__name__}"
 LIST_CALL_SITE = f"{list_items.__module__}.{list_items.__name__}"
+
+
+def _reasons(item) -> set:
+    """The gap keys this item lacks, read off the shared per-item flags."""
+    flags = completeness_flags(item)
+    return {f for f in COMPLETENESS_FIELDS if not flags[f]}
 
 
 def _attach_photo(app, item) -> None:
@@ -102,11 +108,11 @@ def test_completeness_parity_report_and_missing_filter_agree(app, auth_client, g
             saw.id: set(),
         }
         for item_id, want in expected_missing.items():
-            got = completeness_reasons(db.session.get(Item, item_id))
+            got = _reasons(db.session.get(Item, item_id))
             assert got == want, (
                 f"completeness fixture mismatch for item {item_id}: "
-                f"backend/app/completeness.py::completeness_reasons says {sorted(got)}, "
-                f"expected {sorted(want)}"
+                f"backend/app/services/completeness.py::completeness_flags says "
+                f"{sorted(got)}, expected {sorted(want)}"
             )
 
         report_missing = _report_missing_ids(auth_client)

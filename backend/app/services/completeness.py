@@ -1,27 +1,18 @@
-"""The single source of truth for what makes an item incomplete.
+"""Data-completeness gaps: which key facts an item lacks, and how to filter
+for them.
 
-Two surfaces answer "which of my items are missing <fact>?" and both read the
-derivation from here now:
-
-* the data-completeness report (``GET /reports/inventory``) — per-item flags plus
-  per-field missing counts;
-* the item list's ``?missing=<gap>`` filter — the read side that goes with it.
-
-The report links each gap here; the list filters on it. They must agree, because
-they answer the same question, and a drift would let the report show an item as
-complete that the item side then fails to find.
-
-This module owns that vocabulary: the ordered gap keys, the per-item missing
-reasons (:func:`completeness_reasons`) and the SQL inverse of those reasons
-(:func:`missing_clause`), so the report's per-field counts and the list filter
-can never drift apart.
+The inventory report and the item list both answer "which of my items are
+missing <fact>?". This module owns that vocabulary — the ordered gap keys, the
+per-item missing flags, and the SQL clause selecting the items lacking a gap — so
+the report's per-field counts and the ``GET /items?missing=`` filter can never
+drift apart.
 """
-from .extensions import db
-from .models import Attachment, Item, Label
-from .services import money
+from ..extensions import db
+from ..models import Attachment, Item, Label
+from ..services import money
 
-# The key facts the completeness contract treats as the shape of a complete
-# item, in report order: value, photo, location, label, warranty date, purchase date.
+# The key facts the report treats as the shape of a complete item, in report
+# order: value, photo, location, label, warranty date, purchase date.
 COMPLETENESS_FIELDS = ("value", "photo", "location", "label", "warrantyDate", "purchaseDate")
 
 # Canonical keys are camelCase (warrantyDate) but a ?missing= travels over HTTP
@@ -36,7 +27,7 @@ def normalize_gap(gap: str | None) -> str | None:
 
 
 def completeness_flags(i) -> dict:
-    """Which key facts this item has, as the per-item flags the report ships.
+    """Which key facts this item lacks, as the per-item flags the report ships.
 
     A fact is missing when the item's line value is zero (nothing valued), it
     holds no primary photo, no placement, no label, no warranty date, or no
@@ -52,21 +43,9 @@ def completeness_flags(i) -> dict:
     }
 
 
-def completeness_reasons(i) -> set:
-    """The reasons an item is incomplete: the gap keys whose fact it lacks.
-
-    The set of incompleteness for one item — empty when the item is complete.
-    Both the report's per-field missing counts and the item list's ``?missing=``
-    filter are expressed in these reasons, so the two call sites cannot disagree
-    about what "missing" means.
-    """
-    flags = completeness_flags(i)
-    return {f for f in COMPLETENESS_FIELDS if not flags[f]}
-
-
 def missing_clause(gap: str):
     """SQL WHERE clause for the items that LACK ``gap`` — the inverse of the
-    per-item completeness reasons. ``None`` for an unrecognized gap (no filtering).
+    per-item completeness flag. ``None`` for an unrecognized gap (no filtering).
     """
     if gap == "value":
         # Nothing valued: no purchase price or quantity on the line.

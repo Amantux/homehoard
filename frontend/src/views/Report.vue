@@ -3,6 +3,7 @@ import { ref, onMounted, computed } from 'vue'
 import { api, apiUrl, getToken } from '../api'
 import { useUI } from '../stores/ui'
 import { shortDate } from '../format'
+import { COMPLETENESS_LABELS } from '../completeness'
 
 const ui = useUI()
 const report = ref(null)
@@ -30,6 +31,33 @@ const generated = computed(() => {
   return d ? new Date(d).toLocaleString() : ''
 })
 const photoItems = computed(() => (report.value?.items || []).filter((i) => i.imageId))
+
+// Data-completeness: the key facts the report treats as the shape of a complete
+// item, plus the missing-field counts the backend already computed. A field with
+// no missing entries simply isn't listed; the card's empty state covers the
+// nothing-missing case. The vocabulary itself lives in ../completeness so the
+// item-list filter and this card can never drift apart.
+const missingFields = computed(() => {
+  const comp = report.value?.summary?.completeness || {}
+  const out = []
+  for (const key of Object.keys(COMPLETENESS_LABELS)) {
+    const entry = comp[key] || {}
+    const count = entry.count || 0
+    if (!count) continue
+    out.push({ key, label: COMPLETENESS_LABELS[key], count })
+  }
+  return out
+})
+
+// Attention: the ranked rows the backend puts in the report summary — one per
+// item whose warranty lapsed/approaches, that is still checked out past its due
+// date, or whose key facts are missing. The backend orders them expired, then
+// expiring, then stale/incomplete, due date within a level; we only render.
+const SEV_LABELS = { expired: 'Expired', expiring: 'Expiring soon', stale: 'Stale', incomplete: 'Incomplete' }
+const SEV_CLASS = { expired: 'sev-expired', expiring: 'sev-expiring', stale: 'sev-stale', incomplete: 'sev-incomplete' }
+const attention = computed(() => report.value?.summary?.attention || [])
+function sevLabel(s) { return WLABEL[s] || SEV_LABELS[s] || s }
+function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
 
 function printPage() { window.print() }
 async function downloadCsv() {
@@ -78,12 +106,38 @@ async function downloadCsv() {
       <div class="sum"><div class="v">{{ report.summary.totalItems }}</div><div class="l">Items</div></div>
     </div>
 
+    <div class="duo">
+      <div class="card">
+        <strong>Warranty:</strong>
+        <span class="chip">{{ report.summary.warranty.active + report.summary.warranty.lifetime }} covered</span>
+        <span class="chip">{{ report.summary.warranty.expiring }} expiring soon</span>
+        <span class="chip">{{ report.summary.warranty.expired }} expired</span>
+        <span class="chip">{{ report.summary.warranty.none }} none</span>
+      </div>
+
+      <div class="card">
+        <strong>Data completeness:</strong>
+        <span v-if="!missingFields.length" class="chip">✓ All key facts present</span>
+        <span v-for="f in missingFields" :key="f.key" class="chip">{{ f.label }}: {{ f.count }} missing</span>
+        <div v-if="missingFields.length" class="row no-print">
+          <router-link v-for="f in missingFields" :key="'fl-' + f.key" class="secondary sm"
+            :to="{ path: '/items', query: { missing: f.key } }">{{ f.label }} →</router-link>
+        </div>
+      </div>
+    </div>
+
+    <!-- Attention: what needs the household's eye right now, most urgent first -->
     <div class="card">
-      <strong>Warranty:</strong>
-      <span class="chip">{{ report.summary.warranty.active + report.summary.warranty.lifetime }} covered</span>
-      <span class="chip">{{ report.summary.warranty.expiring }} expiring soon</span>
-      <span class="chip">{{ report.summary.warranty.expired }} expired</span>
-      <span class="chip">{{ report.summary.warranty.none }} none</span>
+      <strong>Attention:</strong>
+      <div v-if="!attention.length" class="muted">Nothing needs attention — your inventory looks healthy.</div>
+      <ul v-else class="attention-list">
+        <li v-for="r in attention" :key="r.id" class="row attention-row">
+          <span class="chip" :class="sevClass(r.severity)">{{ sevLabel(r.severity) }}</span>
+          <router-link class="fill" :to="'/items/' + r.id">{{ r.name }}</router-link>
+          <span class="muted">{{ r.gap }}</span>
+          <span class="txt-sm muted">{{ r.due ? shortDate(r.due) : '—' }}</span>
+        </li>
+      </ul>
     </div>
 
     <!-- Breakdowns -->
@@ -155,10 +209,18 @@ async function downloadCsv() {
 .sum .l { color:var(--muted,#777); font-size:0.82rem; margin-top:2px; }
 .cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
 @media (max-width:640px){ .cols{ grid-template-columns:1fr; } }
+.duo { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+@media (max-width:640px){ .duo{ grid-template-columns:1fr; } }
 table { width:100%; border-collapse:collapse; font-size:0.9rem; }
 th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--border,#eee); }
 .num { text-align:right; font-variant-numeric:tabular-nums; }
 .chip { display:inline-block; margin-right:6px; padding:2px 8px; border-radius:999px; background:var(--surface-2); font-size:0.8rem; }
+.chip.sev-expired { background: var(--danger); color: #fff; }
+.chip.sev-expiring { background: var(--warning); color: #fff; }
+.chip.sev-stale { background: var(--warning); color: #fff; }
+.chip.sev-incomplete { background: var(--surface-2); color: var(--muted); border:1px solid var(--border); }
+.attention-list { list-style:none; margin:10px 0 0; padding:0; }
+.attention-row { flex-wrap:wrap; }
 .photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
 .photos figure { margin:0; }
 .photos img { width:100%; height:120px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }
