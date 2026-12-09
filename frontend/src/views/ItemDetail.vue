@@ -83,6 +83,8 @@ async function save() {
       barcode: i.barcode || '',
       purchaseFrom: i.purchaseFrom, purchasePrice: Number(i.purchasePrice) || 0,
       purchaseDate: i.purchaseDate || null, warrantyExpires: i.warrantyExpires || null,
+      // A cleared date input ('') means "no expiry"; null clears it server-side.
+      expiresOn: i.expiresOn || null,
       lifetimeWarranty: i.lifetimeWarranty, warrantyDetails: i.warrantyDetails,
       // '' (cleared field) and null both mean "stop tracking" — the server
       // treats a null as an explicit clear, unlike absent keys.
@@ -418,6 +420,7 @@ async function addMaint() {
               <dt>Warranty</dt><dd>
                 <span v-if="item.lifetimeWarranty" class="badge ok">Lifetime</span>
                 <span v-else>{{ shortDate(item.warrantyExpires) }}</span></dd>
+              <dt>Expires</dt><dd>{{ shortDate(item.expiresOn) }}</dd>
               <dt>Insured</dt><dd>{{ item.insured ? 'Yes' : 'No' }}</dd>
             </dl>
             <div v-if="item.labels.length" style="margin-top:14px">
@@ -502,6 +505,8 @@ async function addMaint() {
             <div class="row">
               <label class="field fill"><span>Warranty expires</span>
                 <input type="date" :value="dateInput(item.warrantyExpires)" @input="item.warrantyExpires=$event.target.value" /></label>
+              <label class="field fill" title="When this item expires — clearing the date removes it."><span>Expires</span>
+                <input type="date" :value="dateInput(item.expiresOn)" @input="item.expiresOn=$event.target.value" /></label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.lifetimeWarranty" /> Lifetime</label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.insured" /> Insured</label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.archived" /> Archived</label>

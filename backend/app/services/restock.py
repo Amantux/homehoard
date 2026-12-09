@@ -10,15 +10,23 @@ with no min_quantity has no policy and is never suggested: most inventory is
 not a consumable, and nagging about a couch would teach people to ignore the
 list.
 """
+from datetime import timedelta
+
 from sqlalchemy import func
 
 from ..extensions import db
 from ..models import Item, ItemHolding
+from ..timeutil import to_local, utcnow
+from .alerts import EXPIRING_SOON_DAYS  # alerts imports restock only inside alert_digest: no cycle
 from . import vault
 
 
-def restock_state(item) -> dict | None:
-    """The one low-stock computation. None when the item has no policy."""
+def restock_state(item, now=None) -> dict | None:
+    """The one low-stock computation. None when the item has no policy.
+
+    `now` is injectable for testing; it defaults to the current instant. Also
+    carries the item's expiry as an iso date plus an "expiring soon" flag on
+    the digest's window, so a restock row can say how fresh the stock is."""
     if item.min_quantity is None:
         return None
     from ..schemas.serializers import num  # local: schemas imports services
@@ -30,6 +38,12 @@ def restock_state(item) -> dict | None:
     # target doesn't reach beyond it. Never a nonsensical zero/negative ask.
     goal = target if target > threshold else threshold + 1
     need = round(max(goal - on_hand, 1), 4)
+    # Same calendar-date discipline as the alert digest: the stored expiry is a
+    # date (UTC midnight), compared by .date() against the household's local
+    # today, never shifted. Inclusive window [today, today + EXPIRING_SOON_DAYS];
+    # an already-expired item is past the alert, not "expiring soon".
+    expires_on = item.expires_on
+    today = to_local(now or utcnow()).date()
     return {
         "id": item.id,
         "name": item.name,
@@ -39,6 +53,11 @@ def restock_state(item) -> dict | None:
         "suggestedQuantity": num(need),
         # Sold or archived: the household no longer keeps it, so nothing is low.
         "isLow": on_hand <= threshold and not item.archived and item.sold_date is None,
+        "expiresOn": expires_on.date().isoformat() if expires_on else None,
+        "isExpiringSoon": (
+            expires_on is not None
+            and today <= expires_on.date() <= today + timedelta(days=EXPIRING_SOON_DAYS)
+        ),
     }
 
 

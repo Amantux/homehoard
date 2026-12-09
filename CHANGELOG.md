@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Optional per-item expiry date.** The item API accepts and returns `expiresOn` (on list rows and detail; an explicit null clears it), and CSV import/export carries `HB.expires_on` — a missing or empty cell means the item does not expire. Expiring-soon digest alerts and the item-form control follow in later changes.
 - **Richer printable QR label sheets.** The Print QR labels page now offers multiple layout presets: Address labels 3-up (63.5×38.1mm), Small labels 4-up (50.8×25.4mm), and Large labels 2-up (101.6×50.8mm). The large layout also prints each item's asset id under its name (an item without one prints nothing extra). The chosen layout is remembered in the browser (localStorage). The sheet prints with no page margin, so labels come out at their stated size at 100% scale; a QR image that fails to load holds printing until it is retried or deselected.
 - **MCP tools sharpened (HA voice / agents).** New tools: `inventory_value`
   (what it's worth / insured vs. uninsured / by room & label), `warranties_expiring`,

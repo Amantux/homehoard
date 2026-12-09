@@ -1,6 +1,7 @@
-"""The household alert digest — overdue lends, warranties expiring soon, overdue
-maintenance. One definition, consumed by the HA summary sensor and the notifier
-dispatch so the two never disagree about what counts as an alert.
+"""The household alert digest — overdue lends, warranties and items expiring
+soon, overdue maintenance. One definition, consumed by the HA summary sensor
+and the notifier dispatch so the two never disagree about what counts as an
+alert.
 """
 from datetime import timedelta
 
@@ -14,6 +15,10 @@ from ..timeutil import as_utc, to_local, utcnow
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
 
+# Item expiry dates (expires_on) within this window are "expiring soon" too —
+# same concept, same window, so one number keeps both honest.
+EXPIRING_SOON_DAYS = 30
+
 
 def active_warranty_items(group_id):
     """Items with a future warranty expiry (excludes lifetime + sold)."""
@@ -24,6 +29,23 @@ def active_warranty_items(group_id):
             Item.sold_date.is_(None),
             Item.lifetime_warranty.is_(False),
             Item.warranty_expires.isnot(None),
+        )
+        .all()
+    )
+
+
+def expiring_items(group_id):
+    """Items carrying an expiry date that the household still keeps (not sold,
+    not archived). No warranty or min-quantity precondition: a perishable —
+    reagent, ointment, batteries — is worth flagging whether or not it is a
+    tracked consumable."""
+    return (
+        vault.never_hidden(db.session.query(Item))
+        .filter(
+            Item.group_id == group_id,
+            Item.sold_date.is_(None),
+            Item.archived.is_(False),
+            Item.expires_on.isnot(None),
         )
         .all()
     )
@@ -53,9 +75,10 @@ def alert_digest(group_id, now=None):
     `now` is injectable for testing. `isEmpty` is True when nothing needs
     attention, so a caller can skip sending a "nothing to report" message."""
     now = as_utc(now) or utcnow()
-    # Warranty/maintenance/checkout-due dates are calendar dates (stored as UTC midnight), so
-    # they compare by .date() against the household's local "today" — the day
-    # rolls over at local midnight, not UTC's. Never shift the stored value.
+    # Warranty/maintenance/checkout-due/expiry dates are calendar dates (stored as
+    # UTC midnight), so they compare by .date() against the household's local
+    # "today" — the day rolls over at local midnight, not UTC's. Never shift the
+    # stored value.
     today = to_local(now).date()
     items = db.session.query(Item).filter_by(group_id=group_id).all()
 
@@ -66,6 +89,10 @@ def alert_digest(group_id, now=None):
     warranty_soon = [
         i for i in active_warranty_items(group_id)
         if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_SOON_DAYS)
+    ]
+    expiring_soon = [
+        i for i in expiring_items(group_id)
+        if today <= i.expires_on.date() <= today + timedelta(days=EXPIRING_SOON_DAYS)
     ]
     maintenance_overdue = [
         m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
@@ -106,6 +133,14 @@ def alert_digest(group_id, now=None):
         lines.append(
             f"Warranty expiring within {WARRANTY_SOON_DAYS} days "
             f"({len(warranty_soon)}): {names}")
+    if expiring_soon:
+        # Same shape as the warranty line, no tap-through link: the date is the
+        # whole message, and a link to a list the digest already summarised adds
+        # a trip, not information.
+        names = ", ".join(
+            f"{i.name} — {i.expires_on.date().isoformat()}"
+            for i in sorted(expiring_soon, key=lambda x: x.expires_on)[:10])
+        lines.append(f"Expiring soon ({len(expiring_soon)}): {names}")
     if maintenance_overdue:
         names = ", ".join(
             f"{m.name}" + (f" [{m.item.name}]" if m.item else "")
@@ -117,6 +152,7 @@ def alert_digest(group_id, now=None):
         "restock": len(low),
         "overdueCheckouts": len(overdue_checkouts),
         "warrantyExpiringSoon": len(warranty_soon),
+        "expiringSoon": len(expiring_soon),
         "maintenanceOverdue": len(maintenance_overdue),
     }
     return {
@@ -127,6 +163,10 @@ def alert_digest(group_id, now=None):
             {"id": i.id, "name": i.name,
              "expires": i.warranty_expires.date().isoformat()}
             for i in sorted(warranty_soon, key=lambda x: x.warranty_expires)],
+        "expiringSoon": [
+            {"id": i.id, "name": i.name,
+             "expires": i.expires_on.date().isoformat()}
+            for i in sorted(expiring_soon, key=lambda x: x.expires_on)],
         "maintenanceOverdue": [
             {"id": m.id, "name": m.name, "itemId": m.item_id,
              "scheduled": m.scheduled_date.date().isoformat()}

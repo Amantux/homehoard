@@ -3,7 +3,7 @@ import { ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
-import { money } from '../format'
+import { money, expiresInLabel } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -43,6 +43,10 @@ const hasFilters = computed(
 // The active completeness gap (?missing= from a Report link), if any — shown
 // next to the list so the filter is never implicit.
 const missingLabel = computed(() => COMPLETENESS_LABELS[missing.value] || missing.value)
+
+// "expires in Nd" badge for a list row; null for no expiry or a past one
+// (an "expired" badge is out of scope — the row simply stays unbadged).
+const expiryLabel = (i) => expiresInLabel(i.expiresOn)
 
 // --- Bulk selection -------------------------------------------------------
 // Selection is scoped to the items currently loaded (this page). A filter
@@ -374,6 +378,9 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
                  :aria-label="'Select ' + i.name" @change="toggle(i.id)" />
         </label>
         <ItemCard :item="i" />
+        <div v-if="expiryLabel(i)" class="grid-expiry">
+          <span class="badge warn">{{ expiryLabel(i) }}</span>
+        </div>
       </div>
     </div>
 
@@ -399,6 +406,7 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
             </td>
             <td>
               <router-link :to="'/items/' + i.id" @click.stop><strong>{{ i.name }}</strong></router-link>
+              <span v-if="expiryLabel(i)" class="badge warn" style="margin-left:6px">{{ expiryLabel(i) }}</span>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the
@@ -442,3 +450,9 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
     </EmptyState>
   </div>
 </template>
+
+<style scoped>
+/* The expiry badge rides under the grid card, clear of the select checkbox
+   and the card's own link layer. */
+.grid-expiry { margin-top: 6px; }
+</style>

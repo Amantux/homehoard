@@ -252,6 +252,10 @@ def item_summary(i):
         "labels": [label_summary(lbl) for lbl in i.labels],
         "checkedOut": i.checked_out,
         "checkedOutTo": i.checked_out_to,
+        # On the SUMMARY (not just item_out): list rows badge expiry, and
+        # item_out inherits it via item_summary(i). Calendar date — see the
+        # column comment in models/item.py.
+        "expiresOn": iso(i.expires_on),
         "createdAt": iso(i.created_at),
         "updatedAt": iso(i.updated_at),
     }

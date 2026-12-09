@@ -43,3 +43,19 @@ export function shortDate(v) {
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(v)
   return d.toLocaleDateString()
 }
+
+// Badge text for an expiry date (item.expiresOn, restock rows): the same
+// calendar-date discipline as shortDate — the stored value is a date, so its
+// calendar day counts against the viewer's local today. null or a past date
+// gets no badge; today reads "expires today"; the future counts the days.
+export function expiresInLabel(v, now) {
+  if (!v) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v))
+  if (!m) return null
+  const base = now ? new Date(now) : new Date()
+  const today = new Date(base.getFullYear(), base.getMonth(), base.getDate())
+  const days = Math.round((new Date(+m[1], +m[2] - 1, +m[3]) - today) / 86400000)
+  if (days < 0) return null
+  if (days === 0) return 'expires today'
+  return `expires in ${days}d`
+}

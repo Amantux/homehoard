@@ -688,3 +688,62 @@ describe('Restock one-tap Bought', () => {
     })
   })
 })
+
+describe('Restock expiry badges', () => {
+  // The badge counts calendar days against the viewer's today, exactly like
+  // shortDate — so the fixtures are relative dates, not fixed ones.
+  const dayStr = (offset) => {
+    const d = new Date(Date.now() + offset * 86400000)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const row = (over) => ({ id: 'x', name: 'Milk', onHand: 1, threshold: 2, target: 4, suggestedQuantity: 3, ...over })
+
+  let wrapper, ui
+  beforeEach(async () => {
+    vi.resetAllMocks()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    api.get.mockImplementation(async (url) => (url === '/restock' ? {
+      items: [
+        row({ expiresOn: dayStr(5), isExpiringSoon: true }),
+        row({ id: 'y', name: 'Salt', isExpiringSoon: false, expiresOn: null }),
+        // Clock-skew guard: a flagged row whose date has passed shows no badge.
+        row({ id: 'z', name: 'Yogurt', expiresOn: dayStr(-2), isExpiringSoon: true }),
+      ],
+    } : null))
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    ui.toasts.slice().forEach((t) => ui.dismiss(t.id))
+  })
+
+  const rowOf = (name) => wrapper.findAll('tbody tr')
+    .find((tr) => tr.find('strong').text() === name)
+  const nameCell = (name) => rowOf(name).findAll('td')[0]
+
+  it('badges a row the server flags as expiring soon, and marks the row', () => {
+    expect(nameCell('Milk').text()).toContain('expires in 5d')
+    expect(rowOf('Milk').classes()).toContain('expiring')
+  })
+
+  it('leaves a row without an expiry unbadged and unflagged', () => {
+    expect(nameCell('Salt').find('.badge').exists()).toBe(false)
+    expect(rowOf('Salt').classes()).not.toContain('expiring')
+  })
+
+  it('shows no badge when a flagged row’s date has already passed', () => {
+    expect(nameCell('Yogurt').find('.badge').exists()).toBe(false)
+  })
+})
