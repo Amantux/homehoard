@@ -1,14 +1,16 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { money, loadCurrency } from '../format'
+import { useUI } from '../stores/ui'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
+const ui = useUI()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -16,6 +18,11 @@ const locations = ref([])
 // The dashboard is the landing page, so a silent failure here reads as "the app
 // is broken" rather than "one request failed".
 const attention = ref(null)
+const hiddenRows = ref([])
+const showHidden = ref(false)
+// The inline snooze prompt: which attention row is being deferred, and the optional
+// short reason that goes with it.
+const snoozeFor = ref(null)
 const { loading, error, reload: load } = useLoader(async () => {
   await loadCurrency()
   const [s, r, l, ha] = await Promise.all([
@@ -38,8 +45,112 @@ const { loading, error, reload: load } = useLoader(async () => {
     restock: ha.restock?.count || 0,
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
+    // The per-row sources the strip's Ack / Snooze actions render (same payload, same
+    // filters: acked / snoozed rows are already gone from these lists).
+    maintRows: (ha.maintenance?.entries || []).filter((m) => m.overdue),
+    restockRows: ha.restock?.items || [],
+    warrantyRows: ha.warrantiesExpiring?.items || [],
+    hiddenAttention: ha.hiddenAttention || {},
   }
 })
+
+// How many rows the household has set aside (acked / snoozed) — the "Show N
+// acknowledged" toggle's number, summed over the alert families the summary counts.
+const hiddenCount = computed(() =>
+  Object.values(attention.value?.hiddenAttention || {})
+    .reduce((n, c) => n + (Number(c) || 0), 0))
+
+// The live attention rows the strip offers Acknowledge / Snooze on, one per underlying
+// alert: overdue checkouts, overdue maintenance, running-low consumables, warranties
+// expiring soon. Same payload the strip already counted from, so the buttons and the
+// counts cannot drift apart.
+const attentionRows = computed(() => {
+  const a = attention.value
+  if (!a) return []
+  const rows = []
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+  const DAY = 86400000
+  for (const i of a.overdueLends || []) {
+    rows.push({
+      key: 'checkout-' + i.id, kind: 'checkout', itemId: i.id, name: i.name,
+      sub: i.to ? `out to ${i.to}` : 'still out', label: 'overdue', badge: 'danger', to: '/checkouts',
+    })
+  }
+  for (const m of a.maintRows || []) {
+    rows.push({
+      key: 'maintenance-' + m.itemId, kind: 'maintenance', itemId: m.itemId, name: m.name,
+      sub: m.scheduled ? `due ${m.scheduled}` : '', label: 'overdue', badge: 'danger', to: '/maintenance',
+    })
+  }
+  for (const r of a.restockRows || []) {
+    rows.push({
+      key: 'restock-' + r.id, kind: 'restock', itemId: r.id, name: r.name,
+      sub: `buy ${r.suggestedQuantity}`, label: 'low', badge: 'warn', to: '/restock',
+    })
+  }
+  for (const w of a.warrantyRows || []) {
+    const expires = new Date(String(w.expires || '').slice(0, 10) + 'T00:00:00')
+    // The strip is the "expiring within 30 days" one, so keep rows to that window.
+    if (expires.getTime() - startOfToday.getTime() > 30 * DAY) continue
+    rows.push({
+      key: 'warranty-' + w.id, kind: 'warranty', itemId: w.id, name: w.name,
+      sub: `expires ${w.expires}`, label: 'expiring', badge: 'warn', to: '/report',
+    })
+  }
+  return rows
+})
+
+// Action metadata for a set-aside (acknowledged / snoozed) row behind the toggle.
+const hiddenMeta = (kind) => ({
+  checkout: { label: 'overdue', badge: 'danger', to: '/checkouts' },
+  maintenance: { label: 'overdue', badge: 'danger', to: '/maintenance' },
+  restock: { label: 'low', badge: 'warn', to: '/restock' },
+  warranty: { label: 'expiring', badge: 'warn', to: '/report' },
+}[kind] || { label: kind, badge: '', to: '' })
+
+async function ackRow(r) {
+  try {
+    await api.post('/attention/ack', { kind: r.kind, itemId: r.itemId })
+    await load()
+  } catch (e) {
+    ui.error(e.message || `Could not acknowledge “${r.name}”.`)
+  }
+}
+
+async function snoozeRow(r, days = 3, reason = null) {
+  try {
+    await api.post('/attention/snooze', { kind: r.kind, itemId: r.itemId, days, reason })
+    snoozeFor.value = null
+    await load()
+  } catch (e) {
+    ui.error(e.message || `Could not snooze “${r.name}”.`)
+  }
+}
+
+async function unAckRow(h) {
+  try {
+    await api.del(`/attention/ack/${h.kind}/${h.itemId}`)
+    showHidden.value = false
+    hiddenRows.value = []
+    await load()
+  } catch (e) {
+    ui.error(e.message || `Could not clear the acknowledgement for “${h.name}”.`)
+  }
+}
+
+async function toggleHidden() {
+  showHidden.value = !showHidden.value
+  if (showHidden.value) {
+    hiddenRows.value = (await api.get('/attention/hidden')).items || []
+  } else {
+    hiddenRows.value = []
+  }
+}
+
+function openSnooze(r) {
+  snoozeFor.value = { kind: r.kind, itemId: r.itemId, name: r.name, days: 3, reason: '' }
+}
 
 const tiles = () => [
   { icon: '📦', label: 'Items', value: stats.value.totalItems, to: '/items' },
@@ -67,22 +178,37 @@ const tiles = () => [
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.overdueLends.length }} overdue</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
-        </router-link>
-        <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.maintOverdue }}</span>
-          <span>maintenance job{{ attention.maintOverdue === 1 ? '' : 's' }} overdue</span>
-        </router-link>
-        <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.restock }}</span>
-          <span>consumable{{ attention.restock === 1 ? '' : 's' }} running low</span>
-        </router-link>
-        <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.warranty30 }}</span>
-          <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
-        </router-link>
+        <div v-for="r in attentionRows" :key="r.key" class="row" style="gap:8px;align-items:center">
+          <span class="badge" :class="r.badge">{{ r.label }}</span>
+          <router-link :to="r.to" class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.name }}{{ r.sub ? ` — ${r.sub}` : '' }}</router-link>
+          <button class="secondary sm" :aria-label="'Acknowledge: ' + r.name" @click="ackRow(r)">✓ Ack</button>
+          <template v-if="snoozeFor && snoozeFor.kind === r.kind && snoozeFor.itemId === r.itemId">
+            <input class="input-block" style="max-width:220px" v-model="snoozeFor.reason" placeholder="Reason (optional)" />
+            <button class="secondary sm" @click="snoozeFor = null">Cancel</button>
+            <button class="sm" @click="snoozeRow(r, snoozeFor.days, snoozeFor.reason)">Snooze {{ snoozeFor.days }}d</button>
+          </template>
+          <button v-if="!(snoozeFor && snoozeFor.kind === r.kind && snoozeFor.itemId === r.itemId)" class="secondary sm" :aria-label="'Snooze: ' + r.name" @click="openSnooze(r)">Snooze</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Acknowledged / snoozed rows the household set aside, revealed on demand: the
+         strip filters them out by default, this is how the user finds and clears them. -->
+    <div v-if="hiddenCount" class="card" style="margin-bottom:16px">
+      <h2 v-if="hiddenRows.length" style="margin:0 0 8px">Set aside</h2>
+      <div class="stack" style="gap:6px">
+        <div v-for="h in hiddenRows" :key="h.kind + ':' + h.itemId" class="row" style="gap:8px;align-items:center">
+          <span class="badge" :class="hiddenMeta(h.kind).badge">{{ hiddenMeta(h.kind).label }}</span>
+          <router-link :to="hiddenMeta(h.kind).to" class="grow" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ h.name }}</router-link>
+          <span class="muted txt-sm" v-if="h.reason">“{{ h.reason }}”</span>
+          <span class="muted txt-sm" v-if="h.untilDate">until {{ h.untilDate }}</span>
+          <div class="grow"></div>
+          <button class="secondary sm" :aria-label="'Un-acknowledge: ' + h.name" @click="unAckRow(h)">Un-ack</button>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;align-items:center;margin-top:12px">
+        <div class="grow"></div>
+        <button class="secondary sm" @click="toggleHidden()">{{ showHidden ? 'Hide acknowledged' : `Show ${hiddenCount} acknowledged` }}</button>
       </div>
     </div>
 
