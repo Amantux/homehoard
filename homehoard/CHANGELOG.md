@@ -17,7 +17,8 @@
   gap is now a link into **Items** filtered to just the items lacking it
   (`?missing=<gap>`). The item list reads that query param, shows the active gap
   as a filter with a clear-control, and the report and list share one gap
-  vocabulary so they can't drift.
+  vocabulary so they can't drift: a gap's count and the items its link lists are
+  checked against each other, so they can't disagree.
 - **The Report page now lists what needs your attention.** The inventory
   report's **Attention** section renders the ranked rows the backend already
   computes — expired or expiring warranties, items still checked out past
