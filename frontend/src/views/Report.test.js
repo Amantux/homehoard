@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
+import { shortDate } from '../format'
 
 vi.mock('../api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
@@ -14,25 +15,40 @@ const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
 const Report = (await import('./Report.vue')).default
 
-// The GET /reports/inventory payload, in the shape the backend sends it: the
-// summary's completeness block carries one {count, items} entry per key fact
-// the report treats as the shape of a complete item.
+// The GET /reports/inventory attention rows, in the shape the backend sends:
+// one deduplicated, severity-ordered row per item needing attention, carrying
+// the single worst reason's gap and its due date (null when there is none).
+const ATTENTION = [
+  { id: 'i1', name: 'Old Drill', severity: 'expired', reasons: ['warranty_expired'], gap: 'warranty expired on 2026-02-19', due: '2026-02-19T13:00:00+00:00' },
+  { id: 'i2', name: 'Soon Drill', severity: 'expiring', reasons: ['warranty_expiring'], gap: 'warranty expires on 2026-03-31', due: '2026-03-31T13:00:00+00:00' },
+]
+
+// The GET /reports/inventory item rows, in the shape the backend sends: each
+// carries the per-item completeness flags (the key facts the report treats as
+// the shape of a complete item) plus the ReportRow contract fields
+// (item_ref/title/status_label/status_tone/reason/action_url) the row renders
+// from. The two ranked attention rows above line up with the same ids and names.
 const ITEMS = [
-  { id: 'i1', name: 'NoValue', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
-    purchaseDate: '2026-01-05T00:00:00Z', purchasePrice: 0, quantity: 1, lineValue: 0, insured: false,
-    warrantyStatus: 'active', imageId: 'd1',
+  { id: 'i1', item_ref: 'item:i1', title: 'Old Drill', name: 'Old Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2026-01-01T00:00:00Z', purchasePrice: 0, quantity: 1, lineValue: 0, insured: true,
+    warrantyStatus: 'expired', status_label: 'Expired', status_tone: 'bad',
+    reason: 'Warranty expired 2026-02-19.', action_url: '/#/items/i1', imageId: null,
     completeness: { value: false, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
-  { id: 'i2', name: 'NoPurchaseDate', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
-    purchaseDate: '', purchasePrice: 20, quantity: 1, lineValue: 20, insured: true,
-    warrantyStatus: 'lifetime', imageId: 'd2',
+  { id: 'i2', item_ref: 'item:i2', title: 'Soon Drill', name: 'Soon Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '', purchasePrice: 25, quantity: 1, lineValue: 25, insured: false,
+    warrantyStatus: 'expiring', status_label: 'Expiring soon', status_tone: 'warn',
+    reason: 'Warranty expires 2026-03-31.', action_url: '/#/items/i2', imageId: null,
     completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: false } },
-  { id: 'i3', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+  { id: 'i3', item_ref: 'item:i3', title: 'Drill', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
     purchaseDate: '2026-02-05T00:00:00Z', purchasePrice: 100, quantity: 1, lineValue: 100, insured: true,
-    warrantyStatus: 'lifetime', imageId: 'd3',
+    warrantyStatus: 'lifetime', status_label: 'Lifetime', status_tone: 'ok',
+    reason: 'Covered by the lifetime warranty.', action_url: '/#/items/i3', imageId: 'd3',
     completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
 ]
 
-function makeReport() {
+function makeReport(attention = ATTENTION) {
+  // The summary's completeness block carries one {count, items} entry per key
+  // fact, derived from the rows so flags and counts can never disagree.
   const completeness = {
     value: { count: 0, items: [] }, photo: { count: 0, items: [] }, location: { count: 0, items: [] },
     label: { count: 0, items: [] }, warrantyDate: { count: 0, items: [] }, purchaseDate: { count: 0, items: [] },
@@ -47,12 +63,13 @@ function makeReport() {
     currency: 'usd',
     summary: {
       totalItems: ITEMS.length,
-      totalValue: 120,
-      insuredValue: 120,
-      uninsuredValue: 0,
+      totalValue: 125,
+      insuredValue: 100,
+      uninsuredValue: 25,
       insuredCount: 2,
-      warranty: { lifetime: 2, active: 0, expiring: 0, expired: 0, none: 0 },
+      warranty: { lifetime: 1, active: 0, expiring: 1, expired: 1, none: 0 },
       completeness,
+      attention,
     },
     byLocation: [],
     byLabel: [],
@@ -62,6 +79,7 @@ function makeReport() {
 
 describe('Report inventory report', () => {
   let wrapper
+  let attention = ATTENTION
 
   async function mountReport() {
     const pinia = createPinia()
@@ -86,11 +104,13 @@ describe('Report inventory report', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.resetAllMocks()
     vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} })
+    attention = ATTENTION
     api.get.mockImplementation(async (url) =>
-      url === '/reports/inventory' ? makeReport() : [])
+      url === '/reports/inventory' ? makeReport(attention) : [])
   })
   afterEach(() => {
     wrapper?.unmount()
+    wrapper = null
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -130,9 +150,12 @@ describe('Report inventory report', () => {
 
   it('links every missing gap to the item list filter', async () => {
     wrapper = await mountReport()
-    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+    // The attention rows also link, straight to an item as a plain path; the
+    // gap links are the object-form ones pointing at the filtered item list.
+    const gapLinks = wrapper.findAllComponents({ name: 'RouterLink' })
+      .filter((l) => typeof l.props('to') !== 'string')
     const gaps = []
-    for (const l of links) {
+    for (const l of gapLinks) {
       const to = l.props('to') || {}
       expect(to.path).toBe('/items')
       expect(to.query.missing).toBeTruthy()
@@ -140,7 +163,7 @@ describe('Report inventory report', () => {
     }
     // The fixture has exactly two gaps with missing entries: an unvalued item and
     // one that never got a purchase date.
-    expect(links.length).toBe(2)
+    expect(gapLinks.length).toBe(2)
     expect(gaps).toContain('value')
     expect(gaps).toContain('purchaseDate')
   })
@@ -156,87 +179,53 @@ describe('Report inventory report', () => {
     wrapper = await mountReport()
     expect(wrapper.text()).toContain('All key facts present')
   })
-})
 
-// GET /reports/inventory answers an item row carrying the ReportRow contract
-// (item_ref/title/status_label/status_tone/reason/action_url) plus the
-// valuation keys the report itself prints.
-const ROW = {
-  id: 'i1',
-  item_ref: 'item:i1',
-  title: 'Drill',
-  status_label: 'Expired',
-  status_tone: 'bad',
-  reason: 'Warranty expired 2026-08-01.',
-  action_url: '/#/items/i1',
-  location: 'Garage',
-  serialNumber: '',
-  purchaseDate: '2026-01-01T00:00:00',
-  purchasePrice: 100,
-  quantity: 1,
-  lineValue: 100,
-  insured: true,
-}
+  it('renders the ranked attention rows with severity chip, gap, due date and item link', async () => {
+    wrapper = await mountReport()
+    const text = wrapper.text()
 
-const REPORT = {
-  generatedAt: '2026-11-23T08:00:00Z',
-  currency: 'usd',
-  summary: {
-    totalItems: 1,
-    totalValue: 100,
-    insuredValue: 100,
-    uninsuredValue: 0,
-    insuredCount: 1,
-    warranty: { lifetime: 0, active: 0, expiring: 0, expired: 1, none: 0 },
-  },
-  byLocation: [],
-  byLabel: [],
-  items: [ROW],
-}
+    // Section heading.
+    expect(text).toContain('Attention')
+    // Ranked rows: item names.
+    expect(text).toContain('Old Drill')
+    expect(text).toContain('Soon Drill')
 
-function makeRouter() {
-  return createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/report', component: Report },
-      { path: '/items', component: { render: () => null } },
-      { path: '/:rest(.*)*', component: { render: () => null } },
-    ],
-  })
-}
+    // Severity chips per row (expired / expiring), through the shared wlabel.
+    const chips = wrapper.findAll('span.chip').map((c) => c.text())
+    expect(chips).toContain('Expired')
+    expect(chips).toContain('Expiring soon')
 
-describe('Report view', () => {
-  let wrapper, router
+    // The specific gap per row.
+    expect(text).toContain('warranty expired on 2026-02-19')
+    expect(text).toContain('warranty expires on 2026-03-31')
 
-  beforeEach(async () => {
-    vi.resetAllMocks()
-    // happy-dom in this environment exposes no localStorage; the UI store reads
-    // it while creating its state, so give it a minimal stand-in.
-    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    useUI()
-    api.get.mockImplementation(async (url) => (url === '/reports/inventory' ? REPORT : {}))
-    router = makeRouter()
-    router.push('/report')
-    await router.isReady()
-    wrapper = mount(Report, { global: { plugins: [pinia, router] }, attachTo: document.body })
-    await flushPromises()
+    // Due date per row, formatted through the shared shortDate helper.
+    expect(text).toContain(shortDate('2026-02-19T13:00:00+00:00'))
+    expect(text).toContain(shortDate('2026-03-31T13:00:00+00:00'))
+
+    // One-click link to the item for each ranked row.
+    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+    const targets = links.map((l) => l.props('to'))
+    expect(targets).toContain('/items/i1')
+    expect(targets).toContain('/items/i2')
   })
 
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    wrapper.unmount()
+  it('shows the empty state when nothing needs attention', async () => {
+    attention = []
+    wrapper = await mountReport()
+    expect(wrapper.text()).toContain('Nothing needs attention')
   })
 
   it('renders each item row from the ReportRow fields', async () => {
+    wrapper = await mountReport()
     const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('Drill'))
     expect(row).toBeTruthy()
     expect(row.text()).toContain('Expired')
-    expect(row.text()).toContain('Warranty expired 2026-08-01.')
+    expect(row.text()).toContain('Warranty expired 2026-02-19.')
   })
 
   it('reads the status label and tone from the row, not a per-surface map', async () => {
+    wrapper = await mountReport()
     const badge = wrapper.find('tbody .badge')
     expect(badge.text()).toBe('Expired')
     expect(badge.classes()).toContain('badge')
@@ -244,6 +233,7 @@ describe('Report view', () => {
   })
 
   it('links the row through its action_url instead of building a path', async () => {
+    wrapper = await mountReport()
     const link = wrapper.find('tbody a')
     expect(link.attributes('href')).toBe('/#/items/i1')
   })
