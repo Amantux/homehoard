@@ -73,53 +73,6 @@ function makeReport(attention = ATTENTION) {
   }
 }
 
-// The adapter-row shape: the report registry's core row fields ride along on
-// each inventory row, and the optional quirks bag rides beside them.
-const ITEM_BASE = {
-  id: '7',
-  name: 'Drill',
-  location: 'Garage',
-  labels: [],
-  serialNumber: '',
-  purchaseFrom: '',
-  purchaseDate: null,
-  purchasePrice: 100,
-  quantity: 1,
-  lineValue: 100,
-  insured: true,
-  warrantyStatus: 'active',
-  imageId: null,
-  // The shared core row fields ride along on the report's adapter row too.
-  title: 'Drill',
-  group_id: 'g1',
-  timestamp: '2026-11-20',
-  summary: 'Covered until 2026-12-20.',
-  status: 'active',
-  action_url: '/#/items/7',
-}
-
-function item(over = {}) {
-  return { ...ITEM_BASE, ...over }
-}
-
-function report(items) {
-  return {
-    generatedAt: '2026-11-26T10:00:00+00:00',
-    currency: 'usd',
-    summary: {
-      totalItems: items.length,
-      totalValue: 100,
-      insuredValue: 100,
-      uninsuredValue: 0,
-      insuredCount: 1,
-      warranty: { lifetime: 0, active: 1, expiring: 0, expired: 0, none: 0 },
-    },
-    byLocation: [],
-    byLabel: [],
-    items,
-  }
-}
-
 describe('Report inventory report', () => {
   let wrapper
   let attention = ATTENTION

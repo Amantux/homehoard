@@ -9,7 +9,7 @@ quantity) — the data we actually hold; no depreciation/replacement is invented
 """
 import csv
 import io
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from flask import Blueprint, Response, jsonify
 from sqlalchemy.orm import selectinload
@@ -23,11 +23,10 @@ from ..services import report_registry
 from ..services import vault
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..services.csv_io import _csv_safe
-from ..timeutil import utcnow
+from ..timeutil import as_utc, utcnow
 
 bp = Blueprint("reports", __name__)
 
-_EXPIRING_SOON_DAYS = 60
 # Sentinel sorting after any real (aware-UTC) due date.
 _FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
 
@@ -76,7 +75,7 @@ def _attention(i, now):
     purchase facts); they come back merged, so the caller emits a single row.
     """
     reasons = []
-    status = _warranty_status(i, now)
+    status = report_registry.warranty_status(i, now)
     if status == "expired":
         exp = as_utc(i.warranty_expires)
         reasons.append({"reason": "warranty_expired", "severity": "expired",
