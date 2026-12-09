@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A Reports page, with more than one report to choose from.** The inventory
+  report is now one of several: **Reports** lists what the app can produce — the
+  inventory valuation & insurance summary, an attention digest of what needs a
+  look right now, an item data-completeness breakdown, and the expiring & stale
+  items list — and each opens on its own page. The inventory report, its
+  printable layout and its CSV export work as before. Reports are added by
+  registering them on the backend, so the page always lists exactly what the
+  app can build.
+
 - **Data-completeness gaps now deep-link into the item list.** The inventory
   report's data-completeness card lists each missing key fact (value, photo,
   location, label, warranty date, purchase date) with its missing count, and each
@@ -9,6 +18,12 @@
   (`?missing=<gap>`). The item list reads that query param, shows the active gap
   as a filter with a clear-control, and the report and list share one gap
   vocabulary so they can't drift.
+- **The Report page now lists what needs your attention.** The inventory
+  report's **Attention** section renders the ranked rows the backend already
+  computes — expired or expiring warranties, items still checked out past
+  their due date, and items missing key facts — each with its severity, the
+  specific gap, the due date and a one-tap link to the item. An inventory with
+  nothing to report shows its all-clear line instead.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2

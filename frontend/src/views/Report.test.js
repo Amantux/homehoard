@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
+import { shortDate } from '../format'
 
 vi.mock('../api', () => ({
   api: { getReports: vi.fn(), getReport: vi.fn() },
@@ -81,6 +82,21 @@ function makeGapReport() {
     byLocation: [],
     byLabel: [],
     items: GAP_ITEMS,
+  }
+}
+
+// The GET /reports/inventory attention rows, in the shape the backend sends:
+// one deduplicated, severity-ordered row per item needing attention, carrying
+// the single worst reason's gap and its due date (null when there is none).
+const ATTENTION = [
+  { id: 'i1', name: 'Old Drill', severity: 'expired', reasons: ['warranty_expired'], gap: 'warranty expired on 2026-02-19', due: '2026-02-19T13:00:00+00:00' },
+  { id: 'i2', name: 'Soon Drill', severity: 'expiring', reasons: ['warranty_expiring'], gap: 'warranty expires on 2026-03-31', due: '2026-03-31T13:00:00+00:00' },
+]
+
+function makeAttentionReport(attention = ATTENTION) {
+  return {
+    ...makeGapReport(),
+    summary: { ...makeGapReport().summary, attention },
   }
 }
 
@@ -297,5 +313,55 @@ describe('Report inventory data-completeness', () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
     expect(wrapper.text()).toContain('All key facts present')
+  })
+})
+
+describe('Report inventory attention', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders the ranked attention rows with severity chip, gap, due date and item link', async () => {
+    api.getReport.mockResolvedValue(makeAttentionReport())
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const text = wrapper.text()
+
+    // Section heading.
+    expect(text).toContain('Attention')
+    // Ranked rows: item names.
+    expect(text).toContain('Old Drill')
+    expect(text).toContain('Soon Drill')
+
+    // Severity chips per row (expired / expiring), through the shared wlabel.
+    const chips = wrapper.findAll('span.chip').map((c) => c.text())
+    expect(chips).toContain('Expired')
+    expect(chips).toContain('Expiring soon')
+
+    // The specific gap per row.
+    expect(text).toContain('warranty expired on 2026-02-19')
+    expect(text).toContain('warranty expires on 2026-03-31')
+
+    // Due date per row, formatted through the shared shortDate helper.
+    expect(text).toContain(shortDate('2026-02-19T13:00:00+00:00'))
+    expect(text).toContain(shortDate('2026-03-31T13:00:00+00:00'))
+
+    // One-click link to the item for each ranked row.
+    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+    const targets = links.map((l) => l.props('to'))
+    expect(targets).toContain('/items/i1')
+    expect(targets).toContain('/items/i2')
+  })
+
+  it('shows the all-clear line when nothing needs attention', async () => {
+    api.getReport.mockResolvedValue(makeAttentionReport([]))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.text()).toContain('Nothing needs attention')
   })
 })

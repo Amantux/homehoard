@@ -14,7 +14,7 @@ A :class:`ReportSpec` carries a report's whole backend footprint:
 the blueprint's routes stay thin and delegate to the registered builder.
 """
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 from sqlalchemy.orm import selectinload
@@ -29,6 +29,11 @@ from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..timeutil import as_utc, utcnow
 
 _EXPIRING_SOON_DAYS = 60
+# Sentinel sorting after any real (aware-UTC) due date.
+_FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
+
+# Attention tiers, most urgent first.
+_SEVERITY_ORDER = {"expired": 0, "expiring": 1, "stale": 2, "incomplete": 3}
 
 
 @dataclass
@@ -106,6 +111,74 @@ def _by(attr_name, items):
     return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
 
 
+def _attention(i, now):
+    """Every reason this item warrants attention, deduplicated, worst first.
+
+    One item can carry more than one reason at once (a lapsed warranty *and* missing
+    purchase facts); they come back merged, so the caller emits a single row.
+    """
+    reasons = []
+    status = _warranty_status(i, now)
+    if status == "expired":
+        exp = as_utc(i.warranty_expires)
+        reasons.append({"reason": "warranty_expired", "severity": "expired",
+                        "due": exp, "gap": f"warranty expired on {exp.date().isoformat()}"})
+    elif status == "expiring":
+        exp = as_utc(i.warranty_expires)
+        reasons.append({"reason": "warranty_expiring", "severity": "expiring",
+                        "due": exp, "gap": f"warranty expires on {exp.date().isoformat()}"})
+
+    if i.checked_out and i.checkout_due and as_utc(i.checkout_due) < now:
+        due = as_utc(i.checkout_due)
+        reasons.append({"reason": "checkout_overdue", "severity": "stale", "due": due,
+                        "gap": f"still out (to {i.checked_out_to or 'unknown person'})"
+                               f" past due {due.date().isoformat()}"})
+
+    missing = []
+    if not i.purchase_price:
+        missing.append("no purchase price")
+    if not i.purchase_date:
+        missing.append("no purchase date")
+    if not i.lifetime_warranty and not i.warranty_expires:
+        missing.append("no warranty")
+    if missing:
+        reasons.append({"reason": "incomplete_key_facts", "severity": "incomplete",
+                        "due": None, "gap": "missing " + ", ".join(missing)})
+
+    seen, out = set(), []
+    for r in reasons:
+        if r["reason"] in seen:
+            continue
+        seen.add(r["reason"])
+        out.append(r)
+    return out
+
+
+def _attention_rows(items, now):
+    """One row per item needing attention, severity-ordered then due-date-ordered."""
+    rows = []
+    for i in items:
+        reasons = _attention(i, now)
+        if not reasons:
+            continue
+        top = reasons[0]
+        rows.append({
+            "id": i.id,
+            "name": i.name,
+            "severity": top["severity"],
+            "reasons": [r["reason"] for r in reasons],
+            "gap": top["gap"],
+            "due": top["due"],
+        })
+
+    def _key(r):
+        return (_SEVERITY_ORDER.get(r["severity"], len(_SEVERITY_ORDER)),
+                r["due"] is None, r["due"] or _FAR_FUTURE)
+
+    rows.sort(key=_key)
+    return rows
+
+
 def inventory_payload(db, group_id) -> dict:
     """Build the inventory report payload (summary + breakdowns + items) for one group."""
     group = db.session.get(Group, group_id)
@@ -118,6 +191,21 @@ def inventory_payload(db, group_id) -> dict:
     warranty = {"lifetime": 0, "active": 0, "expiring": 0, "expired": 0, "none": 0}
     for r in rows:
         warranty[r["warrantyStatus"]] += 1
+
+    # The attention list: one row per item that needs the household's eye, built
+    # from the same items the valuation above covers. Severity first, due date
+    # within a level, so the top of the list is the most urgent gap.
+    attention = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "severity": r["severity"],
+            "reasons": r["reasons"],
+            "gap": r["gap"],
+            "due": iso(r["due"]),
+        }
+        for r in _attention_rows(items, now)
+    ]
 
     # Data-completeness gaps for the summary: per key fact, how many items lack
     # it and which ones. Aggregated from the rows' per-item flags (set by _row),
@@ -140,6 +228,7 @@ def inventory_payload(db, group_id) -> dict:
             "insuredCount": sum(1 for r in rows if r["insured"]),
             "warranty": warranty,
             "completeness": missing,
+            "attention": attention,
         },
         "byLocation": _by("location", items),
         "byLabel": _by("labels", items),
