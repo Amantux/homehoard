@@ -18,6 +18,7 @@ from .vault import VaultUnlock  # noqa: F401
 from .chat import ChatSession, ChatMessage  # noqa: F401
 from .job import Job  # noqa: F401
 from .ai_suggestion import AiSuggestion  # noqa: F401
+from .stocktake import StocktakeSession, StocktakeEntry  # noqa: F401
 
 __all__ = [
     "VaultUnlock",
@@ -49,6 +50,8 @@ __all__ = [
     "Attachment",
     "MaintenanceEntry",
     "CheckoutEntry",
+    "StocktakeSession",
+    "StocktakeEntry",
     "Notifier",
     "gen_uuid",
     "utcnow",
