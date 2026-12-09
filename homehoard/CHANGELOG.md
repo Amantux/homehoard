@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A Reports page, with more than one report to choose from.** The inventory
+  report is now one of several: **Reports** lists what the app can produce — the
+  inventory valuation & insurance summary, an attention digest of what needs a
+  look right now, an item data-completeness breakdown, and the expiring & stale
+  items list — and each opens on its own page. The inventory report, its
+  printable layout and its CSV export work as before. Reports are added by
+  registering them on the backend, so the page always lists exactly what the
+  app can build.
+
 - **Data-completeness gaps now deep-link into the item list.** The inventory
   report's data-completeness card lists each missing key fact (value, photo,
   location, label, warranty date, purchase date) with its missing count, and each
