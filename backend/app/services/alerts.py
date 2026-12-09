@@ -8,7 +8,7 @@ from sqlalchemy.orm import joinedload
 
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
-from . import vault
+from . import reasons, vault
 from ..timeutil import as_utc, to_local, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
@@ -121,15 +121,34 @@ def alert_digest(group_id, now=None):
     }
     return {
         "counts": counts,
-        "overdueCheckouts": [{"id": i.id, "name": i.name,
-                              "to": i.checked_out_to} for i in overdue_checkouts],
+        # Every row explains itself where the row is built, from the very date
+        # values the section's filter compared (services/reasons.py owns the
+        # shapes; the frontend formats the sentence). `reason` is additive —
+        # row selection, counts and text are untouched. Low rows come from
+        # restock_suggestions and already carry below_minimum from
+        # restock_state(); the digest passes them through, never re-explains.
+        "overdueCheckouts": [
+            {"id": i.id, "name": i.name, "to": i.checked_out_to,
+             "reason": reasons.make_reason(
+                 reasons.OVERDUE_CHECKOUT,
+                 due=i.checkout_due.date().isoformat())}
+            for i in overdue_checkouts],
         "warrantyExpiringSoon": [
             {"id": i.id, "name": i.name,
-             "expires": i.warranty_expires.date().isoformat()}
+             "expires": i.warranty_expires.date().isoformat(),
+             # `expires` travels in the params too: the window alone cannot
+             # phrase the row ("in N days" vs "today"), the date can.
+             "reason": reasons.make_reason(
+                 reasons.WARRANTY_EXPIRING_SOON,
+                 days=WARRANTY_SOON_DAYS,
+                 expires=i.warranty_expires.date().isoformat())}
             for i in sorted(warranty_soon, key=lambda x: x.warranty_expires)],
         "maintenanceOverdue": [
             {"id": m.id, "name": m.name, "itemId": m.item_id,
-             "scheduled": m.scheduled_date.date().isoformat()}
+             "scheduled": m.scheduled_date.date().isoformat(),
+             "reason": reasons.make_reason(
+                 reasons.MAINTENANCE_OVERDUE,
+                 scheduled=m.scheduled_date.date().isoformat())}
             for m in sorted(maintenance_overdue, key=lambda x: x.scheduled_date)],
         "isEmpty": not any(counts.values()),
         "text": "\n".join(lines) if lines else "No HomeHoard alerts.",

@@ -1,11 +1,13 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import RowReason from '../components/RowReason.vue'
+import { headerFor } from '../utils/reason'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
@@ -48,6 +50,11 @@ const tiles = () => [
   { icon: '🛡️', label: 'Under warranty', value: stats.value.totalWithWarranty },
   { icon: '💰', label: 'Total value', value: money(stats.value.totalItemPrice) },
 ]
+
+// The attention card's "What counts here" line, phrased from the rules the
+// overdue lends actually carry; null (no header) when none of them do. The
+// other attention lines are counts without rows, so they contribute nothing.
+const attentionHeader = computed(() => headerFor(attention.value?.overdueLends ?? []))
 </script>
 
 <template>
@@ -66,10 +73,18 @@ const tiles = () => [
          household gets a calm dashboard. Each line goes to where you act on it. -->
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
+      <p v-if="attentionHeader" class="muted" style="margin:0 0 8px">{{ attentionHeader }}</p>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
+        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:flex-start">
           <span class="badge danger">{{ attention.overdueLends.length }} overdue</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
+          <span>
+            <span v-for="i in attention.overdueLends.slice(0, 3)" :key="i.id" style="display:block">
+              {{ i.to ? `${i.name} (${i.to})` : i.name }}
+              <RowReason :reason="i.reason" :row="i" />
+            </span>
+            <span v-if="attention.overdueLends.length > 3">…</span>
+            <span> still out</span>
+          </span>
         </router-link>
         <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
           <span class="badge danger">{{ attention.maintOverdue }}</span>

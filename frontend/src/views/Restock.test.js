@@ -688,3 +688,61 @@ describe('Restock one-tap Bought', () => {
     })
   })
 })
+
+// ---- row reasons and the "what counts here" header ---------------------------
+
+describe('Restock row reasons', () => {
+  // BAGS at threshold 6, on hand 1, carrying the reason the restock feed
+  // emits for exactly that state.
+  const REASONED = { ...BAGS, reason: { rule: 'below_minimum', params: { min: 6, current: 1 } } }
+  let wrapper, ui
+
+  async function mountWith(rows) {
+    vi.resetAllMocks()
+    api.get.mockImplementation(async (url) =>
+      url === '/restock' ? { items: rows.map((r) => ({ ...r })) } : null)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  }
+
+  afterEach(() => {
+    wrapper?.unmount()
+    ui?.toasts.slice().forEach((t) => ui.dismiss(t.id))
+  })
+
+  it('explains a flagged row in a text line under its name', async () => {
+    await mountWith([REASONED, BATTERIES])
+    const tr = wrapper.findAll('tbody tr')[0]
+    expect(tr.find('.row-reason').text()).toBe(
+      'At or below the restock minimum (1 on hand, minimum 6)')
+  })
+
+  it('leaves a row without a reason exactly as it was', async () => {
+    await mountWith([REASONED, BATTERIES])
+    expect(wrapper.findAll('tbody tr')[1].find('.row-reason').exists()).toBe(false)
+  })
+
+  it('says what counts above the list', async () => {
+    await mountWith([REASONED, BATTERIES])
+    expect(wrapper.text()).toContain(
+      'What counts here: items at or below their restock minimum.')
+  })
+
+  it('shows no header and no reasons when no row carries one', async () => {
+    await mountWith([BAGS, BATTERIES])
+    expect(wrapper.text()).not.toContain('What counts here')
+    expect(wrapper.findAll('.row-reason')).toHaveLength(0)
+  })
+})

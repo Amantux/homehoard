@@ -23,6 +23,13 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion()),
   },
+  // Tests are colocated as *.test.js; DOM tests opt in per file with the
+  // `// @vitest-environment happy-dom` docblock, so the default stays node.
+  // The setup file patches Web Storage on Node versions whose experimental
+  // globals shadow happy-dom's (see test/setup.js).
+  test: {
+    setupFiles: ['./test/setup.js'],
+  },
   server: {
     port: 5173,
     proxy: {

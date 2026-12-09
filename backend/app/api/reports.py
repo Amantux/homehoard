@@ -22,6 +22,7 @@ from ..schemas.serializers import num
 from ..timeutil import as_utc, utcnow
 from ..services.csv_io import _csv_safe
 from ..services import money
+from ..services import reasons
 from ..services import vault
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 
@@ -34,17 +35,30 @@ def _value(i) -> float:
     return money.out(money.line_total(i.purchase_price, i.quantity))
 
 
-def _warranty_status(i, now) -> str:
-    """One of: lifetime, active, expiring, expired, none."""
+def _warranty_status(i, now) -> tuple[str, dict | None]:
+    """(status, reason) for one item: status is one of lifetime, active,
+    expiring, expired, none.
+
+    The reason is built in the same branch that set the status, from the same
+    values that drove it: expiring rows carry warranty_expiring_soon (the
+    window and the item's expiry date), expired rows carry warranty_expired
+    (the expiry date). The other statuses carry no reason — this report lists
+    every item, so there is no selection rule to report for them.
+    """
     if i.lifetime_warranty:
-        return "lifetime"
+        return "lifetime", None
     if not i.warranty_expires:
-        return "none"
+        return "none", None
     if as_utc(i.warranty_expires) < now:
-        return "expired"
+        return "expired", reasons.make_reason(
+            reasons.WARRANTY_EXPIRED,
+            expires=i.warranty_expires.date().isoformat())
     if as_utc(i.warranty_expires) < now + timedelta(days=_EXPIRING_SOON_DAYS):
-        return "expiring"
-    return "active"
+        return "expiring", reasons.make_reason(
+            reasons.WARRANTY_EXPIRING_SOON,
+            days=_EXPIRING_SOON_DAYS,
+            expires=i.warranty_expires.date().isoformat())
+    return "active", None
 
 
 def _items(gid):
@@ -59,6 +73,7 @@ def _items(gid):
 
 
 def _row(i, now):
+    status, reason = _warranty_status(i, now)
     r = {
         "id": i.id,
         "name": i.name,
@@ -71,9 +86,13 @@ def _row(i, now):
         "quantity": num(i.quantity) or 1,
         "lineValue": _value(i),
         "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, now),
+        "warrantyStatus": status,
         "imageId": next((a.document_id for a in i.attachments if a.primary), None),
     }
+    if reason is not None:
+        # Optional, present only on warranty-flagged rows; built in
+        # _warranty_status() from the very values that set the flag.
+        r["reason"] = reason
     # Data-completeness: which key facts this item actually has. Derived from the
     # item itself so the flags and the row can never disagree, and so _row stays
     # the single owner of the per-item shape.

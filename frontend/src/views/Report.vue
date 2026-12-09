@@ -4,6 +4,7 @@ import { api, apiUrl, getToken } from '../api'
 import { useUI } from '../stores/ui'
 import { shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
+import RowReason from '../components/RowReason.vue'
 
 const ui = useUI()
 const report = ref(null)
@@ -87,6 +88,9 @@ async function downloadCsv() {
 
   <div v-else-if="report" class="report">
     <p class="muted" style="margin-top:-4px">Documented value (purchase price × quantity) · generated {{ generated }}</p>
+    <!-- The listing is everything, not a rule-selected set, so the header is a
+         static line rather than headerFor(rows). -->
+    <p class="muted" style="margin:2px 0 0">Every item you track — flagged rows explain their warranty flag.</p>
 
     <!-- Summary -->
     <div class="sum-grid">
@@ -150,7 +154,10 @@ async function downloadCsv() {
         </tr></thead>
         <tbody>
           <tr v-for="it in report.items" :key="it.id">
-            <td><strong>{{ it.name }}</strong></td>
+            <td>
+              <strong>{{ it.name }}</strong>
+              <RowReason :reason="it.reason" :row="it" />
+            </td>
             <td>{{ it.location || '—' }}</td>
             <td class="muted">{{ it.serialNumber || '—' }}</td>
             <td>{{ shortDate(it.purchaseDate) }}</td>

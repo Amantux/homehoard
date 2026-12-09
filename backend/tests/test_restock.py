@@ -19,6 +19,7 @@ from app import create_app
 from app.config import Config
 from app.extensions import db
 from app.models import Item, User
+from app.services.restock import restock_state
 
 PG_URL = os.environ.get("HBOX_TEST_PG_URL")
 
@@ -46,6 +47,40 @@ def test_item_at_threshold_counts_as_low_but_above_does_not(auth_client):
     names = [x["name"] for x in auth_client.get("/api/v1/restock").get_json()["items"]]
 
     assert "Tape" in names and "Glue" not in names
+
+
+def test_low_row_carries_a_below_minimum_reason(auth_client):
+    """Every suggested row explains itself with the numbers that made it low,
+    through the reasons registry — never a free-text string."""
+    _item(auth_client, "AA batteries", quantity=2, minQuantity=4, targetQuantity=12)
+
+    row = auth_client.get("/api/v1/restock").get_json()["items"][0]
+
+    assert row["reason"] == {"rule": "below_minimum",
+                             "params": {"min": 4, "current": 2}}
+    params = row["reason"]["params"]
+    assert params["current"] <= params["min"]
+
+
+def test_item_exactly_at_the_threshold_is_low_and_carries_a_reason(auth_client):
+    """At the threshold still counts as low (the filter is <=), so the reason
+    must exist there too — and say current == min."""
+    _item(auth_client, "Tape", quantity=4, minQuantity=4)
+
+    row = auth_client.get("/api/v1/restock").get_json()["items"][0]
+
+    assert row["reason"]["rule"] == "below_minimum"
+    assert row["reason"]["params"] == {"min": 4, "current": 4}
+
+
+def test_item_above_the_threshold_carries_no_reason(auth_client, app, gid):
+    it = _item(auth_client, "Glue", quantity=5, minQuantity=4)
+
+    with app.app_context():
+        state = restock_state(db.session.get(Item, it["id"]))
+
+    assert state["isLow"] is False
+    assert "reason" not in state, "the reason field is only for low rows"
 
 
 @pytest.mark.parametrize("target", [{}, {"targetQuantity": 6}, {"targetQuantity": 2}])

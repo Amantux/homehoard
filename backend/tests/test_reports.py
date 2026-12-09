@@ -2,6 +2,7 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from app.api.reports import _EXPIRING_SOON_DAYS
 from app.extensions import db
 from app.models import Attachment, Document, Group, Item, Label, Location, utcnow
 
@@ -42,6 +43,85 @@ def test_inventory_report_csv(app, auth_client, gid):
     assert r.status_code == 200 and "text/csv" in r.content_type
     body = r.get_data(as_text=True)
     assert "Drill" in body and "Line value" in body
+
+
+def test_warranty_flagged_rows_carry_matching_reasons(app, auth_client, gid):
+    """Flagged rows explain themselves with the rule that set their status, and
+    the params are exactly the branch's terms: expiring rows carry the window
+    (days=_EXPIRING_SOON_DAYS) and the item's own expiry date; expired rows
+    carry the expiry date. Unflagged statuses (active/none/lifetime) omit the
+    optional reason — the report is a full listing, so there is no selection
+    rule to report for them. Statuses and summary counts are unchanged."""
+    soon = utcnow() + timedelta(days=30)     # inside the window
+    lapsed = utcnow() - timedelta(days=10)   # past
+    with app.app_context():
+        db.session.add_all([
+            Item(name="Kettle", group_id=gid, warranty_expires=soon),
+            Item(name="Ladder", group_id=gid, warranty_expires=lapsed),
+            Item(name="Drill", group_id=gid,
+                 warranty_expires=utcnow() + timedelta(days=400)),
+            Item(name="Oven", group_id=gid),  # no warranty on file
+            # Lifetime wins over an expired date — the status logic checks it
+            # first, and a lifetime row still carries no reason.
+            Item(name="Freezer", group_id=gid, lifetime_warranty=True,
+                 warranty_expires=lapsed),
+        ])
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/inventory").get_json()
+    rows = {it["name"]: it for it in r["items"]}
+
+    # Status logic and summary counts are exactly what they were before reasons.
+    assert {n: rows[n]["warrantyStatus"] for n in rows} == {
+        "Kettle": "expiring", "Ladder": "expired", "Drill": "active",
+        "Oven": "none", "Freezer": "lifetime"}
+    assert r["summary"]["warranty"] == {"lifetime": 1, "active": 1,
+                                        "expiring": 1, "expired": 1, "none": 1}
+
+    kettle = rows["Kettle"]
+    assert kettle["reason"] == {
+        "rule": "warranty_expiring_soon",
+        "params": {"days": _EXPIRING_SOON_DAYS,
+                   "expires": soon.date().isoformat()},
+    }
+
+    ladder = rows["Ladder"]
+    assert ladder["reason"] == {
+        "rule": "warranty_expired",
+        "params": {"expires": lapsed.date().isoformat()},
+    }
+
+    # Unflagged rows omit the optional reason and still serialize.
+    for name in ("Drill", "Oven", "Freezer"):
+        assert "reason" not in rows[name]
+
+
+def test_inventory_report_csv_unaffected_by_reasons(app, auth_client, gid):
+    """The CSV export keeps its exact columns: reasons live on the JSON rows
+    only, so a flagged item's CSV output is unchanged apart from the status
+    column it already had."""
+    with app.app_context():
+        db.session.add_all([
+            Item(name="Kettle", group_id=gid,
+                 warranty_expires=utcnow() + timedelta(days=30)),
+            Item(name="Drill", group_id=gid),
+        ])
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/inventory.csv")
+    body = r.get_data(as_text=True)
+    lines = body.strip().splitlines()
+
+    assert r.status_code == 200 and "text/csv" in r.content_type
+    assert lines[0] == ("Name,Location,Labels,Serial,Purchased from,"
+                        "Purchase date,Purchase price,Quantity,Line value,"
+                        "Insured,Warranty")
+    assert len(lines) == 3  # header + one row per item; no reason column
+    assert "warranty_expiring_soon" not in body
+    kettle_row = next(ln for ln in lines[1:] if ln.startswith("Kettle"))
+    drill_row = next(ln for ln in lines[1:] if ln.startswith("Drill"))
+    assert kettle_row.endswith(",expiring")
+    assert drill_row.endswith(",none")
 
 
 def test_report_requires_auth(client):

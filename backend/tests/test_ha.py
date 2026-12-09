@@ -6,6 +6,7 @@ from app.extensions import db
 from app.models import Item
 from app.services.alerts import alert_digest
 from app.services.restock import restock_state
+from app.timeutil import to_local, utcnow
 
 
 def _item(c, name, **kw):
@@ -146,10 +147,133 @@ def test_summary_carries_what_the_digest_blueprint_reads(auth_client):
     assert summary["restock"]["items"] == [{
         "id": item["id"], "name": "Furnace", "onHand": 1, "suggestedQuantity": 7,
         "oneTap": True,
+        # Low rows explain themselves here exactly as on GET /restock.
+        "reason": {"rule": "below_minimum", "params": {"min": 4, "current": 1}},
     }]
     row = summary["maintenance"]["entries"][0]
     assert (row["id"], row["itemId"], row["name"], row["itemName"], row["overdue"]) == (
         entry["id"], item["id"], "Filter change", "Furnace", True)
+
+
+# --- flagged rows explain themselves -----------------------------------------
+#
+# The summary flags rows in three places: the 90-day warranty window, overdue
+# maintenance entries and overdue checkouts. Each flagged row carries the
+# structured reason that flagged it (services/reasons.py), built where the flag
+# is computed, with params equal to the filter's own terms. Additive: row
+# selection, counts and the blueprint-facing shapes are untouched, and the
+# unflagged rows of the two full lists carry no reason at all.
+
+
+def _local_today(app):
+    """The household's local today — the same value summary() filters on."""
+    with app.app_context():
+        return to_local(utcnow()).date()
+
+
+def test_summary_flagged_rows_carry_the_reason_that_flagged_them(auth_client, app):
+    today = _local_today(app)
+
+    # A warranty expiring in 40 days: inside the 90-day window, outside 30.
+    _item(auth_client, "Kettle",
+          warrantyExpires=(today + timedelta(days=40)).isoformat())
+    # Maintenance three days past due.
+    filter_item = _item(auth_client, "Filter")
+    auth_client.post(
+        f"/api/v1/items/{filter_item['id']}/maintenance",
+        json={"name": "Replace filter",
+              "scheduledDate": (today - timedelta(days=3)).isoformat()},
+    )
+    # Checked out two days past its due date.
+    drill = _item(auth_client, "Drill")
+    auth_client.post(
+        f"/api/v1/items/{drill['id']}/checkout",
+        json={"person": "Sam", "due": (today - timedelta(days=2)).isoformat()},
+    )
+
+    s = auth_client.get("/api/v1/ha/summary").get_json()
+
+    # The 90-day filter selected the warranty row, so the row carries its rule
+    # with the window and the row's own expiry date; counts unchanged.
+    w = s["warrantiesExpiring"]
+    assert (w["days30"], w["days90"]) == (0, 1)
+    row = w["items"][0]
+    assert row["reason"] == {
+        "rule": "warranty_expiring_soon",
+        "params": {"days": 90,
+                   "expires": (today + timedelta(days=40)).isoformat()},
+    }
+    assert row["reason"]["params"]["expires"] == row["expires"]
+
+    # The overdue maintenance entry explains itself with the scheduled date and
+    # the day count that made it overdue; the entry's own fields agree.
+    entry = s["maintenance"]["entries"][0]
+    assert entry["overdue"] is True
+    assert entry["reason"] == {
+        "rule": "maintenance_overdue",
+        "params": {"scheduled": (today - timedelta(days=3)).isoformat(),
+                   "daysOverdue": 3},
+    }
+    assert entry["reason"]["params"]["scheduled"] == entry["scheduled"]
+    assert s["maintenance"]["overdue"] == 1  # count unchanged
+
+    # The overdue checkout explains itself with the due date and days past it.
+    lent = s["checkedOutItems"][0]
+    assert lent["overdue"] is True
+    assert lent["reason"] == {
+        "rule": "overdue_checkout",
+        "params": {"due": (today - timedelta(days=2)).isoformat(),
+                   "daysOverdue": 2},
+    }
+
+
+def test_summary_unflagged_rows_carry_no_reason_and_still_serialize(auth_client, app):
+    today = _local_today(app)
+
+    # A warranty outside the 90-day window: not listed at all — reasons never
+    # add or remove rows.
+    _item(auth_client, "Far off",
+          warrantyExpires=(today + timedelta(days=91)).isoformat())
+    # Maintenance scheduled today and in 5 days: both in the full list, neither
+    # overdue (the flag is strictly "before today").
+    for name, when in (("Today job", today), ("Later job", today + timedelta(days=5))):
+        item = _item(auth_client, name)
+        auth_client.post(
+            f"/api/v1/items/{item['id']}/maintenance",
+            json={"name": name, "scheduledDate": when.isoformat()},
+        )
+    # Checked out with no due date, and due today: neither is overdue.
+    loose = _item(auth_client, "No due date")
+    auth_client.post(f"/api/v1/items/{loose['id']}/checkout", json={"person": "Sam"})
+    due_today = _item(auth_client, "Due today")
+    auth_client.post(
+        f"/api/v1/items/{due_today['id']}/checkout",
+        json={"person": "Kim", "due": today.isoformat()},
+    )
+
+    s = auth_client.get("/api/v1/ha/summary").get_json()
+
+    # The full lists still serialize with exactly their documented keys: no
+    # reason on an unflagged row, nothing added or removed.
+    entries = s["maintenance"]["entries"]
+    assert {e["name"] for e in entries} == {"Today job", "Later job"}
+    for e in entries:
+        assert e["overdue"] is False
+        assert "reason" not in e
+        assert set(e) == {"id", "name", "itemId", "itemName", "scheduled", "overdue"}
+    assert s["maintenance"]["overdue"] == 0
+    assert s["maintenance"]["upcoming30"] == 2
+
+    checkouts = s["checkedOutItems"]
+    assert len(checkouts) == 2
+    for c in checkouts:
+        assert c["overdue"] is False
+        assert "reason" not in c
+        assert set(c) == {"id", "name", "to", "overdue"}
+
+    w = s["warrantiesExpiring"]
+    assert (w["days30"], w["days90"]) == (0, 0)
+    assert w["items"] == []
 
 
 # --- the one-tap contract -----------------------------------------------------
