@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { expiresInLabel } from '../format'
 import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -38,6 +39,9 @@ const { loading, error, reload: load, refresh } = useLoader(async () => {
 
 const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
 const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${r.suggestedQuantity}`)
+// Every row here is low; the server flags the ones also expiring soon (same
+// window as the digest), so the badge and the row flag share that one answer.
+const expiryLabel = (r) => (r.isExpiringSoon ? expiresInLabel(r.expiresOn) : null)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
 // join at the end, and a row only leaves if something else took it off the list. A
@@ -167,9 +171,10 @@ async function undoBought(r) {
     <table>
       <thead><tr><th>Item</th><th>On hand</th><th class="roomy-only">Restock at</th><th class="roomy-only">Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
+        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id], expiring: r.isExpiringSoon }"
             @click="router.push('/items/' + r.id)">
-          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
+          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <span v-if="expiryLabel(r)" class="badge warn" style="margin-left:6px">{{ expiryLabel(r) }}</span></td>
           <td>{{ r.onHand }}</td>
           <td class="roomy-only">{{ r.threshold }}</td>
           <td class="roomy-only">
@@ -202,6 +207,10 @@ async function undoBought(r) {
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
 .restock-table .badge { white-space: nowrap; }
 .restock-table tr.done td { color: var(--muted); }
+/* Low AND expiring: a warning edge on the row's first cell — the same visual
+   language as the dashboard's "Needs attention" cards. Every row here is low,
+   so the server's isExpiringSoon flag is the whole condition. */
+.restock-table tr.expiring td:first-child { border-left: 3px solid var(--warning); }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
 .restock-table button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }

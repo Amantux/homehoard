@@ -195,6 +195,7 @@ def _apply(item: Item, data: dict):
         "purchaseDate": "purchase_date",
         "soldDate": "sold_date",
         "warrantyExpires": "warranty_expires",
+        "expiresOn": "expires_on",
     }.items():
         if key in data:
             setattr(item, attr, _parse_dt(data[key]))

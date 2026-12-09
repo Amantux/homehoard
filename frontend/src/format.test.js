@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({ api: { get: vi.fn() } }))
 
-const { shortDate, loadCurrency, currencySymbol } = await import('./format')
+const { shortDate, expiresInLabel, loadCurrency, currencySymbol } = await import('./format')
 const { api } = await import('./api')
 
 describe('shortDate', () => {
@@ -15,6 +15,25 @@ describe('shortDate', () => {
   })
   it('returns a dash for empty values', () => {
     expect(shortDate(null)).toBe('—')
+  })
+})
+
+describe('expiresInLabel', () => {
+  const now = new Date(2026, 11, 10) // local 10 Dec 2026
+  it('counts the days to a future date', () => {
+    expect(expiresInLabel('2026-12-20T00:00:00+00:00', now)).toBe('expires in 10d')
+  })
+  it('reads today for the current day', () => {
+    expect(expiresInLabel('2026-12-10', now)).toBe('expires today')
+  })
+  it('shows nothing for a past date, or no date at all', () => {
+    expect(expiresInLabel('2026-12-09', now)).toBeNull()
+    expect(expiresInLabel(null, now)).toBeNull()
+    expect(expiresInLabel('', now)).toBeNull()
+  })
+  it('counts a UTC-midnight value by its calendar day in any zone', () => {
+    // 1 Jan 2027 is 22 days after 10 Dec 2026, whatever the viewer's zone.
+    expect(expiresInLabel('2027-01-01T00:00:00+00:00', now)).toBe('expires in 22d')
   })
 })
 

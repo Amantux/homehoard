@@ -18,7 +18,9 @@ from .lookup import item_where
 from ..services import money
 # Shared with the notifier dispatch so the summary sensor and notifications
 # never disagree about what counts as an alert.
+from ..services.alerts import EXPIRING_SOON_DAYS
 from ..services.alerts import active_warranty_items as _active_warranty_items
+from ..services.alerts import expiring_items as _expiring_items
 from ..services.alerts import open_maintenance as _open_maintenance
 from ..services import vault
 from ..timeutil import as_utc, to_local, utcnow
@@ -62,6 +64,12 @@ def summary():
     warranty_items = _active_warranty_items(gid)
     exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
     exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=90)]
+
+    # Items expiring within the digest window — the same query and window the
+    # email digest applies, so the dashboard/HA can never disagree with it.
+    expiring = [i for i in _expiring_items(gid)
+                if today <= i.expires_on.date() <= today + timedelta(days=EXPIRING_SOON_DAYS)]
+    expiring.sort(key=lambda i: i.expires_on)
 
     maint = _open_maintenance(gid)
     overdue = [m for m in maint if m.scheduled_date.date() < today]
@@ -146,6 +154,18 @@ def summary():
                     {"id": i.id, "name": i.name,
                      "expires": i.warranty_expires.date().isoformat()}
                     for i in sorted(exp_90, key=lambda x: x.warranty_expires)
+                ],
+            },
+            # Items expiring within the digest window (same query, same window
+            # as the email digest). Mirrors warrantiesExpiring.items: id + name
+            # + date; the names land in HA's sensor attributes, so the query's
+            # never-hidden policy is what keeps them out of the recorder.
+            "expiringSoon": {
+                "count": len(expiring),
+                "items": [
+                    {"id": i.id, "name": i.name,
+                     "expires": i.expires_on.date().isoformat()}
+                    for i in expiring
                 ],
             },
             "maintenance": {

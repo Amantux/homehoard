@@ -478,7 +478,8 @@ def zero_time_fields():
     items = db.session.query(Item).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
-        for attr in ("purchase_date", "sold_date", "warranty_expires"):
+        for attr in ("purchase_date", "sold_date", "warranty_expires",
+                     "expires_on"):
             val = getattr(i, attr)
             if val and (val.hour or val.minute or val.second):
                 setattr(i, attr, val.replace(hour=0, minute=0, second=0, microsecond=0))
