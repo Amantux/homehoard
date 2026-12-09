@@ -1,6 +1,6 @@
 """Cross-module regression: report path and alert digest apply ONE date rule.
 
-The inventory report (`app.api.reports._warranty_status`) and the household alert
+The inventory report (`app.api.reports_registry._warranty_status`) and the household alert
 digest (`app.services.alerts.alert_digest`) both classify a warranty as
 active / expiring / expired, and after the `report_dates` refactor both had to
 derive the household-local calendar day through the one shared helper. This pins
@@ -46,7 +46,7 @@ def test_report_and_digest_apply_the_same_date_rule(app, auth_client, gid, monke
     """One fixture expiring today -> both the report and the digest say "expiring";
     the same fixture once the local day has moved on -> both agree it is expired."""
     monkeypatch.setitem(app.config["SETTINGS"].values, "TZ", ZONE)
-    monkeypatch.setattr("app.api.reports.utcnow", lambda: FROZEN_NOW)
+    monkeypatch.setattr("app.api.reports_registry.utcnow", lambda: FROZEN_NOW)
 
     with app.app_context():
         db.session.add(Item(name="Kettle", group_id=gid, warranty_expires=EXPIRING_TODAY))
@@ -69,7 +69,7 @@ def test_report_and_digest_apply_the_same_date_rule(app, auth_client, gid, monke
 
 def test_report_and_digest_agree_the_day_after_the_expiry(app, auth_client, gid, monkeypatch):
     monkeypatch.setitem(app.config["SETTINGS"].values, "TZ", ZONE)
-    monkeypatch.setattr("app.api.reports.utcnow", lambda: FROZEN_NOW)
+    monkeypatch.setattr("app.api.reports_registry.utcnow", lambda: FROZEN_NOW)
 
     with app.app_context():
         db.session.add(Item(name="Kettle", group_id=gid, warranty_expires=EXPIRED_YESTERDAY))
