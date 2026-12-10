@@ -1,217 +1,70 @@
 """Home-inventory report: a valuation + insurance summary over the household's
 items, using the value / insured / warranty data already on each item.
 
-`GET /reports/inventory`      — structured report (summary + breakdowns + items).
-`GET /reports/inventory.csv`  — the item rows as CSV (for a spreadsheet / insurer).
+`GET /reports`               — index of the registered reports (id + title).
+`GET /reports/<id>`           — one registered report (summary + breakdowns + items).
+`GET /reports/inventory.csv` — the item rows as CSV (for a spreadsheet / insurer).
 
 Read-only and group-scoped. Value is the DOCUMENTED value (purchase price ×
 quantity) — the data we actually hold; no depreciation/replacement is invented.
+
+The report itself — payload construction, valuation, warranty and group scoping —
+is registered as the ``inventory`` spec in :mod:`app.api.reports_registry`; this
+module is the HTTP layer and delegates to it.
 """
 import csv
 import io
-from datetime import datetime, timezone
 
-from flask import Blueprint, Response, jsonify
-from sqlalchemy.orm import selectinload
+from flask import Blueprint, Response, abort, jsonify
 
 from ..auth import current_group, login_required
 from ..extensions import db
-from ..models import Item
-from ..schemas.serializers import iso
-from ..services import money
-from ..services import report_registry
-from ..services import vault
-from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..services.csv_io import _csv_safe
-from ..timeutil import as_utc, utcnow
+from .reports_registry import REPORTS, ReportSpec
 
 bp = Blueprint("reports", __name__)
 
-# Sentinel sorting after any real (aware-UTC) due date.
-_FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
 
-# Attention tiers, most urgent first.
-_SEVERITY_ORDER = {"expired": 0, "expiring": 1, "stale": 2, "incomplete": 3}
-
-
-def _value(i) -> float:
-    return money.out(money.line_total(i.purchase_price, i.quantity))
+def _spec(report_id: str) -> ReportSpec:
+    for spec in REPORTS:
+        if spec.id == report_id:
+            return spec
+    abort(404, description=f"Unknown report: {report_id}")
 
 
-def _items(gid):
-    # Eager-load what _row() touches (location, labels, attachments) so the whole-
-    # inventory report is a handful of queries, not N+1 across every item.
-    return (vault.visible(db.session.query(Item))
-            .filter_by(group_id=gid, archived=False)
-            .options(selectinload(Item.location),
-                     selectinload(Item.labels),
-                     selectinload(Item.attachments))
-            .all())
+@bp.get("/reports")
+@login_required
+def reports_index():
+    """Index of the registered reports: one ``{"id", "title"}`` entry each."""
+    return jsonify([{"id": spec.id, "title": spec.title} for spec in REPORTS])
 
 
-def _row(i, gid, now):
-    # The registry is the only row producer, and its validator is the only gate:
-    # build the item's ReportRow through the registry, validate that the row's
-    # item_ref resolves to a real item of the household, then serialize it back
-    # onto the inventory row keys it owns. A row that fails validation raises
-    # here — a stale row is never serialized into a response.
-    row = report_registry.build_item_row(i, now=now, action_url=f"/#/items/{i.id}")
-    r = report_registry.serialize_item_row(
-        report_registry.validate_report_row(row, group_id=gid, db=db), i, now=now)
-    # Data-completeness: which key facts this item actually has. Derived from the
-    # item itself so the flags and the row can never disagree.
-    r["completeness"] = completeness_flags(i)
-    return r
-
-
-def _attention(i, now):
-    """Every reason this item warrants attention, deduplicated, worst first.
-
-    One item can carry more than one reason at once (a lapsed warranty *and* missing
-    purchase facts); they come back merged, so the caller emits a single row.
-    """
-    reasons = []
-    status = report_registry.warranty_status(i, now)
-    if status == "expired":
-        exp = as_utc(i.warranty_expires)
-        reasons.append({"reason": "warranty_expired", "severity": "expired",
-                        "due": exp, "gap": f"warranty expired on {exp.date().isoformat()}"})
-    elif status == "expiring":
-        exp = as_utc(i.warranty_expires)
-        reasons.append({"reason": "warranty_expiring", "severity": "expiring",
-                        "due": exp, "gap": f"warranty expires on {exp.date().isoformat()}"})
-
-    if i.checked_out and i.checkout_due and as_utc(i.checkout_due) < now:
-        due = as_utc(i.checkout_due)
-        reasons.append({"reason": "checkout_overdue", "severity": "stale", "due": due,
-                        "gap": f"still out (to {i.checked_out_to or 'unknown person'})"
-                               f" past due {due.date().isoformat()}"})
-
-    missing = []
-    if not i.purchase_price:
-        missing.append("no purchase price")
-    if not i.purchase_date:
-        missing.append("no purchase date")
-    if not i.lifetime_warranty and not i.warranty_expires:
-        missing.append("no warranty")
-    if missing:
-        reasons.append({"reason": "incomplete_key_facts", "severity": "incomplete",
-                        "due": None, "gap": "missing " + ", ".join(missing)})
-
-    seen, out = set(), []
-    for r in reasons:
-        if r["reason"] in seen:
-            continue
-        seen.add(r["reason"])
-        out.append(r)
-    return out
-
-
-def _attention_rows(items, now):
-    """One row per item needing attention, severity-ordered then due-date-ordered."""
-    rows = []
-    for i in items:
-        reasons = _attention(i, now)
-        if not reasons:
-            continue
-        top = reasons[0]
-        rows.append({
-            "id": i.id,
-            "name": i.name,
-            "severity": top["severity"],
-            "reasons": [r["reason"] for r in reasons],
-            "gap": top["gap"],
-            "due": top["due"],
-        })
-
-    def _key(r):
-        return (_SEVERITY_ORDER.get(r["severity"], len(_SEVERITY_ORDER)),
-                r["due"] is None, r["due"] or _FAR_FUTURE)
-
-    rows.sort(key=_key)
-    return rows
+@bp.get("/reports/<report_id>")
+@login_required
+def report(report_id):
+    """One registered report by id, or 404 when the id is not registered."""
+    spec = _spec(report_id)
+    group = current_group()
+    return jsonify(spec.build(db, group.id))
 
 
 @bp.get("/reports/inventory")
 @login_required
 def inventory_report():
     group = current_group()
-    now = utcnow()
-    items = _items(group.id)
-    rows = [_row(i, group.id, now) for i in items]
-
-    total_value = round(sum(r["lineValue"] for r in rows), 2)
-    insured_value = round(sum(r["lineValue"] for r in rows if r["insured"]), 2)
-    warranty = {"lifetime": 0, "active": 0, "expiring": 0, "expired": 0, "none": 0}
-    for r in rows:
-        warranty[r["warrantyStatus"]] += 1
-
-    # The attention list: one row per item that needs the household's eye, built
-    # from the same items the valuation above covers. Severity first, due date
-    # within a level, so the top of the list is the most urgent gap.
-    attention = [
-        {
-            "id": r["id"],
-            "name": r["name"],
-            "severity": r["severity"],
-            "reasons": r["reasons"],
-            "gap": r["gap"],
-            "due": iso(r["due"]),
-        }
-        for r in _attention_rows(items, now)
-    ]
-
-    def _by(attr_name):
-        agg = {}
-        for i in items:
-            objs = i.labels if attr_name == "labels" else (
-                [i.location] if i.location else [])
-            for o in objs:
-                if o is None:
-                    continue
-                b = agg.setdefault(o.id, {"name": o.name, "count": 0, "value": 0.0})
-                b["count"] += 1
-                b["value"] = round(b["value"] + _value(i), 2)
-        return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
-
-    # Per-field missing counts over the group-scoped rows, plus the items missing each.
-    missing = {f: {"count": 0, "items": []} for f in COMPLETENESS_FIELDS}
-    for r in rows:
-        for f in COMPLETENESS_FIELDS:
-            if not r["completeness"][f]:
-                missing[f]["count"] += 1
-                missing[f]["items"].append(r["id"])
-
-    return jsonify({
-        "generatedAt": iso(now),
-        "currency": group.currency,
-        "summary": {
-            "totalItems": len(rows),
-            "totalValue": total_value,
-            "insuredValue": insured_value,
-            "uninsuredValue": round(total_value - insured_value, 2),
-            "insuredCount": sum(1 for r in rows if r["insured"]),
-            "warranty": warranty,
-            "completeness": missing,
-            "attention": attention,
-        },
-        "byLocation": _by("location"),
-        "byLabel": _by("labels"),
-        "items": sorted(rows, key=lambda r: r["lineValue"], reverse=True),
-    })
+    return jsonify(_spec("inventory").build(db, group.id))
 
 
 @bp.get("/reports/inventory.csv")
 @login_required
 def inventory_report_csv():
-    now = utcnow()
-    rows = [_row(i, current_group().id, now) for i in _items(current_group().id)]
+    spec = _spec("inventory")
+    group = current_group()
+    payload = spec.build(db, group.id)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Name", "Location", "Labels", "Serial", "Purchased from",
-                "Purchase date", "Purchase price", "Quantity", "Line value",
-                "Insured", "Warranty"])
-    for r in sorted(rows, key=lambda r: r["lineValue"], reverse=True):
+    w.writerow(spec.csv_columns)
+    for r in payload["items"]:
         # Neutralize spreadsheet formula injection on the free-text cells (CWE-1236).
         w.writerow([_csv_safe(r["name"]), _csv_safe(r["location"]),
                     _csv_safe("; ".join(r["labels"])), _csv_safe(r["serialNumber"]),
