@@ -19,7 +19,7 @@ from ..extensions import db
 from ..models import Item
 from ..schemas.serializers import iso
 from ..schemas.serializers import num
-from ..timeutil import as_utc, utcnow
+from ..timeutil import as_utc, to_local, utcnow
 from ..services.csv_io import _csv_safe
 from ..services import money
 from ..services import vault
@@ -27,6 +27,14 @@ from ..services import vault
 bp = Blueprint("reports", __name__)
 
 _EXPIRING_SOON_DAYS = 60
+
+# Buckets for the report's top-level "expiring" section. `_EXPIRING_SOON_DAYS`
+# above drives the per-item warrantyStatus column and stays as it is; these are
+# the calendar windows for the needs-attention list: expired is strictly before
+# the local today, thisWeek today..today+7, thisMonth the rest of the 30-day
+# window.
+_EXPIRING_WEEK_DAYS = 7
+_EXPIRING_MONTH_DAYS = 30
 
 
 def _value(i) -> float:
@@ -44,6 +52,51 @@ def _warranty_status(i, now) -> str:
     if as_utc(i.warranty_expires) < now + timedelta(days=_EXPIRING_SOON_DAYS):
         return "expiring"
     return "active"
+
+
+def _due_bucket(due, today):
+    """Calendar bucket for a due date against the household's local today.
+
+    `due` is a stored datetime (a calendar date at UTC midnight); compare its
+    `.date()`, never the stored value shifted through a zone — the same
+    convention alerts.py uses. expired is strictly before today, thisWeek runs
+    through today+7, thisMonth through today+30; anything later is not due soon
+    enough to report (None).
+    """
+    day = due.date()
+    if day < today:
+        return "expired"
+    if day <= today + timedelta(days=_EXPIRING_WEEK_DAYS):
+        return "thisWeek"
+    if day <= today + timedelta(days=_EXPIRING_MONTH_DAYS):
+        return "thisMonth"
+    return None
+
+
+def _expiring_section(items, today):
+    """The needs-attention list: warranties about to lapse and checkouts about
+    to fall due, bucketed by urgency. Built from the items already loaded for
+    the rows, so group scoping, archived exclusion and vault visibility carry
+    over untouched. Lifetime warranties and items not actually checked out have
+    no due date to bucket."""
+    entries = []
+    for i in items:
+        dues = []
+        if i.warranty_expires and not i.lifetime_warranty:
+            dues.append(("warranty", i.warranty_expires))
+        if i.checked_out and i.checkout_due:
+            dues.append(("checkoutDue", i.checkout_due))
+        for kind, due in dues:
+            bucket = _due_bucket(due, today)
+            if bucket is None:
+                continue
+            entries.append({"id": i.id, "name": i.name, "kind": kind,
+                            "due": due.date().isoformat(), "bucket": bucket})
+    entries.sort(key=lambda e: e["due"])
+    counts = {"expired": 0, "thisWeek": 0, "thisMonth": 0}
+    for e in entries:
+        counts[e["bucket"]] += 1
+    return {"counts": counts, "items": entries}
 
 
 def _items(gid):
@@ -89,6 +142,8 @@ def inventory_report():
     for r in rows:
         warranty[r["warrantyStatus"]] += 1
 
+    expiring = _expiring_section(items, to_local(now).date())
+
     def _by(attr_name):
         agg = {}
         for i in items:
@@ -115,6 +170,7 @@ def inventory_report():
         },
         "byLocation": _by("location"),
         "byLabel": _by("labels"),
+        "expiring": expiring,
         "items": sorted(rows, key=lambda r: r["lineValue"], reverse=True),
     })
 

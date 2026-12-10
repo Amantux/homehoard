@@ -33,4 +33,9 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
+  // Vitest reads this too; it keeps the production build untouched. See the
+  // file for why the localStorage shim is needed.
+  test: {
+    setupFiles: ['./vitest.setup.js'],
+  },
 })
