@@ -79,7 +79,8 @@ def delete_notifier(notifier_id):
 @login_required
 def dispatch_alerts():
     """Send the current alert digest (overdue lends, warranties expiring soon,
-    overdue maintenance) to the group's active notifiers.
+    overdue maintenance, maintenance due within 30 days) to the group's active
+    notifiers.
 
     The add-on has no scheduler, so this is meant to be called by a Home
     Assistant automation on a schedule (e.g. daily). By default it sends nothing

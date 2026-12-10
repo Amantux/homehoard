@@ -1,6 +1,7 @@
 """The household alert digest — overdue lends, warranties expiring soon, overdue
-maintenance. One definition, consumed by the HA summary sensor and the notifier
-dispatch so the two never disagree about what counts as an alert.
+maintenance, maintenance due soon. One definition, consumed by the HA summary
+sensor and the notifier dispatch so the two never disagree about what counts
+as an alert.
 """
 from datetime import timedelta
 
@@ -13,6 +14,9 @@ from ..timeutil import as_utc, to_local, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
+# Maintenance scheduled within this window is "due soon". Same window as the
+# /ha/summary maintenance.upcoming30 count, so the two surfaces agree.
+MAINTENANCE_DUE_SOON_DAYS = 30
 
 
 def active_warranty_items(group_id):
@@ -48,10 +52,15 @@ def open_maintenance(group_id):
 
 
 def alert_digest(group_id, now=None):
-    """Structured digest plus a plain-text summary for a notification body.
+    """Structured digest plus a plain-text summary for a notification body:
+    overdue checkouts, consumables running low, warranties expiring within
+    WARRANTY_SOON_DAYS, overdue maintenance, and maintenance scheduled within
+    MAINTENANCE_DUE_SOON_DAYS.
 
     `now` is injectable for testing. `isEmpty` is True when nothing needs
-    attention, so a caller can skip sending a "nothing to report" message."""
+    attention — maintenance merely due soon still counts as news, so the
+    digest is not silent (and dispatch does not skip the send) when only
+    maintenance is coming due."""
     now = as_utc(now) or utcnow()
     # Warranty/maintenance/checkout-due dates are calendar dates (stored as UTC midnight), so
     # they compare by .date() against the household's local "today" — the day
@@ -67,8 +76,14 @@ def alert_digest(group_id, now=None):
         i for i in active_warranty_items(group_id)
         if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_SOON_DAYS)
     ]
-    maintenance_overdue = [
-        m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
+    # One query, two disjoint windows: overdue is < today, due-soon starts at
+    # today, so an entry can never land in both sections.
+    maint = open_maintenance(group_id)
+    maintenance_overdue = [m for m in maint if m.scheduled_date.date() < today]
+    maintenance_due_soon = [
+        m for m in maint
+        if today <= m.scheduled_date.date()
+        <= today + timedelta(days=MAINTENANCE_DUE_SOON_DAYS)
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default
@@ -112,12 +127,21 @@ def alert_digest(group_id, now=None):
             for m in sorted(maintenance_overdue, key=lambda x: x.scheduled_date)[:10])
         lines.append(f"Maintenance overdue ({len(maintenance_overdue)}): {names}."
                      + _link("/maintenance"))
+    if maintenance_due_soon:
+        names = ", ".join(
+            f"{m.name}" + (f" [{m.item.name}]" if m.item else "")
+            for m in sorted(maintenance_due_soon, key=lambda x: x.scheduled_date)[:10])
+        lines.append(
+            f"Maintenance due within {MAINTENANCE_DUE_SOON_DAYS} days "
+            f"({len(maintenance_due_soon)}): {names}."
+            + _link("/maintenance"))
 
     counts = {
         "restock": len(low),
         "overdueCheckouts": len(overdue_checkouts),
         "warrantyExpiringSoon": len(warranty_soon),
         "maintenanceOverdue": len(maintenance_overdue),
+        "maintenanceDueSoon": len(maintenance_due_soon),
     }
     return {
         "counts": counts,
@@ -131,6 +155,11 @@ def alert_digest(group_id, now=None):
             {"id": m.id, "name": m.name, "itemId": m.item_id,
              "scheduled": m.scheduled_date.date().isoformat()}
             for m in sorted(maintenance_overdue, key=lambda x: x.scheduled_date)],
+        "maintenanceDueSoon": [
+            {"id": m.id, "name": m.name, "itemId": m.item_id,
+             "itemName": m.item.name if m.item else None,
+             "scheduled": m.scheduled_date.date().isoformat()}
+            for m in sorted(maintenance_due_soon, key=lambda x: x.scheduled_date)],
         "isEmpty": not any(counts.values()),
         "text": "\n".join(lines) if lines else "No HomeHoard alerts.",
     }

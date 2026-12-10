@@ -240,7 +240,7 @@ def digest_payload(db, group_id) -> dict:
     """The attention digest report: what needs attention right now, for one group.
 
     The digest itself — overdue lends, warranties expiring soon, overdue
-    maintenance, consumables running low — is owned by
+    maintenance, maintenance due soon, consumables running low — is owned by
     :func:`app.services.alerts.alert_digest` and already consumed by the notifier
     dispatch and the HA summary sensor, so this report cannot disagree with them.
     The builder adds the report envelope (``generatedAt`` / ``currency``) and
@@ -257,6 +257,7 @@ def digest_payload(db, group_id) -> dict:
         "overdueCheckouts": digest["overdueCheckouts"],
         "warrantyExpiringSoon": digest["warrantyExpiringSoon"],
         "maintenanceOverdue": digest["maintenanceOverdue"],
+        "maintenanceDueSoon": digest["maintenanceDueSoon"],
         "text": digest["text"],
     }
 
