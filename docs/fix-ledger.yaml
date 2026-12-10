@@ -1,0 +1,90 @@
+# HomeHoard — fix-PR ledger
+# =========================
+#
+# Why this file exists. The review pipeline used to regenerate "Fix PR #N of
+# idea M" stub ideas forever, because a dead fix attempt left no trace: at one
+# point 19 of the 31 newest ideas were fix stubs and 8 were exact duplicates
+# (PR #105 / idea 27 had three identical fix ideas; PR #104 / idea 23 had
+# three), every one closed while its feature PR still sat open. This ledger is
+# the single durable record of fix attempts: at most two attempts per
+# (idea, pr) key, then escalation to the owner. Undo: deleting this file
+# returns the loop to the old churning behavior; nothing else references it.
+#
+# This file is the repo-side contract that any ideation/review worker follows
+# when spawning or re-spawning a "Fix PR #N of idea M" idea. It binds every
+# worker and every review. State the rules below plainly; do not reinterpret
+# them.
+#
+# Key. One ledger entry per fix key `(idea, pr)` — the parent idea id and the
+# target PR number the fix targets.
+#
+# Rule 1 — dedup on spawn. Before creating a "Fix PR #N of idea M" idea, read
+# this ledger.
+#   * If the key already exists: do NOT create a new idea. Instead increment
+#     that entry's `attempts` and record why the attempt died in
+#     `last_failure`.
+#   * If the key does not exist: append an entry following the template below
+#     with `attempts: 1` and `status: open`.
+#
+# Rule 2 — two-attempt budget. An entry that reaches `attempts: 2` without the
+# target PR being updated with the fix or the fix being merged flips to
+# `status: stalled` with a non-empty `last_failure` naming why the attempt
+# died, and the parent idea is surfaced to the owner with the top unresolved
+# finding and the reason each attempt died. The owner then accepts the PR
+# as-is, rewrites the idea, or closes it. No third regeneration, ever; no
+# silent closes.
+#
+# Rule 3 — dedup within a review. Before spawning fix ideas from a review,
+# cluster the review's findings by evidence path + claim text: one root
+# problem gets exactly one fix idea and one ledger entry. Worked example from
+# this repo's history: review 140's findings 1200 and 1202 are the same issue
+# — `MAINTENANCE_DUE_SOON_DAYS` duplicating ha.py's 30-day literal — reported
+# by two personas; that is one fix, not two competing ones.
+#
+# Status transitions. `open` -> `merged` when the target PR is updated with
+# the fix or the fix PR merges; `open` -> `stalled` when the two-attempt
+# budget is exhausted.
+#
+# Pre-ledger stubs. Fix stubs spawned before this ledger existed are not
+# backfilled. If a key you are about to spawn already has two or more
+# pre-ledger duplicate stubs, record the entry directly as `status: stalled`
+# (`attempts:` = number of dead stubs, `last_failure:` e.g. '3 pre-ledger fix
+# stubs closed without merge') and surface it to the owner instead of spawning
+# another stub.
+#
+# Format (strict, machine-readable). The data section at the bottom of this
+# file uses only:
+#   * a top-level `schema_version: 1`
+#   * a `fixes` list of entries
+# Each entry has exactly these keys:
+#   `idea`          int — the parent idea id
+#   `pr`            int — the target PR number the fix targets
+#   `fingerprint`   non-empty string — the finding's evidence path + claim text
+#   `attempts`      int >= 1 — fix attempts recorded for this key
+#   `status`        `open` | `merged` | `stalled`
+#   `last_failure`  string, or `null`; must be a non-empty string when
+#                   `status: stalled`
+# Single-line scalar values only — no nesting, anchors, flow `{}`/`[]`, or
+# block scalars (the empty-list sentinel `fixes: []` in the data section is
+# the one exception, and only while the ledger is empty). If a value contains
+# ": " inside it, wrap that value in single quotes. After editing the file,
+# validate with:  python3 tools/check_fix_ledger.py
+# (that checker is added in the follow-up card; until then keep the data
+# section minimal and strictly inside this subset.)
+#
+# Entry template — the exact shape of one entry, shown commented out. Append
+# entries like this as list items under the `fixes:` key, with the keys in
+# this order:
+#
+#   - idea: 123
+#     pr: 456
+#     fingerprint: path/to/evidence.py|one-line claim text of the finding
+#     attempts: 1
+#     status: open
+#     last_failure: null
+
+# Data section — recorded fix attempts. Empty on purpose: recording starts at
+# the first spawn after this file lands. Do not backfill historical stubs.
+
+schema_version: 1
+fixes: []
