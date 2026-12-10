@@ -38,6 +38,9 @@ class Group(IDMixin, TimestampMixin, db.Model):
     jobs = relationship("Job", back_populates="group", cascade="all, delete-orphan")
     ai_suggestions = relationship(
         "AiSuggestion", back_populates="group", cascade="all, delete-orphan")
+    # One row per group (group_id is the pk): the digest dispatch state.
+    dispatch_state = relationship(
+        "DispatchState", back_populates="group", cascade="all, delete-orphan")
 
 
 class GroupInvitation(IDMixin, TimestampMixin, db.Model):
