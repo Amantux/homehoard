@@ -33,9 +33,9 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
-  // Vitest reads this too; it keeps the production build untouched. See the
-  // file for why the localStorage shim is needed.
+  // One storage global for every suite — happy-dom does not expose `localStorage`
+  // on its own, and views/stores read it as a plain global.
   test: {
-    setupFiles: ['./vitest.setup.js'],
+    setupFiles: ['./src/test/setup.js'],
   },
 })
