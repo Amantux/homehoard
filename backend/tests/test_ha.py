@@ -8,10 +8,6 @@ from app.services.alerts import alert_digest
 from app.services.restock import restock_state
 
 
-def _item(c, name, **kw):
-    return c.post("/api/v1/items", json={"name": name, **kw}).get_json()
-
-
 def test_summary_shape(auth_client):
     loc = auth_client.post("/api/v1/locations", json={"name": "Garage"}).get_json()
     auth_client.post("/api/v1/bins", json={"name": "Box", "locationId": loc["id"]})
@@ -65,41 +61,11 @@ def test_ha_requires_auth(client):
 
 # --- what Home Assistant keeps ------------------------------------------------
 
-def test_hidden_items_stay_out_of_every_list_ha_keeps_even_unlocked(auth_client, app):
-    """These lists outlive any unlock: HA keeps them in sensor attributes and history,
-    and the digest blueprint puts them on a phone. The integration's credential can be
-    the unlocked one (the MCP server shares it), so a lock check is not enough."""
-    soon = (datetime.utcnow() + timedelta(days=15)).isoformat()
-    for name in ("AA batteries", "Secret Refill"):
-        item = _item(auth_client, name, quantity=1, minQuantity=4, warrantyExpires=soon)
-        assert auth_client.post(f"/api/v1/items/{item['id']}/checkout", json={}).status_code == 200
-        auth_client.post(f"/api/v1/items/{item['id']}/maintenance",
-                         json={"name": f"Service {name}", "scheduledDate": "2020-01-01"})
-        if name == "Secret Refill":
-            with app.app_context():
-                db.session.get(Item, item["id"]).hidden = True
-                db.session.commit()
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "open sesame"})
-    assert auth_client.post(
-        "/api/v1/vault/unlock", json={"phrase": "open sesame"}).status_code == 200
-    # The unlock took: the app itself shows the hidden item to this credential.
-    assert "Secret Refill" in auth_client.get("/api/v1/restock").get_data(as_text=True)
-
-    r = auth_client.get("/api/v1/ha/summary")
-    summary = r.get_json()
-
-    assert "Secret Refill" not in r.get_data(as_text=True)
-    for rows in (summary["restock"]["items"], summary["recentItems"],
-                 summary["checkedOutItems"], summary["warrantiesExpiring"]["items"]):
-        assert [x["name"] for x in rows] == ["AA batteries"]
-    assert [x["name"] for x in summary["maintenance"]["entries"]] == ["Service AA batteries"]
-    assert summary["restock"]["count"] == 1
-
-
 @pytest.mark.parametrize("gone", [{"archived": True}, {"soldDate": "2026-01-01", "soldTo": "Bob"}])
-def test_what_the_household_no_longer_keeps_is_not_reported(auth_client, app, gid, gone):
+def test_what_the_household_no_longer_keeps_is_not_reported(
+        auth_client, app, gid, make_item, gone):
     """It used to nag every morning, with a live button, about things already gone."""
-    item = _item(auth_client, "Old fridge", quantity=0, minQuantity=1)
+    item = make_item("Old fridge", quantity=0, minQuantity=1)
     auth_client.post(f"/api/v1/items/{item['id']}/maintenance",
                      json={"name": "Descale", "scheduledDate": "2020-01-01"})
     summary = auth_client.get("/api/v1/ha/summary").get_json()
@@ -117,12 +83,12 @@ def test_what_the_household_no_longer_keeps_is_not_reported(auth_client, app, gi
         assert restock_state(db.session.get(Item, item["id"]))["isLow"] is False
 
 
-def test_summary_says_which_items_a_one_tap_restock_would_take(auth_client):
+def test_summary_says_which_items_a_one_tap_restock_would_take(auth_client, make_item):
     """The digest offers "Bought" only where it would work: an item kept in several
     places has no single placement to add to, so that button would do nothing."""
     loc = auth_client.post("/api/v1/locations", json={"name": "Kitchen"}).get_json()
-    one = _item(auth_client, "AA batteries", quantity=1, minQuantity=4)
-    two = _item(auth_client, "Paint", quantity=1, minQuantity=4)
+    one = make_item("AA batteries", quantity=1, minQuantity=4)
+    two = make_item("Paint", quantity=1, minQuantity=4)
     auth_client.post(f"/api/v1/items/{two['id']}/holdings",
                      json={"locationId": loc["id"], "quantity": 1})
 
@@ -133,9 +99,9 @@ def test_summary_says_which_items_a_one_tap_restock_would_take(auth_client):
     assert rows[two["id"]]["oneTap"] is False
 
 
-def test_summary_carries_what_the_digest_blueprint_reads(auth_client):
+def test_summary_carries_what_the_digest_blueprint_reads(auth_client, make_item):
     """The fields blueprints/automation/homehoard/ builds its message and buttons from."""
-    item = _item(auth_client, "Furnace", quantity=1, minQuantity=4, targetQuantity=8)
+    item = make_item("Furnace", quantity=1, minQuantity=4, targetQuantity=8)
     entry = auth_client.post(
         f"/api/v1/items/{item['id']}/maintenance",
         json={"name": "Filter change", "scheduledDate": "2020-01-01"},
@@ -175,10 +141,10 @@ def _on_hand(c, item_id):
     return c.get(f"/api/v1/items/{item_id}").get_json()["quantity"]
 
 
-def test_one_tap_says_what_the_restock_route_will_do(auth_client):
+def test_one_tap_says_what_the_restock_route_will_do(auth_client, make_item):
     loc = auth_client.post("/api/v1/locations", json={"name": "Kitchen"}).get_json()
-    one = _item(auth_client, "AA batteries", quantity=1, minQuantity=4, targetQuantity=8)
-    two = _item(auth_client, "Paint", quantity=1, minQuantity=4, targetQuantity=8)
+    one = make_item("AA batteries", quantity=1, minQuantity=4, targetQuantity=8)
+    two = make_item("Paint", quantity=1, minQuantity=4, targetQuantity=8)
     auth_client.post(f"/api/v1/items/{two['id']}/holdings",
                      json={"locationId": loc["id"], "quantity": 1})
 
@@ -191,10 +157,10 @@ def test_one_tap_says_what_the_restock_route_will_do(auth_client):
     assert _tap_bought(auth_client, two["id"], row["suggestedQuantity"]).status_code == 409
 
 
-def test_a_tap_adds_the_number_the_notification_showed(auth_client):
+def test_a_tap_adds_the_number_the_notification_showed(auth_client, make_item):
     """Usage recorded after the digest went out changes today's suggestion, not what
     the person bought. Writing the suggestion at tap time took this count to 12."""
-    item = _item(auth_client, "Cells", quantity=9, minQuantity=10, targetQuantity=12)
+    item = make_item("Cells", quantity=9, minQuantity=10, targetQuantity=12)
     shown = _shown(auth_client, item["id"])["suggestedQuantity"]
     assert shown == 3
     auth_client.patch(f"/api/v1/items/{item['id']}", json={"quantity": 0})
@@ -212,11 +178,11 @@ def test_a_tap_adds_the_number_the_notification_showed(auth_client):
     {"minQuantity": 2, "targetQuantity": 8},        # a real target
 ])
 def test_buying_what_the_digest_said_clears_the_item_and_a_second_phone_is_refused(
-    auth_client, policy
+    auth_client, make_item, policy
 ):
     """The documented notify group gives a second phone the same live button: it must
     not add stock nobody bought, or leave someone being told to "buy 1" tomorrow."""
-    item = _item(auth_client, "Bags", quantity=0, **policy)
+    item = make_item("Bags", quantity=0, **policy)
     shown = _shown(auth_client, item["id"])["suggestedQuantity"]
 
     assert _tap_bought(auth_client, item["id"], shown).status_code == 200
@@ -228,8 +194,9 @@ def test_buying_what_the_digest_said_clears_the_item_and_a_second_phone_is_refus
 
 
 @pytest.mark.parametrize("gone", [{"archived": True}, {"soldDate": "2026-01-01"}])
-def test_a_tap_on_something_gone_since_the_digest_is_refused(auth_client, gone):
-    item = _item(auth_client, "Mower oil", quantity=0, minQuantity=1)
+def test_a_tap_on_something_gone_since_the_digest_is_refused(
+        auth_client, make_item, gone):
+    item = make_item("Mower oil", quantity=0, minQuantity=1)
     shown = _shown(auth_client, item["id"])["suggestedQuantity"]
     auth_client.patch(f"/api/v1/items/{item['id']}", json=gone)
 

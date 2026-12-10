@@ -48,6 +48,57 @@ def test_alert_digest_is_empty_with_nothing_due(auth_client, app):
     assert digest["isEmpty"] is True and digest["counts"]["overdueCheckouts"] == 0
 
 
+def test_alert_digest_pins_the_rule_boundaries(auth_client, app):
+    """The date semantics, at the edges: the warranty window is inclusive —
+    expiring today or +30 days in counts, +31 does not; a checkout due today
+    and a maintenance entry scheduled today are due today, NOT overdue."""
+    now = datetime(2026, 8, 8, 12, 0, 0)
+    midnight = datetime(2026, 8, 8)  # the local "today", stored UI-style
+    with app.app_context():
+        gid = db.session.query(Group).first().id
+        db.session.add_all([
+            Item(name="Warranty today", group_id=gid, warranty_expires=midnight),
+            Item(name="Warranty +30", group_id=gid,
+                 warranty_expires=midnight + timedelta(days=30)),
+            Item(name="Warranty +31", group_id=gid,
+                 warranty_expires=midnight + timedelta(days=31)),
+        ])
+        drill = Item(name="Drill", group_id=gid, checked_out=True,
+                     checkout_due=midnight)
+        db.session.add(drill)
+        db.session.flush()
+        db.session.add(MaintenanceEntry(name="Filter change", item_id=drill.id,
+                                        scheduled_date=midnight))
+        db.session.commit()
+        digest = alert_digest(gid, now=now)
+
+    assert [w["name"] for w in digest["warrantyExpiringSoon"]] == [
+        "Warranty today", "Warranty +30"]
+    assert digest["counts"]["warrantyExpiringSoon"] == 2
+    # due today is not overdue — on either rule
+    assert digest["counts"]["overdueCheckouts"] == 0
+    assert digest["counts"]["maintenanceOverdue"] == 0
+
+
+def test_attention_rule_table_declares_every_rule_once():
+    """The four attention rules are data, declared once: every surface reads
+    windows, caps and visibility from this table instead of re-declaring them.
+    never-hidden is the security invariant — notification text outlives the
+    sender's session."""
+    from app.services.alerts import ATTENTION_RULES, WARRANTY_SOON_DAYS
+
+    rules = {r.key: r for r in ATTENTION_RULES}
+    assert set(rules) == {"overdueCheckouts", "restock",
+                          "warrantyExpiringSoon", "maintenanceOverdue"}
+    assert all(r.visibility == "never_hidden" for r in rules.values())
+    # the one window declaration, referenced — not repeated
+    assert rules["warrantyExpiringSoon"].window_days == WARRANTY_SOON_DAYS
+    assert all(r.cap == 10 for r in rules.values())
+    # the longer windows /ha/summary extends with, declared on the same rule
+    assert rules["warrantyExpiringSoon"].extended_window_days == 90
+    assert rules["maintenanceOverdue"].extended_window_days == 30
+
+
 # ---- SSRF guard at send time (mutation-checkable) --------------------------
 
 def test_send_refuses_internal_urls_and_never_calls_the_sender():

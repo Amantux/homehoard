@@ -16,14 +16,29 @@ from ..models import Item, Bin, Label, Location
 from ..auth import login_required, current_group
 from .lookup import item_where
 from ..services import money
-# Shared with the notifier dispatch so the summary sensor and notifications
-# never disagree about what counts as an alert.
-from ..services.alerts import active_warranty_items as _active_warranty_items
-from ..services.alerts import open_maintenance as _open_maintenance
+# The four attention rules — canonical rows, windows, the overdue flag — are
+# declared once in alerts.py and shared with the notifier dispatch, so the
+# summary sensor and notifications never disagree about what counts as an
+# alert. (calendar() still renders the raw warranty/maintenance queries.)
+from ..services.alerts import (
+    ATTENTION_RULES,
+    active_warranty_items as _active_warranty_items,
+    in_window,
+    local_today,
+    open_maintenance as _open_maintenance,
+)
 from ..services import vault
-from ..timeutil import as_utc, to_local, utcnow
+from ..timeutil import as_utc, utcnow
 
 bp = Blueprint("ha", __name__)
+
+# The attention rules by key — the same table alert_digest loops over, so
+# /ha/summary reads each rule's rows and window instead of re-declaring them.
+_RULES = {rule.key: rule for rule in ATTENTION_RULES}
+
+# How many restock suggestions the Overview cards list. The rule's `cap` is
+# the digest's text-line cap; this is the summary's own list cap.
+_RESTOCK_ITEMS_CAP = 20
 
 
 def _parse(value):
@@ -42,9 +57,10 @@ def _parse(value):
 def summary():
     gid = current_group().id
     now = utcnow()
-    # Calendar dates (warranty, maintenance) compare by .date() against the
-    # household's local day; checkout_due is a calendar date too.
-    today = to_local(now).date()
+    # The household's local calendar day — the same "today" the digest's rules
+    # compare against (alerts.local_today), so the two surfaces never disagree
+    # about what is expiring, due or overdue.
+    today = local_today(now)
     # Aggregates and short lists in SQL: the summary never loads every item.
     def items():
         return vault.visible(db.session.query(Item).filter(Item.group_id == gid))
@@ -59,13 +75,28 @@ def summary():
     insured_value = money.total((p, q) for p, q, ins in priced if ins)
     item_count = len(priced)
 
-    warranty_items = _active_warranty_items(gid)
-    exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
-    exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=90)]
+    # The attention rules, read from the shared table: rows_fn returns the
+    # canonical never-hidden rows (the superset every surface projects from),
+    # and the rule carries the window and the overdue flag, so these counts
+    # equal the digest's by construction.
+    checkout_rows = _RULES["overdueCheckouts"].rows_fn(gid, today)
+    restock = _RULES["restock"].rows_fn(gid, today)
 
-    maint = _open_maintenance(gid)
-    overdue = [m for m in maint if m.scheduled_date.date() < today]
-    upcoming_30 = [m for m in maint if today <= m.scheduled_date.date() <= today + timedelta(days=30)]
+    warranty = _RULES["warrantyExpiringSoon"]
+    warranty_rows = warranty.rows_fn(gid, today)
+    exp_30 = [r for r in warranty_rows
+              if in_window(today, r["warranty_expires"].date(),
+                           warranty.window_days)]
+    exp_90 = [r for r in warranty_rows
+              if in_window(today, r["warranty_expires"].date(),
+                           warranty.extended_window_days)]
+
+    maintenance = _RULES["maintenanceOverdue"]
+    maint_rows = maintenance.rows_fn(gid, today)
+    overdue = len(maintenance.select_fn(maint_rows, today))
+    upcoming_30 = len([r for r in maint_rows
+                       if in_window(today, r["scheduled"].date(),
+                                    maintenance.extended_window_days)])
 
     # Overview lists — power the Home Assistant "Overview" dashboard cards.
     # never_hidden, NOT items(): these names land in HA's sensor attributes and the
@@ -73,7 +104,6 @@ def summary():
     # integration token).
     named = vault.never_hidden(db.session.query(Item).filter(Item.group_id == gid))
     recent_items = named.order_by(Item.created_at.desc()).limit(6).all()
-    checked_out_items = named.filter(Item.checked_out.is_(True)).all()
     locations = (
         db.session.query(Location)
         .filter_by(group_id=gid)
@@ -81,11 +111,12 @@ def summary():
         .all()
     )
 
-    from ..services.restock import in_several_places, restock_suggestions
-    # include_hidden=False, NOT the default, for the same reason as the lists above;
-    # and the digest blueprint puts this feed on a phone.
-    restock = restock_suggestions(gid, include_hidden=False)
-    restock_shown = restock[:20]
+    from ..services.restock import in_several_places
+    # oneTap: POST /restock/<id>/restocked will take it, so a "Bought it"
+    # button is worth offering — except where the item sits in several places
+    # and there is no single placement to add to. SQL-side and
+    # summary-specific; the rule's rows are the never-hidden feed itself.
+    restock_shown = restock[:_RESTOCK_ITEMS_CAP]
     several = in_several_places([r["id"] for r in restock_shown])
 
     return jsonify(
@@ -97,8 +128,6 @@ def summary():
             # from here, can be lower than that page's.
             "restock": {
                 "count": len(restock),
-                # oneTap: POST /restock/<id>/restocked will take it, so a
-                # "Bought it" button is worth offering.
                 "items": [{"id": r["id"], "name": r["name"],
                            "onHand": r["onHand"],
                            "suggestedQuantity": r["suggestedQuantity"],
@@ -114,11 +143,9 @@ def summary():
                 for i in recent_items
             ],
             "checkedOutItems": [
-                {
-                    "id": i.id, "name": i.name, "to": i.checked_out_to,
-                    "overdue": bool(i.checkout_due and i.checkout_due.date() < today),
-                }
-                for i in checked_out_items
+                {"id": r["id"], "name": r["name"], "to": r["to"],
+                 "overdue": r["overdue"]}
+                for r in checkout_rows
             ],
             "locations": [
                 {
@@ -137,28 +164,26 @@ def summary():
                 "withWarranty": items().filter(or_(
                     Item.lifetime_warranty.is_(True), Item.warranty_expires.isnot(None)
                 )).count(),
-                "checkedOut": len(checked_out_items),
+                "checkedOut": len(checkout_rows),
             },
             "warrantiesExpiring": {
                 "days30": len(exp_30),
                 "days90": len(exp_90),
-                "items": [
-                    {"id": i.id, "name": i.name,
-                     "expires": i.warranty_expires.date().isoformat()}
-                    for i in sorted(exp_90, key=lambda x: x.warranty_expires)
-                ],
+                # Rows arrive soonest-first in the rule's order; project_fn
+                # renders exactly this item shape.
+                "items": [warranty.project_fn(r) for r in exp_90],
             },
             "maintenance": {
-                "overdue": len(overdue),
-                "upcoming30": len(upcoming_30),
+                "overdue": overdue,
+                "upcoming30": upcoming_30,
                 "entries": [
                     {
-                        "id": m.id, "name": m.name, "itemId": m.item_id,
-                        "itemName": m.item.name if m.item else None,
-                        "scheduled": m.scheduled_date.date().isoformat(),
-                        "overdue": m.scheduled_date.date() < today,
+                        "id": r["id"], "name": r["name"], "itemId": r["item_id"],
+                        "itemName": r["item_name"],
+                        "scheduled": r["scheduled"].date().isoformat(),
+                        "overdue": r["overdue"],
                     }
-                    for m in sorted(maint, key=lambda x: x.scheduled_date)
+                    for r in maint_rows
                 ],
             },
         }
