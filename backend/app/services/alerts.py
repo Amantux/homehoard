@@ -14,6 +14,10 @@ from ..timeutil import as_utc, to_local, utcnow
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
 
+# Checkouts due back within this window (inclusive of today and day N) are
+# "due soon": nudge the borrower or extend the date before it goes overdue.
+CHECKOUT_DUE_SOON_DAYS = 3
+
 
 def active_warranty_items(group_id):
     """Items with a future warranty expiry (excludes lifetime + sold)."""
@@ -57,11 +61,22 @@ def alert_digest(group_id, now=None):
     # they compare by .date() against the household's local "today" — the day
     # rolls over at local midnight, not UTC's. Never shift the stored value.
     today = to_local(now).date()
-    items = db.session.query(Item).filter_by(group_id=group_id).all()
+    # never_hidden, like every other item source here: a notification outlives
+    # the session, so a hidden item's NAME must never reach one — even when the
+    # sending session happens to be vault-unlocked (see vault.never_hidden).
+    items = vault.never_hidden(db.session.query(Item)).filter_by(group_id=group_id).all()
 
     overdue_checkouts = [
         i for i in items
         if i.checked_out and i.checkout_due and i.checkout_due.date() < today
+    ]
+    # Disjoint from overdue_checkouts by construction: overdue is strictly
+    # before today, this window starts at today (inclusive) — an item is never
+    # in both sections.
+    checkout_due_soon = [
+        i for i in items
+        if i.checked_out and i.checkout_due
+        and today <= i.checkout_due.date() <= today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
     ]
     warranty_soon = [
         i for i in active_warranty_items(group_id)
@@ -95,6 +110,13 @@ def alert_digest(group_id, now=None):
             for i in overdue_checkouts[:10])
         lines.append(f"Overdue for return ({len(overdue_checkouts)}): {names}."
                      + _link("/checkouts"))
+    if checkout_due_soon:
+        names = ", ".join(
+            f"{i.name}" + (f" (to {i.checked_out_to})" if i.checked_out_to else "")
+            for i in sorted(checkout_due_soon, key=lambda x: x.checkout_due)[:10])
+        lines.append(
+            f"Due back within {CHECKOUT_DUE_SOON_DAYS} days ({len(checkout_due_soon)}): {names}."
+            + _link("/checkouts"))
     if low:
         names = ", ".join(f"{r['name']} (buy {r['suggestedQuantity']:g})"
                           for r in low[:10])
@@ -116,6 +138,7 @@ def alert_digest(group_id, now=None):
     counts = {
         "restock": len(low),
         "overdueCheckouts": len(overdue_checkouts),
+        "checkoutDueSoon": len(checkout_due_soon),
         "warrantyExpiringSoon": len(warranty_soon),
         "maintenanceOverdue": len(maintenance_overdue),
     }
@@ -123,6 +146,13 @@ def alert_digest(group_id, now=None):
         "counts": counts,
         "overdueCheckouts": [{"id": i.id, "name": i.name,
                               "to": i.checked_out_to} for i in overdue_checkouts],
+        # Sorted by due date, capped at 10 like the text line (the sibling
+        # arrays are uncapped; this cap is intentional — the notification
+        # names at most 10 and the array mirrors it).
+        "checkoutDueSoon": [
+            {"id": i.id, "name": i.name, "to": i.checked_out_to,
+             "due": i.checkout_due.date().isoformat()}
+            for i in sorted(checkout_due_soon, key=lambda x: x.checkout_due)[:10]],
         "warrantyExpiringSoon": [
             {"id": i.id, "name": i.name,
              "expires": i.warranty_expires.date().isoformat()}
