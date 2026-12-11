@@ -129,7 +129,7 @@ def test_digest_is_scoped_to_the_callers_group(client, auth_client, app):
     """No other household's rows leak into this group's delta."""
     today = to_local(utcnow()).date()
     mine = _item(auth_client, "Mine")
-    other = client.post(
+    client.post(
         "/api/v1/users/register",
         json={"email": "other@easyinventory.com", "password": "pw123456", "name": "O",
               "groupName": "Other"},

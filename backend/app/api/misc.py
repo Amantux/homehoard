@@ -15,7 +15,7 @@ from ..extensions import db, limiter
 from ..models import CheckoutEntry, Group, Item, MaintenanceEntry
 from ..services import alerts, vault
 from ..services.csv_io import export_items, import_items
-from ..timeutil import as_utc, iso_utc, to_local, utcnow
+from ..timeutil import as_utc, iso_utc, utcnow
 from ._validation import json_body
 
 bp = Blueprint("misc", __name__)
