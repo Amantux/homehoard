@@ -16,7 +16,7 @@ import pytest
 from app import create_app
 from app.config import Config
 from app.extensions import db
-from app.models import Item, MaintenanceEntry
+from app.models import Group, Item, MaintenanceEntry
 from conftest import HOUSEHOLD_TZ, local_boundaries
 
 
@@ -114,10 +114,11 @@ def test_warranty_soon_status_flips_exactly_at_the_local_midnight(clock_boundari
     midnight) and classifies against the household's local day: once the local
     day passes the expiry day the status is `expired`; inside the soon-window it
     is `expiring`; beyond it, `active`."""
-    from app.api.reports import _warranty_status
+    from app.api.reports_registry import _warranty_status
 
     for now_utc, local_date, label in clock_boundaries:
         with app.app_context():
+            group = db.session.get(Group, gid)
             expiring_soon = Item(name="Kettle", group_id=gid, lifetime_warranty=False,
                                  warranty_expires=_midnight(local_date + timedelta(days=30)))
             expired = Item(name="Drill", group_id=gid, lifetime_warranty=False,
@@ -126,7 +127,7 @@ def test_warranty_soon_status_flips_exactly_at_the_local_midnight(clock_boundari
                        warranty_expires=_midnight(local_date + timedelta(days=90)))
             db.session.add_all([expiring_soon, expired, far])
             db.session.flush()
-            statuses = {i.name: _warranty_status(i, now_utc)
+            statuses = {i.name: _warranty_status(i, group, now_utc)
                         for i in (expiring_soon, expired, far)}
             db.session.commit()
 
@@ -166,7 +167,7 @@ def test_completeness_stale_date_rule_flips_at_each_boundary(
     stale-date rule: an expiry is a calendar date stored at UTC midnight,
     compared against the household's LOCAL today, so the active -> expiring -> expired
     ladder flips exactly at the local-midnight boundaries the fixture sweeps."""
-    import app.api.reports as reports
+    import app.api.reports_registry as reports
 
     for now_utc, local_date, label in clock_boundaries:
         monkeypatch.setattr(reports, "utcnow", lambda: now_utc)
