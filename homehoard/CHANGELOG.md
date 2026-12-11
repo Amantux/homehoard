@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Your Dashboard now shows what changed since your last visit.** A strip above
+  the stat tiles reports new items, items checked back in, warranties expiring
+  within 7 days and maintenance completed since you last opened the app, and
+  each segment links to the page where you act on it; a quiet day says there were
+  no changes. The counts come from one read-only `/changes` delta scoped to your
+  household, and it never stores anything server-side.
+
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
   inventory valuation & insurance summary, an attention digest of what needs a
