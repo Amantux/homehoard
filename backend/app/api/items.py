@@ -519,7 +519,7 @@ def restock_restocked(item_id):
     `previousOnHand`: the values the UI's Undo needs, exact rather than recomputed
     from floats on the client.
     """
-    from ..services.restock import restock_state
+    from ..services.restock import restock_state, set_shopping_checked
     from ..utils_validation import to_quantity
 
     # One purchase at a time per item, each judged on what the last one left, so
@@ -564,6 +564,10 @@ def restock_restocked(item_id):
     holding.quantity = total
     resync_item(item)
     db.session.commit()
+    # The purchase clears the item's shopping-list tick: it is off the list now,
+    # and a stale tick must not wait for the next time it runs low. Undo of the
+    # purchase does NOT restore it — the tick is a shopping intent, not stock.
+    set_shopping_checked(item.id, False)
 
     return jsonify({**restock_state(item), "bought": num(bought),
                     "previousOnHand": num(previous)})
@@ -578,6 +582,45 @@ def restock():
     from ..services.restock import restock_suggestions
     items = restock_suggestions(current_group().id)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.get("/restock/shopping-list")
+@login_required
+def restock_shopping_list():
+    """The restock list with each row's check-off state overlaid.
+
+    Rows come from the SAME restock_suggestions call GET /restock makes — same
+    filter, same order — so the two lists can never disagree; `checked` is the
+    tick's ISO timestamp from the persisted map, or null. No location: a
+    restock_state has none and an item may have several placements."""
+    from ..services.restock import restock_suggestions, shopping_checked
+    items = restock_suggestions(current_group().id)
+    checked = shopping_checked()
+    rows = [{**it, "checked": checked.get(it["id"])} for it in items]
+    return jsonify({"items": rows, "total": len(rows)})
+
+
+@bp.post("/restock/shopping-list/check")
+@login_required
+def restock_shopping_check():
+    """Tick or untick one shopping-list item: body {item_id, checked}.
+
+    Validated exactly like POST /restock/<id>/restocked, so the endpoint can
+    never confirm the existence of anything the caller cannot see on their own
+    list: _get 404s an unknown, other-group or vault-hidden id; an item with no
+    policy, archived, or no longer low is 422. checked=true stores the tick
+    time, false removes it; the response echoes the stored state."""
+    from ..services.restock import restock_state, set_shopping_checked
+    data = json_body()
+    item = _get(data.get("item_id"))
+    state = restock_state(item)
+    if state is None:
+        abort(422, description="This item no longer has a Min quantity, so it is "
+                               "not on the restock list.")
+    if item.archived or not state["isLow"]:
+        abort(422, description="This item is not on the restock list any more: it "
+                               "is no longer low, or it was archived.")
+    return jsonify({"checked": set_shopping_checked(item.id, bool(data.get("checked")))})
 
 
 @bp.post("/items")

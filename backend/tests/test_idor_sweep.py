@@ -172,6 +172,7 @@ BODY_PROBES = [
     ("POST", "/locations", {"name": "x", "parentId": "{location_id}"}),
     ("PUT", "/locations/{own_location_id}", {"parentId": "{location_id}"}),
     ("POST", "/items/{own_item_id}/holdings", {"binId": "{bin_id}", "quantity": 1}),
+    ("POST", "/restock/shopping-list/check", {"item_id": "{item_id}", "checked": True}),
 ]
 
 
