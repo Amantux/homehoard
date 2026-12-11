@@ -9,7 +9,8 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from . import vault
-from ..timeutil import as_utc, to_local, utcnow
+from .report_dates import is_expiring, today_local
+from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
@@ -60,7 +61,7 @@ def alert_digest(group_id, now=None):
     # Warranty/maintenance/checkout-due dates are calendar dates (stored as UTC midnight), so
     # they compare by .date() against the household's local "today" — the day
     # rolls over at local midnight, not UTC's. Never shift the stored value.
-    today = to_local(now).date()
+    today = today_local(group_id, now=now)
     # never_hidden, like every other item source here: a notification outlives
     # the session, so a hidden item's NAME must never reach one — even when the
     # sending session happens to be vault-unlocked (see vault.never_hidden).
@@ -80,7 +81,7 @@ def alert_digest(group_id, now=None):
     ]
     warranty_soon = [
         i for i in active_warranty_items(group_id)
-        if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_SOON_DAYS)
+        if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
     maintenance_overdue = [
         m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
