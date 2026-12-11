@@ -46,9 +46,11 @@ def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
     """Everything at/below its threshold, lowest first.
 
     Vault-aware via the standard query filter: an unlocked session sees its
-    hidden consumables' needs, a locked one does not. The notifier digest must
-    NOT pass include_hidden — it uses `never_hidden` semantics by calling this
-    with the default in a request-less context, where visible() excludes.
+    hidden consumables' needs, a locked one does not. The notifier digest MUST
+    pass include_hidden=False explicitly: dispatch runs inside a request, so
+    the default would let an unlocked sender's session name a hidden
+    consumable in a notification that outlives the session (pinned by
+    test_actionable_digest).
     """
     q = vault.visible(
         db.session.query(Item).filter(
