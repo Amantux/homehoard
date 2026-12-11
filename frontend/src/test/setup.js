@@ -10,6 +10,14 @@
 //
 // Tests that need to control storage can still vi.stubGlobal('localStorage', …)
 // — those stubs win over this fallback.
+//
+// Node 22+ also defines an inert `localStorage` global: the property exists, but
+// reading it yields undefined unless the process runs with --localstorage-file.
+// happy-dom only copies a window property onto the global when the global does
+// not already have that key (and localStorage is not on vitest's fixed copy
+// list), so on those Node versions the inert stub shadows happy-dom's working
+// Storage and every read yields undefined instead of throwing. Treat a storage
+// without `getItem` as absent and install the in-memory one over it.
 
 class MemStorage {
   constructor() { this._m = new Map() }
@@ -21,6 +29,10 @@ class MemStorage {
   key(i) { return Array.from(this._m.keys())[i] ?? null }
 }
 
-if (typeof globalThis.localStorage === 'undefined') {
-  globalThis.localStorage = new MemStorage()
+if (typeof globalThis.localStorage?.getItem !== 'function') {
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: new MemStorage(),
+  })
 }

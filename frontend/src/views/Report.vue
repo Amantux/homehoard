@@ -35,6 +35,20 @@ function money(v) {
 const WLABEL = { lifetime: 'Lifetime', active: 'Active', expiring: 'Expiring soon', expired: 'Expired', none: '—' }
 function wlabel(s) { return WLABEL[s] || s }
 
+// Labels for the needs-attention list. The backend sends kind warranty /
+// checkoutDue and bucket expired / thisWeek / thisMonth; anything unknown
+// falls back to the raw value rather than blanking the cell.
+const KIND_LABEL = { warranty: 'Warranty', checkoutDue: 'Checkout due' }
+const BUCKET_LABEL = { expired: 'Expired', thisWeek: 'This week', thisMonth: 'This month' }
+
+// The expiring section is newer than some payloads; read its counts through
+// optional chaining so an older report still renders. The total decides
+// between the due table and the single "Nothing due" line.
+const expiringTotal = computed(() => {
+  const c = report.value?.expiring?.counts
+  return (c?.expired ?? 0) + (c?.thisWeek ?? 0) + (c?.thisMonth ?? 0)
+})
+
 const generated = computed(() => {
   const d = env.value.generatedAt
   return d ? new Date(d).toLocaleString() : ''
@@ -149,6 +163,28 @@ async function downloadCsv() {
           <span class="txt-sm muted">{{ r.due ? shortDate(r.due) : '—' }}</span>
         </li>
       </ul>
+    </div>
+
+    <!-- Needs attention: warranties about to lapse and checkouts about to fall due -->
+    <div class="card needs-attention">
+      <h2>Needs attention</h2>
+      <div class="sum-grid">
+        <div class="sum"><div class="v">{{ report.expiring?.counts?.expired ?? 0 }}</div><div class="l">Expired</div></div>
+        <div class="sum"><div class="v">{{ report.expiring?.counts?.thisWeek ?? 0 }}</div><div class="l">This week</div></div>
+        <div class="sum"><div class="v">{{ report.expiring?.counts?.thisMonth ?? 0 }}</div><div class="l">This month</div></div>
+      </div>
+      <table v-if="expiringTotal > 0">
+        <thead><tr><th>Item</th><th>Kind</th><th>Due date</th><th>Bucket</th></tr></thead>
+        <tbody>
+          <tr v-for="e in report.expiring?.items || []" :key="`${e.kind}-${e.id}-${e.due}`">
+            <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link></td>
+            <td>{{ KIND_LABEL[e.kind] || e.kind }}</td>
+            <td>{{ shortDate(e.due) }}</td>
+            <td>{{ BUCKET_LABEL[e.bucket] || e.bucket }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-else class="muted">Nothing due</p>
     </div>
 
     <!-- Breakdowns -->

@@ -7,6 +7,7 @@ import pytest
 
 from app.extensions import db
 from app.models import Attachment, Document, Group, Item, Label, Location, utcnow
+from app.timeutil import to_local
 
 
 # The report reads `utcnow()` for its warranty / urgency thresholds; freeze it so
@@ -435,3 +436,71 @@ def test_registry_failing_builder_surfaces_and_stays_listed(auth_client, app, mo
 
     r = auth_client.get("/api/v1/reports/inventory")
     assert r.status_code == 500
+
+
+def test_inventory_report_expiring_buckets(app, auth_client, gid):
+    """Warranties and checkout dues bucket against the household's local today;
+    lifetime warranties, items not actually lent out, far-future dates and
+    other groups' items stay out of the section entirely."""
+    today = to_local(utcnow()).date()
+
+    def on(day):
+        # Calendar dates are stored at UTC midnight, the way the UI's date
+        # input saves them — the bucket compares .date(), never a shifted value.
+        return datetime(day.year, day.month, day.day)
+
+    with app.app_context():
+        other = Group(name="Other", currency="usd")
+        db.session.add(other)
+        db.session.flush()
+        fixtures = [
+            Item(name="Expired warranty", group_id=gid,
+                 warranty_expires=on(today - timedelta(days=1))),
+            Item(name="Week warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=3))),
+            Item(name="Month warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=20))),
+            Item(name="Far warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=400))),
+            Item(name="Lifetime", group_id=gid, lifetime_warranty=True,
+                 warranty_expires=on(today - timedelta(days=1))),
+            Item(name="Overdue loan", group_id=gid, checked_out=True,
+                 checkout_due=on(today - timedelta(days=1))),
+            Item(name="Not lent", group_id=gid,
+                 checkout_due=on(today + timedelta(days=3))),
+            Item(name="Secret", group_id=other.id, checked_out=True,
+                 checkout_due=on(today - timedelta(days=1))),
+        ]
+        db.session.add_all(fixtures)
+        db.session.commit()
+        ids = {i.name: i.id for i in fixtures}
+
+    r = auth_client.get("/api/v1/reports/inventory").get_json()
+    exp = r["expiring"]
+
+    assert exp["counts"] == {"expired": 2, "thisWeek": 1, "thisMonth": 1}
+
+    by_name = {e["name"]: e for e in exp["items"]}
+    assert by_name["Expired warranty"] == {
+        "id": ids["Expired warranty"], "name": "Expired warranty",
+        "kind": "warranty", "due": (today - timedelta(days=1)).isoformat(),
+        "bucket": "expired"}
+    assert by_name["Week warranty"] == {
+        "id": ids["Week warranty"], "name": "Week warranty",
+        "kind": "warranty", "due": (today + timedelta(days=3)).isoformat(),
+        "bucket": "thisWeek"}
+    assert by_name["Month warranty"] == {
+        "id": ids["Month warranty"], "name": "Month warranty",
+        "kind": "warranty", "due": (today + timedelta(days=20)).isoformat(),
+        "bucket": "thisMonth"}
+    assert by_name["Overdue loan"] == {
+        "id": ids["Overdue loan"], "name": "Overdue loan",
+        "kind": "checkoutDue", "due": (today - timedelta(days=1)).isoformat(),
+        "bucket": "expired"}
+
+    # Far-future, lifetime-warranty, not-checked-out and other-group items
+    # never appear; items come back sorted by due ascending.
+    assert set(by_name) == {"Expired warranty", "Week warranty",
+                            "Month warranty", "Overdue loan"}
+    dues = [e["due"] for e in exp["items"]]
+    assert dues == sorted(dues)
