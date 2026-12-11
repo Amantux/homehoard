@@ -25,6 +25,7 @@ const routes = [
   { path: '/maintenance', component: () => import('./views/Maintenance.vue'), meta: { title: 'Maintenance' } },
   { path: '/checkouts', component: () => import('./views/Checkouts.vue'), meta: { title: 'Checked out' } },
   { path: '/restock', component: () => import('./views/Restock.vue'), meta: { title: 'Restock' } },
+  { path: '/stocktake', component: () => import('./views/Stocktake.vue'), meta: { title: 'Stocktake' } },
   { path: '/duplicates', component: () => import('./views/Duplicates.vue'), meta: { title: 'Duplicates' } },
   { path: '/review', component: () => import('./views/Review.vue'), meta: { title: 'Review' } },
   { path: '/tools', component: () => import('./views/Tools.vue'), meta: { title: 'Tools' } },
