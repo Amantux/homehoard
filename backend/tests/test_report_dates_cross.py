@@ -1,6 +1,6 @@
 """Cross-module regression: report path and alert digest apply ONE date rule.
 
-The inventory report (`app.api.reports_registry._warranty_status`) and the household alert
+The inventory report (`app.services.report_registry.warranty_status`) and the household alert
 digest (`app.services.alerts.alert_digest`) both classify a warranty as
 active / expiring / expired, and after the `report_dates` refactor both had to
 derive the household-local calendar day through the one shared helper. This pins

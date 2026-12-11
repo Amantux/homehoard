@@ -21,15 +21,14 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db
 from ..models import Group, Item
-from ..schemas.serializers import iso, num
+from ..schemas.serializers import iso
 from ..services import money
+from ..services import report_registry
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
-from ..services.report_dates import is_expiring, today_local
 from ..timeutil import as_utc, utcnow
 
-_EXPIRING_SOON_DAYS = 60
 # Sentinel sorting after any real (aware-UTC) due date.
 _FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
 
@@ -51,24 +50,6 @@ def _value(i) -> float:
     return money.out(money.line_total(i.purchase_price, i.quantity))
 
 
-def _warranty_status(i, group, now) -> str:
-    """One of: lifetime, active, expiring, expired, none."""
-    if i.lifetime_warranty:
-        return "lifetime"
-    if not i.warranty_expires:
-        return "none"
-    if as_utc(i.warranty_expires) < now:
-        return "expired"
-    # Warranty dates are calendar days (stored as UTC midnight), so the
-    # "expiring soon" window compares the stored day against the household's
-    # local today — the day that rolls over at local midnight, never UTC's.
-    # Same rule the alert digest uses; the stored value is never shifted.
-    today = today_local(group, now=now)
-    if is_expiring(i.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
-        return "expiring"
-    return "active"
-
-
 def _items(gid):
     # Eager-load what _row() touches (location, labels, attachments) so the whole-
     # inventory report is a handful of queries, not N+1 across every item.
@@ -80,25 +61,17 @@ def _items(gid):
             .all())
 
 
-def _row(i, group, now):
-    r = {
-        "id": i.id,
-        "name": i.name,
-        "location": i.location.name if i.location else "",
-        "labels": [lbl.name for lbl in i.labels],
-        "serialNumber": i.serial_number or "",
-        "purchaseFrom": i.purchase_from or "",
-        "purchaseDate": iso(i.purchase_date),
-        "purchasePrice": money.out(i.purchase_price) or 0,
-        "quantity": num(i.quantity) or 1,
-        "lineValue": _value(i),
-        "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, group, now),
-        "imageId": next((a.document_id for a in i.attachments if a.primary), None),
-    }
+def _row(i, gid, now):
+    # The registry is the only row producer, and its validator is the only gate:
+    # build the item's ReportRow through the registry, validate that the row's
+    # item_ref resolves to a real item of the household, then serialize it back
+    # onto the inventory row keys it owns. A row that fails validation raises
+    # here — a stale row is never serialized into a response.
+    row = report_registry.build_item_row(i, now=now, action_url=f"/#/items/{i.id}")
+    r = report_registry.serialize_item_row(
+        report_registry.validate_report_row(row, group_id=gid, db=db), i, now=now)
     # Data-completeness: which key facts this item actually has. Derived from the
-    # item itself so the flags and the row can never disagree, and so _row stays
-    # the single owner of the per-item shape.
+    # item itself so the flags and the row can never disagree.
     r["completeness"] = completeness_flags(i)
     return r
 
@@ -124,7 +97,7 @@ def _attention(i, group, now):
     purchase facts); they come back merged, so the caller emits a single row.
     """
     reasons = []
-    status = _warranty_status(i, group, now)
+    status = report_registry.warranty_status(i, now)
     if status == "expired":
         exp = as_utc(i.warranty_expires)
         reasons.append({"reason": "warranty_expired", "severity": "expired",
@@ -190,7 +163,7 @@ def inventory_payload(db, group_id) -> dict:
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, group, now) for i in items]
+    rows = [_row(i, group_id, now) for i in items]
 
     total_value = round(sum(r["lineValue"] for r in rows), 2)
     insured_value = round(sum(r["lineValue"] for r in rows if r["insured"]), 2)
@@ -296,7 +269,7 @@ def completeness_payload(db, group_id) -> dict:
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, group, now) for i in items]
+    rows = [_row(i, group_id, now) for i in items]
 
     flags = {i.id: _completeness(i) for i in items}
     missing_by_field: dict = {key: [] for key, _label in _COMPLETENESS_FIELDS}
@@ -333,23 +306,23 @@ def stale_payload(db, group_id) -> dict:
     """The expiring/stale report: kept items whose warranty is expired or expiring.
 
     Time-driven half of the attention set: lifetime warranties never go stale,
-    and everything past or inside ``_EXPIRING_SOON_DAYS`` of expiring is listed,
+    and everything past or inside the registry's expiring window is listed,
     soonest due date first (expired before expiring).
     """
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, group, now) for i in items]
+    rows = [_row(i, group_id, now) for i in items]
 
     stale = []
     for i in items:
-        status = _warranty_status(i, group, now)
+        status = report_registry.warranty_status(i, now)
         if status not in ("expired", "expiring"):
             continue
         due = as_utc(i.warranty_expires) if i.warranty_expires else as_utc(now)
         stale.append((0 if status == "expired" else 1, due, i))
     stale.sort(key=lambda t: (t[0], t[1]))
-    stale_rows = [_row(i, group, now) for _rank, _due, i in stale]
+    stale_rows = [_row(i, group_id, now) for _rank, _due, i in stale]
 
     warranty = {"lifetime": 0, "active": 0, "expiring": 0, "expired": 0, "none": 0}
     for r in rows:

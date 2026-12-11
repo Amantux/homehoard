@@ -32,6 +32,13 @@
   could start or end its warning a day early or late. Both now follow one
   local-day rule: a warranty turns "expiring" and then "expired" on the day
   you actually see it, and the Report page and the digest always agree.
+- **Report and alert rows now say what to do.** Every row on the **Report** page
+  and in the alert digest is built from one shared row contract, so it always
+  carries a plain-language status label, a matching tone (healthy / watch /
+  past due), a one-line reason, and a direct link to the item or maintenance
+  entry it is about. The report's item table reads its warranty badge and
+  reason from that row instead of deriving its own, so the report and the
+  alerts can no longer describe the same item differently.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2

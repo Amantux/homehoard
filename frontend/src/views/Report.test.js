@@ -15,7 +15,9 @@ const { api } = await import('../api')
 const Report = (await import('./Report.vue')).default
 
 // Mirrors the backend registry's inventory payload (GET /api/v1/reports/inventory):
-// the shared envelope (generatedAt + currency) plus the valuation shape.
+// the shared envelope (generatedAt + currency) plus the valuation shape. Each item
+// row also carries the ReportRow contract fields (item_ref/title/status_label/
+// status_tone/reason/action_url) the item table renders from.
 const INVENTORY = {
   generatedAt: '2026-01-01T00:00:00Z',
   currency: 'usd',
@@ -27,9 +29,11 @@ const INVENTORY = {
   byLabel: [],
   items: [
     {
-      id: 'i1', name: 'Drill', location: 'Garage', labels: [], serialNumber: '',
+      id: 'i1', item_ref: 'item:i1', title: 'Drill', name: 'Drill', location: 'Garage', labels: [], serialNumber: '',
       purchaseFrom: '', purchaseDate: '2025-01-01', purchasePrice: 100, quantity: 1,
-      lineValue: 100, insured: true, warrantyStatus: 'active', imageId: null,
+      lineValue: 100, insured: true, warrantyStatus: 'active',
+      status_label: 'Active', status_tone: 'ok', reason: 'Covered until 2027-01-01.',
+      action_url: '/#/items/i1', imageId: null,
     },
   ],
 }
@@ -43,17 +47,20 @@ const DIGEST = { generatedAt: '2026-01-01T00:00:00Z', currency: 'usd', isEmpty: 
 // flags, and the summary's completeness block carries one {count, items} entry
 // per key fact the report treats as the shape of a complete item.
 const GAP_ITEMS = [
-  { id: 'i1', name: 'NoValue', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+  { id: 'i1', item_ref: 'item:i1', title: 'NoValue', name: 'NoValue', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
     purchaseDate: '2026-01-05T00:00:00Z', purchasePrice: 0, quantity: 1, lineValue: 0, insured: false,
-    warrantyStatus: 'active', imageId: 'd1',
+    warrantyStatus: 'expired', status_label: 'Expired', status_tone: 'bad',
+    reason: 'Warranty expired 2026-02-19.', action_url: '/#/items/i1', imageId: 'd1',
     completeness: { value: false, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
-  { id: 'i2', name: 'NoPurchaseDate', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+  { id: 'i2', item_ref: 'item:i2', title: 'NoPurchaseDate', name: 'NoPurchaseDate', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
     purchaseDate: '', purchasePrice: 20, quantity: 1, lineValue: 20, insured: true,
-    warrantyStatus: 'lifetime', imageId: 'd2',
+    warrantyStatus: 'lifetime', status_label: 'Lifetime', status_tone: 'ok',
+    reason: 'Covered by the lifetime warranty.', action_url: '/#/items/i2', imageId: 'd2',
     completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: false } },
-  { id: 'i3', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
+  { id: 'i3', item_ref: 'item:i3', title: 'Drill', name: 'Drill', location: 'Garage', labels: ['Tools'], serialNumber: '', purchaseFrom: '',
     purchaseDate: '2026-02-05T00:00:00Z', purchasePrice: 100, quantity: 1, lineValue: 100, insured: true,
-    warrantyStatus: 'lifetime', imageId: 'd3',
+    warrantyStatus: 'lifetime', status_label: 'Lifetime', status_tone: 'ok',
+    reason: 'Covered by the lifetime warranty.', action_url: '/#/items/i3', imageId: 'd3',
     completeness: { value: true, photo: true, location: true, label: true, warrantyDate: true, purchaseDate: true } },
 ]
 
@@ -363,5 +370,44 @@ describe('Report inventory attention', () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
     expect(wrapper.text()).toContain('Nothing needs attention')
+  })
+})
+
+describe('Report inventory item rows', () => {
+  // The item table renders each row from the ReportRow contract fields the
+  // backend registry serializes onto it, not from a per-surface label/link map.
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(makeGapReport())
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders each item row from the ReportRow fields', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('NoValue'))
+    expect(row).toBeTruthy()
+    expect(row.text()).toContain('Expired')
+    expect(row.text()).toContain('Warranty expired 2026-02-19.')
+  })
+
+  it('reads the status label and tone from the row, not a per-surface map', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const badge = wrapper.find('tbody .badge')
+    expect(badge.text()).toBe('Expired')
+    expect(badge.classes()).toContain('badge')
+    expect(badge.classes()).toContain('bad')
+  })
+
+  it('links the row through its action_url instead of building a path', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const link = wrapper.find('tbody a')
+    expect(link.attributes('href')).toBe('/#/items/i1')
   })
 })
