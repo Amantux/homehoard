@@ -14,10 +14,10 @@ A row's ``item_ref`` names what it is about, prefixed by kind: ``item:<id>`` for
 an inventory item, ``maintenance:<id>`` for a maintenance entry.
 """
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Callable
 
 from ..models import Item, MaintenanceEntry
+from .report_dates import is_expiring, today_local
 from ..timeutil import as_utc, utcnow
 
 # Warranties within this window of the expiry date are "expiring" for report
@@ -120,14 +120,22 @@ def _lookup(item_ref: str, *, group_id: str | None = None, db: Any = None):
 
 
 def warranty_status(item: Item, now) -> str:
-    """One of: lifetime, active, expiring, expired, none — the row's status source."""
+    """One of: lifetime, active, expiring, expired, none — the row's status source.
+
+    Warranty dates are calendar days (stored as UTC midnight), so the "expiring
+    soon" window compares the stored day against the household's local today —
+    the day that rolls over at local midnight, never UTC's. Same rule the alert
+    digest uses; the stored value is never shifted.
+    """
     if item.lifetime_warranty:
         return "lifetime"
     if not item.warranty_expires:
         return "none"
+    now = as_utc(now)
     if as_utc(item.warranty_expires) < now:
         return "expired"
-    if as_utc(item.warranty_expires) < now + timedelta(days=_EXPIRING_SOON_DAYS):
+    today = today_local(None, now=now)
+    if is_expiring(item.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
         return "expiring"
     return "active"
 

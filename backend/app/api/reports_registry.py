@@ -90,7 +90,7 @@ def _by(attr_name, items):
     return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
 
 
-def _attention(i, now):
+def _attention(i, group, now):
     """Every reason this item warrants attention, deduplicated, worst first.
 
     One item can carry more than one reason at once (a lapsed warranty *and* missing
@@ -133,11 +133,11 @@ def _attention(i, now):
     return out
 
 
-def _attention_rows(items, now):
+def _attention_rows(items, group, now):
     """One row per item needing attention, severity-ordered then due-date-ordered."""
     rows = []
     for i in items:
-        reasons = _attention(i, now)
+        reasons = _attention(i, group, now)
         if not reasons:
             continue
         top = reasons[0]
@@ -183,7 +183,7 @@ def inventory_payload(db, group_id) -> dict:
             "gap": r["gap"],
             "due": iso(r["due"]),
         }
-        for r in _attention_rows(items, now)
+        for r in _attention_rows(items, group, now)
     ]
 
     # Data-completeness gaps for the summary: per key fact, how many items lack
