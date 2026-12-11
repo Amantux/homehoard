@@ -86,6 +86,15 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
+- **The daily digest always answers.** The Home Assistant digest notification now
+  arrives every day, even on a quiet one: it says "Nothing needs attention."
+  instead of sending nothing at all, so silence no longer means the automation
+  might have stopped.
+- **The digest tells you when a row outlived its item.** An overdue maintenance
+  entry (here or in a notification) whose item no longer exists is now flagged
+  as an orphan, and the digest ends with "N rows point at missing items."
+  instead of quietly leaving the row out. The Reports page's attention digest
+  carries the same per-row flag and count.
 
 ## 1.1.55
 
