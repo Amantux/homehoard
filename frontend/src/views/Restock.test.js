@@ -5,7 +5,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('../api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
 }))
 
 const { api } = await import('../api')
@@ -685,6 +685,106 @@ describe('Restock one-tap Bought', () => {
       later()
       await tap('AA batteries')
       expect(lastToast().message).toContain('back to 8')
+    })
+  })
+
+  // ---- Snooze --------------------------------------------------------------------
+
+  describe('Snooze', () => {
+    const SNOOZED = '2099-01-01T00:00:00.000Z' // far future: active in any test run
+    const row = (name) => wrapper.findAll('tbody tr').find((tr) => tr.find('strong').text() === name)
+    const panelButton = (name, text) =>
+      row(name).findAll('button').find((b) => b.text() === text)
+    async function openPanel(name) {
+      await row(name).find('summary').trigger('click')
+      await flushPromises()
+    }
+
+    it('a week from the click: posts until about now + 7 days, dims the row, keeps it tappable', async () => {
+      const until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: until })
+      await openPanel('Bags')
+      await panelButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+
+      const posts = api.post.mock.calls.filter(([u]) => u.endsWith('/snooze'))
+      expect(posts).toHaveLength(1)
+      expect(posts[0][0]).toBe('/items/b/snooze')
+      const delta = Date.parse(posts[0][1].until) - (Date.now() + 7 * 24 * 60 * 60 * 1000)
+      expect(Math.abs(delta)).toBeLessThan(1000)
+
+      // The response IS the row's new state: dimmed straight away, still on the
+      // list, still buyable — buying clears the snooze server-side.
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
+      expect(button('Bags').text()).toBe('Bought 6')
+      expect(lastToast().message).toContain('snoozed until')
+      expect(lastToast().message).toContain('Bags')
+    })
+
+    it('a chosen until date is posted as the end of that day in UTC', async () => {
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: '2026-12-18T23:59:59.000Z' })
+      await openPanel('Bags')
+      await wrapper.find('input[type="date"]').setValue('2026-12-18')
+      await panelButton('Bags', 'Set').trigger('click')
+      await flushPromises()
+
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: '2026-12-18T23:59:59.000Z' })
+      expect(row('Bags').classes()).toContain('snoozed')
+    })
+
+    it('a snoozed row is dimmed and offers Clear; Clear issues DELETE and the row comes back', async () => {
+      list = [{ ...BAGS, snoozedUntil: SNOOZED }, BATTERIES, CUPS]
+      ui.dataChanged()
+      await flushPromises()
+
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(row('Bags').text()).toContain('Snoozed until')
+      expect(row('Bags').find('summary').exists()).toBe(false)
+
+      api.del.mockResolvedValue({ ...BAGS, snoozedUntil: null })
+      await wrapper.find('button[aria-label="Clear snooze for Bags"]').trigger('click')
+      await flushPromises()
+
+      expect(api.del).toHaveBeenCalledWith('/items/b/snooze')
+      expect(row('Bags').classes()).not.toContain('snoozed')
+      expect(lastToast().message).toContain('no longer snoozed')
+      // The control is offered again.
+      await openPanel('Bags')
+      expect(panelButton('Bags', '1 week')?.exists()).toBe(true)
+    })
+
+    it('a snooze that has run out leaves the row plain, control and all', async () => {
+      list = [{ ...BAGS, snoozedUntil: '2000-01-01T00:00:00.000Z' }, BATTERIES, CUPS]
+      ui.dataChanged()
+      await flushPromises()
+
+      expect(row('Bags').classes()).not.toContain('snoozed')
+      await openPanel('Bags')
+      expect(panelButton('Bags', '1 week')?.exists()).toBe(true)
+    })
+
+    it('a refused snooze keeps the row as it was and says so', async () => {
+      api.post.mockRejectedValue(apiError(500, 'boom'))
+      await openPanel('Bags')
+      await panelButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+
+      expect(errors()).toEqual(['boom'])
+      expect(row('Bags').classes()).not.toContain('snoozed')
+      expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
+    })
+
+    it('a 404 on snooze names the item and drops the out-of-date row', async () => {
+      api.post.mockRejectedValue(apiError(404, 'not found'))
+      list = [BATTERIES, CUPS]    // the item is gone from the list
+
+      await openPanel('Bags')
+      await panelButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+
+      expect(errors()).toEqual(['“Bags” is no longer available.'])
+      expect(slots()).toEqual(['AA batteries', 'Cups'])
     })
   })
 })

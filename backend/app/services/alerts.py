@@ -8,7 +8,7 @@ from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from . import vault
 from .report_dates import is_expiring, today_local
-from ..timeutil import as_utc, utcnow
+from ..timeutil import as_utc, snooze_active, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
@@ -28,10 +28,16 @@ def active_warranty_items(group_id):
     )
 
 
-def open_maintenance(group_id):
+def open_maintenance(group_id, now=None):
     """Scheduled, not-yet-completed maintenance entries for the items the group
-    still keeps: nobody services what they sold or archived."""
-    return (
+    still keeps: nobody services what they sold or archived.
+
+    Actively snoozed entries are skipped. This one list feeds the digest's
+    maintenance section AND the HA summary (sensor attributes, MCP attention
+    counts), so the single filter covers every push surface; the deliberate
+    consequence is that snoozed entries also drop from the summary's
+    upcoming30/entries. The app's maintenance list is unaffected."""
+    entries = (
         vault.never_hidden(db.session.query(MaintenanceEntry)
                            .join(Item, Item.id == MaintenanceEntry.item_id))
         .options(joinedload(MaintenanceEntry.item))  # digest reads m.item.name
@@ -44,6 +50,7 @@ def open_maintenance(group_id):
         )
         .all()
     )
+    return [m for m in entries if not snooze_active(m, now)]
 
 
 def alert_digest(group_id, now=None):
@@ -61,20 +68,25 @@ def alert_digest(group_id, now=None):
     overdue_checkouts = [
         i for i in items
         if i.checked_out and i.checkout_due and i.checkout_due.date() < today
+        and not snooze_active(i, now)
     ]
     warranty_soon = [
         i for i in active_warranty_items(group_id)
         if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
     maintenance_overdue = [
-        m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
+        m for m in open_maintenance(group_id, now) if m.scheduled_date.date() < today
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default
     # visibility would put a hidden consumable's NAME on someone's phone. A
     # notification outlives the session; never-hidden, like everything above.
+    # The snooze filter (restock_suggestions' default) applies on top: a
+    # snoozed consumable stays off the phone until its snooze expires. The
+    # warranty section above is deliberately NEVER snoozed — an expiring
+    # warranty is not an annoyance to silence, it is money.
     from .restock import restock_suggestions
-    low = restock_suggestions(group_id, include_hidden=False)
+    low = restock_suggestions(group_id, include_hidden=False, now=now)
 
     # Tap-through links make the digest actionable — but only when the operator
     # told us the browser-facing URL (PUBLIC_URL): under ingress the server

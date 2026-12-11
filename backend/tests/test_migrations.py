@@ -194,3 +194,69 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     from app import create_app
     monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
     _round_trip_0019(create_app())
+
+
+_SNOOZE_COLUMNS = {"items.snoozed_until", "maintenance_entries.snoozed_until"}
+
+
+def _snooze_columns(engine):
+    insp = inspect(engine)
+    return {f"{t}.snoozed_until" for t in ("items", "maintenance_entries")
+            if "snoozed_until" in {c["name"] for c in insp.get_columns(t)}}
+
+
+def _round_trip_0021(app):
+    """0021 upgrade -> downgrade -> upgrade on whatever DB `app` points at:
+    against a PRE-EXISTING db with rows (the downgrade recreates the
+    pre-migration schema), the upgrade adds both nullable columns NULL, the
+    downgrade drops them (the only destructive step), and re-upgrading is
+    clean and idempotent — rows survive the whole cycle."""
+    from alembic import command
+    from app.models import Item, MaintenanceEntry
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        item = Item(name="Filter", group_id=g.id, asset_id=0)
+        db.session.add(item)
+        db.session.flush()
+        db.session.add(MaintenanceEntry(name="Replace filter", item_id=item.id))
+        db.session.commit()
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        # Pre-migration schema (no columns), rows in place.
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        assert _snooze_columns(db.engine) == set()
+
+        # Upgrade: both columns appear; the pre-existing rows read NULL.
+        command.upgrade(cfg, "head")
+        assert _snooze_columns(db.engine) == _SNOOZE_COLUMNS
+        assert _revision() == _head()
+        assert db.session.query(Item).filter_by(name="Filter").one().snoozed_until is None
+        assert db.session.query(MaintenanceEntry).filter_by(
+            name="Replace filter").one().snoozed_until is None
+
+        # Downgrade drops both columns …
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        assert _snooze_columns(db.engine) == set()
+        # … and re-upgrade succeeds again (idempotent), rows intact.
+        command.upgrade(cfg, "head")
+        assert _snooze_columns(db.engine) == _SNOOZE_COLUMNS
+        assert _revision() == _head()
+        assert db.session.query(Item).filter_by(name="Filter").count() == 1
+        assert db.session.query(MaintenanceEntry).filter_by(
+            name="Replace filter").count() == 1
+
+
+def test_item_snooze_round_trip_sqlite(app):
+    _round_trip_0021(app)
+
+
+@pytest.mark.skipif(not os.environ.get("HH_TEST_PG_URL"),
+                    reason="set HH_TEST_PG_URL to a throwaway Postgres to run")
+def test_item_snooze_round_trip_postgres(monkeypatch):
+    from app import create_app
+    monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
+    _round_trip_0021(create_app())
