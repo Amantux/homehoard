@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **A Reports page, with more than one report to choose from.** The inventory
+  report is now one of several: **Reports** lists what the app can produce — the
+  inventory valuation & insurance summary, an attention digest of what needs a
+  look right now, an item data-completeness breakdown, and the expiring & stale
+  items list — and each opens on its own page. The inventory report, its
+  printable layout and its CSV export work as before. Reports are added by
+  registering them on the backend, so the page always lists exactly what the
+  app can build.
+
+- **Data-completeness gaps now deep-link into the item list.** The inventory
+  report's data-completeness card lists each missing key fact (value, photo,
+  location, label, warranty date, purchase date) with its missing count, and each
+  gap is now a link into **Items** filtered to just the items lacking it
+  (`?missing=<gap>`). The item list reads that query param, shows the active gap
+  as a filter with a clear-control, and the report and list share one gap
+  vocabulary so they can't drift: a gap's count and the items its link lists are
+  checked against each other, so they can't disagree.
+- **The Report page now lists what needs your attention.** The inventory
+  report's **Attention** section renders the ranked rows the backend already
+  computes — expired or expiring warranties, items still checked out past
+  their due date, and items missing key facts — each with its severity, the
+  specific gap, the due date and a one-tap link to the item. An inventory with
+  nothing to report shows its all-clear line instead.
+- **Warranty "expiring soon" now turns over on your local day.** The Report
+  page measured its "expiring soon" window against UTC's clock while the
+  Home Assistant alert digest used the household's local calendar day, so
+  near midnight — or outside UTC — the two could disagree and a warranty
+  could start or end its warning a day early or late. Both now follow one
+  local-day rule: a warranty turns "expiring" and then "expired" on the day
+  you actually see it, and the Report page and the digest always agree.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
@@ -27,6 +57,12 @@
   one more, so "buy 5" can read "buy 6" on the Restock page, in the Home Assistant
   to-do list and in notifications. Set a Target to buy up to a specific number.
 
+- **Inventory report: see what’s missing before you hand it to the insurer.**
+  The **Report** page now carries a **Data completeness** card beside the warranty
+  summary. It lists the key facts your items are missing — value, photo, location,
+  label, warranty date and purchase date — with a missing count each, and offers a
+  filter link per gap that narrows the item list to the items lacking it.
+
 - **Security updates.** Pillow 13 fixes dozens of image-decoder flaws, some of
   them reachable just by uploading a photo, and the MCP library fixes 4 more.
   Also updates SQLAlchemy to 2.1 and the other backend and frontend libraries.
@@ -50,6 +86,15 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
+- **The daily digest always answers.** The Home Assistant digest notification now
+  arrives every day, even on a quiet one: it says "Nothing needs attention."
+  instead of sending nothing at all, so silence no longer means the automation
+  might have stopped.
+- **The digest tells you when a row outlived its item.** An overdue maintenance
+  entry (here or in a notification) whose item no longer exists is now flagged
+  as an orphan, and the digest ends with "N rows point at missing items."
+  instead of quietly leaving the row out. The Reports page's attention digest
+  carries the same per-row flag and count.
 
 ## 1.1.55
 
