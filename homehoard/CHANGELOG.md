@@ -86,6 +86,14 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
+- **Reports and digests share one row contract.** Inventory report rows and alert
+  digest rows (overdue lends, warranties expiring soon, overdue maintenance) are
+  now built, validated and serialized by a single shared report-row registry:
+  every row carries a status, a plain-language summary and a direct action link,
+  and a report may carry an optional extras bag that the UI passes through
+  verbatim. A row that does not resolve to a real item of your household is
+  rejected before it can reach a response. What you see on screen is unchanged —
+  same numbers, same labels.
 
 ## 1.1.55
 

@@ -39,7 +39,6 @@ const generated = computed(() => {
   const d = env.value.generatedAt
   return d ? new Date(d).toLocaleString() : ''
 })
-const photoItems = computed(() => (report.value?.items || []).filter((i) => i.imageId))
 // Only the inventory report carries the valuation payload shape (summary with the
 // value/insured/warranty numbers plus item rows). The attention / completeness /
 // stale reports are narrower views over the same data and render through their own
@@ -48,6 +47,16 @@ const photoItems = computed(() => (report.value?.items || []).filter((i) => i.im
 // (``summary.totalValue``) rather than merely having a ``summary`` + ``items``,
 // because the narrower reports also ship a ``summary`` with their own fields.
 const isInventory = computed(() => !!(report.value?.summary && typeof report.value.summary.totalValue === 'number' && Array.isArray(report.value.items)))
+// The report's deserializer: hands each row's quirks bag (null when the report
+// carried none) to that row's renderer verbatim — the bag is a free-form,
+// non-contract object owned by the report's renderer, never shaped here.
+function deserializeRow(raw) {
+  const row = { ...raw }
+  row.quirks = raw.quirks ?? null
+  return row
+}
+const items = computed(() => (report.value?.items || []).map(deserializeRow))
+const photoItems = computed(() => items.value.filter((i) => i.imageId))
 
 // Data-completeness: the key facts the report treats as the shape of a complete
 // item, plus the missing-field counts the backend already computed. A field with
@@ -177,14 +186,14 @@ async function downloadCsv() {
 
     <!-- Full item list -->
     <div class="card">
-      <h2>Items ({{ report.items.length }})</h2>
+      <h2>Items ({{ items.length }})</h2>
       <table class="items">
         <thead><tr>
           <th>Item</th><th>Location</th><th>Serial</th><th>Purchased</th>
           <th class="num">Qty</th><th class="num">Unit</th><th class="num">Value</th><th>Insured</th><th>Warranty</th>
         </tr></thead>
         <tbody>
-          <tr v-for="it in report.items" :key="it.id">
+          <tr v-for="it in items" :key="it.id">
             <td><strong>{{ it.name }}</strong></td>
             <td>{{ it.location || '—' }}</td>
             <td class="muted">{{ it.serialNumber || '—' }}</td>
