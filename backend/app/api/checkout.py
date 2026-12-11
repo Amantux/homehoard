@@ -106,6 +106,10 @@ def check_in(item_id):
     item.checked_out_to = ""
     item.checked_out_at = None
     item.checkout_due = None
+    # Back home: the snooze ends with the checkout, in the same commit — a
+    # stale snooze must never mask the next overdue round. (check_out is
+    # deliberately NOT a clearing path: lending the item out starts the clock.)
+    item.snoozed_until = None
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -146,5 +150,8 @@ def all_checked_out():
         data["checkedOutAt"] = iso(i.checked_out_at)
         data["checkoutDue"] = iso(i.checkout_due)
         data["overdue"] = bool(i.checkout_due and as_utc(i.checkout_due) < now)
+        # The app's list: a snoozed overdue checkout stays visible (the UI dims
+        # it); only the digest/summary push surfaces drop it.
+        data["snoozedUntil"] = iso(i.snoozed_until)
         out.append(data)
     return jsonify({"items": out, "total": len(out)})

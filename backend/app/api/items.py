@@ -563,6 +563,10 @@ def restock_restocked(item_id):
                                "quantity HomeHoard can store")
     holding.quantity = total
     resync_item(item)
+    # Bought: the snooze ends with the purchase, in the same commit — a stale
+    # snooze must never mask the NEXT low-stock round (the item may go low
+    # again; the quiet period is over because the need was met).
+    item.snoozed_until = None
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),
@@ -574,10 +578,49 @@ def restock_restocked(item_id):
 def restock():
     """Consumables at/below their min threshold, with a suggested buy amount.
     The policy lives in services/restock.py, shared with the HA summary and the
-    notifier digest so all three agree on what "running low" means."""
+    notifier digest so all three agree on what "running low" means.
+
+    include_snoozed=True: this is the app's list — a snoozed row stays visible
+    (dimmed, carrying snoozedUntil) rather than disappearing silently. The
+    push surfaces call restock_suggestions with the default and get the
+    snoozed-free list."""
     from ..services.restock import restock_suggestions
-    items = restock_suggestions(current_group().id)
+    items = restock_suggestions(current_group().id, include_snoozed=True)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.post("/items/<item_id>/snooze")
+@login_required
+def snooze_item(item_id):
+    """Quiet this item's attention — low stock or overdue checkout — until a
+    chosen instant. Body: {"until": <ISO-8601>}.
+
+    Any parseable instant is accepted: a past date simply expires immediately
+    (the subject is back), there is no max horizon and no server-side presets —
+    the 1-week shortcut is client-side. While the snooze is active the push
+    surfaces (digest, HA summary) skip the item; the app's lists keep it,
+    carrying snoozedUntil. Clearing is DELETE on this path, and acting on the
+    item (markBought, check-in) also clears it in the same commit.
+    """
+    item = _get(item_id)  # group + vault guarded
+    data = json_body()
+    until = _parse_dt(data.get("until"))
+    if until is None:
+        abort(422, description="until must be an ISO-8601 timestamp")
+    item.snoozed_until = until
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.delete("/items/<item_id>/snooze")
+@login_required
+def unsnooze_item(item_id):
+    """Clear the snooze. Idempotent: an item that is not snoozed is already
+    clear, and answers the same 200 with snoozedUntil null."""
+    item = _get(item_id)
+    item.snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
 
 
 @bp.post("/items")

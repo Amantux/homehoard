@@ -84,6 +84,11 @@ class Item(IDMixin, TimestampMixin, db.Model):
     checked_out_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     checkout_due: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
+    # Snooze this item's attention (restock-low AND checkout-overdue share the
+    # one column): a UTC instant, or NULL when not snoozed (migration 0021).
+    # Maintenance tasks carry their own copy on MaintenanceEntry.
+    snoozed_until: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
     # Relations
     group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id"))
     group = relationship("Group", back_populates="items")
