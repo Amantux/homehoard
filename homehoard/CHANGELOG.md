@@ -25,6 +25,13 @@
   their due date, and items missing key facts — each with its severity, the
   specific gap, the due date and a one-tap link to the item. An inventory with
   nothing to report shows its all-clear line instead.
+- **Warranty "expiring soon" now turns over on your local day.** The Report
+  page measured its "expiring soon" window against UTC's clock while the
+  Home Assistant alert digest used the household's local calendar day, so
+  near midnight — or outside UTC — the two could disagree and a warranty
+  could start or end its warning a day early or late. Both now follow one
+  local-day rule: a warranty turns "expiring" and then "expired" on the day
+  you actually see it, and the Report page and the digest always agree.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
