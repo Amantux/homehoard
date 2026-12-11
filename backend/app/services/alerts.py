@@ -14,13 +14,37 @@ from ..timeutil import as_utc, utcnow
 WARRANTY_SOON_DAYS = 30
 
 
+def digest_items(group_id, *, include_sold=False, include_archived=False):
+    """THE one item-visibility policy every alert section draws from.
+
+    Hidden is UNCONDITIONAL (vault.never_hidden): a notification outlives the
+    session and is read on whatever phone it lands on, so whatever the sender's
+    lock state, a hidden item is never named or counted by the digest.
+
+    Sold and archived are not privacy — they are per-section decisions about
+    what still needs attention. They default to excluded, and each section
+    states its stance explicitly at its call site.
+    """
+    q = (vault.never_hidden(db.session.query(Item))
+         .filter(Item.group_id == group_id))
+    if not include_sold:
+        q = q.filter(Item.sold_date.is_(None))
+    if not include_archived:
+        q = q.filter(Item.archived.is_(False))
+    return q
+
+
 def active_warranty_items(group_id):
-    """Items with a future warranty expiry (excludes lifetime + sold)."""
+    """Items with a future warranty expiry (excludes lifetime + sold).
+
+    Stance: archived INCLUDED (include_archived=True — an archived item can
+    still carry a live warranty), sold excluded via digest_items' default,
+    hidden unconditional. Behavior-identical to the pre-digest_items query;
+    ha.py imports this for ha.summary's warranty lists.
+    """
     return (
-        vault.never_hidden(db.session.query(Item))
+        digest_items(group_id, include_archived=True)
         .filter(
-            Item.group_id == group_id,
-            Item.sold_date.is_(None),
             Item.lifetime_warranty.is_(False),
             Item.warranty_expires.isnot(None),
         )
@@ -30,15 +54,18 @@ def active_warranty_items(group_id):
 
 def open_maintenance(group_id):
     """Scheduled, not-yet-completed maintenance entries for the items the group
-    still keeps: nobody services what they sold or archived."""
+    still keeps: nobody services what they sold or archived.
+
+    Stance: digest_items' defaults — sold and archived excluded, hidden
+    unconditional. Behavior-identical rebase; ha.py imports this for
+    ha.summary's maintenance lists.
+    """
     return (
-        vault.never_hidden(db.session.query(MaintenanceEntry)
-                           .join(Item, Item.id == MaintenanceEntry.item_id))
+        db.session.query(MaintenanceEntry)
         .options(joinedload(MaintenanceEntry.item))  # digest reads m.item.name
         .filter(
-            Item.group_id == group_id,
-            Item.archived.is_(False),
-            Item.sold_date.is_(None),
+            MaintenanceEntry.item_id.in_(
+                digest_items(group_id).with_entities(Item.id)),
             MaintenanceEntry.completed_date.is_(None),
             MaintenanceEntry.scheduled_date.isnot(None),
         )
@@ -56,10 +83,12 @@ def alert_digest(group_id, now=None):
     # they compare by .date() against the household's local "today" — the day
     # rolls over at local midnight, not UTC's. Never shift the stored value.
     today = today_local(group_id, now=now)
-    items = db.session.query(Item).filter_by(group_id=group_id).all()
-
+    # Overdue checkouts, stance declared: hidden excluded UNCONDITIONALLY via
+    # digest_items; archived excluded — an archived item would nag "Overdue
+    # for return" forever; sold kept visible ON PURPOSE — a sold-but-unreturned
+    # item is the most urgent overdue case.
     overdue_checkouts = [
-        i for i in items
+        i for i in digest_items(group_id, include_sold=True)
         if i.checked_out and i.checkout_due and i.checkout_due.date() < today
     ]
     warranty_soon = [
@@ -69,10 +98,13 @@ def alert_digest(group_id, now=None):
     maintenance_overdue = [
         m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
     ]
-    # include_hidden=False, NOT the default: the dispatcher runs inside a
-    # request, and if that session happened to be vault-unlocked the default
-    # visibility would put a hidden consumable's NAME on someone's phone. A
-    # notification outlives the session; never-hidden, like everything above.
+    # Restock stance: hidden excluded UNCONDITIONALLY — include_hidden=False,
+    # NOT the default: the dispatcher runs inside a request, and if that session
+    # happened to be vault-unlocked the default visibility would put a hidden
+    # consumable's NAME on someone's phone. Sold/archived excluded by
+    # restock_state's isLow gate — the household no longer keeps them, so
+    # nothing is low. A notification outlives the session; never-hidden, like
+    # every section above.
     from .restock import restock_suggestions
     low = restock_suggestions(group_id, include_hidden=False)
 
