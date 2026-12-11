@@ -4,6 +4,7 @@ builds the current alert digest and sends it to the group's active notifiers
 Every URL is re-validated at send time (SSRF), and the digest logic is shared
 with the HA summary sensor.
 """
+import pytest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from app.extensions import db
 from app.models import Group, Item, MaintenanceEntry, Notifier
 from app.services.alerts import alert_digest
 from app.services.notify import send_to_notifiers, url_is_safe
+from app.services.report_row import SCHEMA_VERSION
 
 
 # ---- digest (shared policy) ------------------------------------------------
@@ -37,6 +39,14 @@ def test_alert_digest_collects_the_three_alert_kinds(auth_client, app):
                                 "restock": 0}
     assert digest["isEmpty"] is False
     assert "Ladder" in digest["text"] and "Oil change" in digest["text"]
+    # Rows now come from the report registry; the legacy per-entry keys are the
+    # registry's re-mapped wire shape and must not drift.
+    oc = digest["overdueCheckouts"]
+    assert len(oc) == 1 and oc[0]["name"] == "Ladder" and oc[0]["to"] == "Bob"
+    wp = digest["warrantyExpiringSoon"]
+    assert len(wp) == 1 and wp[0]["name"] == "Laptop"
+    mo = digest["maintenanceOverdue"]
+    assert len(mo) == 1 and mo[0]["name"] == "Oil change" and mo[0]["itemId"] == drill.id
 
 
 def test_alert_digest_is_empty_with_nothing_due(auth_client, app):
@@ -46,6 +56,29 @@ def test_alert_digest_is_empty_with_nothing_due(auth_client, app):
         db.session.commit()
         digest = alert_digest(gid)
     assert digest["isEmpty"] is True and digest["counts"]["overdueCheckouts"] == 0
+
+
+def test_alert_digest_fails_loudly_on_unknown_item_ref(auth_client, app, monkeypatch):
+    """The registry validator is the single gate: a digest row whose item_ref
+    does not resolve must raise — never ship a stale row in the digest."""
+    from app.services import report_registry
+
+    now = datetime(2026, 8, 8, 12, 0, 0)
+    with app.app_context():
+        gid = db.session.query(Group).first().id
+        db.session.add(Item(name="Ladder", group_id=gid, checked_out=True,
+                            checked_out_to="Bob", checkout_due=now - timedelta(days=2)))
+        db.session.commit()
+        real_build = report_registry.build_checkout_overdue_row
+
+        def _stale(item, *, action_url=""):
+            row = real_build(item, action_url=action_url)
+            row.item_ref = "item:00000000-0000-0000-0000-000000000000"
+            return row
+
+        monkeypatch.setattr(report_registry, "build_checkout_overdue_row", _stale)
+        with pytest.raises(ValueError):
+            alert_digest(gid, now=now)
 
 
 # ---- SSRF guard at send time (mutation-checkable) --------------------------
@@ -160,6 +193,91 @@ def test_force_requires_owner_but_normal_dispatch_does_not(auth_client, app):
     # ... but a normal dispatch still works (no alerts → skipped, not 403)
     r = auth_client.post("/api/v1/notifiers/dispatch")
     assert r.status_code == 200 and r.get_json()["skipped"] == "no alerts"
+
+
+def test_dispatch_rejects_a_malformed_digest_row(auth_client, app, monkeypatch):
+    """The digest is rendered into a response / notification body, so its rows go
+    through the versioned ReportRow contract first: a malformed alert row fails
+    the dispatch with a clear 422 instead of rendering a broken alert."""
+
+    import app.services.alerts as alerts_svc
+
+    def _bad_digest(gid, now=None):
+        return {
+            "counts": {"restock": 0, "overdueCheckouts": 1, "warrantyExpiringSoon": 0,
+                        "maintenanceOverdue": 0},
+            "overdueCheckouts": [{"id": 1, "to": "Bob"}],
+            "warrantyExpiringSoon": [],
+            "maintenanceOverdue": [],
+            "isEmpty": False,
+            "text": "Overdue for return (1): Bob.",
+        }
+
+    monkeypatch.setattr(alerts_svc, "alert_digest", _bad_digest)
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 422
+    assert "overdueCheckouts" in r.get_json()["error"]
+
+
+def test_dispatch_rejects_a_stale_schema_version_digest_row(auth_client, app, monkeypatch):
+    """The digest is rendered into a response / notification body, so its rows go
+    through the versioned ReportRow contract first: a row emitted under a stale
+    schema_version is refused with a clear 422 naming the bad row and reason, not
+    rendered as a broken alert."""
+    import app.api.notifiers as notifiers_api
+    import app.services.alerts as alerts_svc
+
+    monkeypatch.setattr(notifiers_api, "SCHEMA_VERSION", 2)
+
+    def _good_digest(gid, now=None):
+        return {
+            "counts": {"restock": 0, "overdueCheckouts": 1, "warrantyExpiringSoon": 0,
+                        "maintenanceOverdue": 0},
+            "overdueCheckouts": [{"id": 1, "name": "Ladder", "to": "Bob"}],
+            "warrantyExpiringSoon": [],
+            "maintenanceOverdue": [],
+            "isEmpty": False,
+            "text": "Overdue for return (1): Bob.",
+        }
+
+    monkeypatch.setattr(alerts_svc, "alert_digest", _good_digest)
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 422
+    assert "schema_version" in r.get_json()["error"]
+
+
+def _saved_digest(gid, now=None, schema_version=SCHEMA_VERSION):
+    """A saved digest payload: the schema_version it was saved under rides
+    alongside the digest body (counts / rows / text), the shape alert_digest emits."""
+    return {
+        "schema_version": schema_version,
+        "counts": {"restock": 0, "overdueCheckouts": 0, "warrantyExpiringSoon": 0,
+                   "maintenanceOverdue": 0},
+        "overdueCheckouts": [],
+        "warrantyExpiringSoon": [],
+        "maintenanceOverdue": [],
+        "isEmpty": True,
+        "text": "No HomeHoard alerts.",
+    }
+
+
+def test_dispatch_accepts_a_saved_digest_with_the_current_version(auth_client, app, monkeypatch):
+    """A saved digest that records the current schema_version loads and dispatches."""
+    import app.services.alerts as alerts_svc
+    monkeypatch.setattr(alerts_svc, "alert_digest", _saved_digest)
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 200 and r.get_json()["skipped"] == "no alerts"
+
+
+def test_dispatch_rejects_a_saved_digest_with_a_stale_schema_version(auth_client, app, monkeypatch):
+    """A saved digest from a stale schema_version is refused loudly (422), not
+    rendered into a notification body as if it were current."""
+    import app.services.alerts as alerts_svc
+    monkeypatch.setattr(alerts_svc, "alert_digest",
+                        lambda gid, now=None: _saved_digest(gid, now, schema_version=2))
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 422
+    assert "schema_version" in r.get_json()["error"]
 
 
 def test_apprise_failure_is_logged_without_the_url(monkeypatch, caplog):
