@@ -1,5 +1,5 @@
 """Check items in and out — 'yes it's here' vs 'no, it's out'."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, request, jsonify, abort
 
@@ -9,7 +9,8 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import list_limit
 from ..schemas.serializers import item_out, item_summary, checkout_out, iso
-from ..timeutil import as_utc, utcnow
+from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
+from ..timeutil import as_utc, to_local, utcnow
 from ..services import vault
 
 bp = Blueprint("checkout", __name__)
@@ -139,12 +140,23 @@ def all_checked_out():
         .all()
     )
     now = utcnow()
+    # `overdue` below compares instants (UTC); `dueSoon` compares the
+    # household-local calendar date, like the alert digest does. The near-
+    # midnight divergence between the two is pre-existing — do not align them.
+    today = to_local(now).date()
+    due_soon_end = today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
     out = []
     for i in items:
         data = item_summary(i)
         data["checkedOutTo"] = i.checked_out_to
         data["checkedOutAt"] = iso(i.checked_out_at)
         data["checkoutDue"] = iso(i.checkout_due)
-        data["overdue"] = bool(i.checkout_due and as_utc(i.checkout_due) < now)
+        overdue = bool(i.checkout_due and as_utc(i.checkout_due) < now)
+        data["overdue"] = overdue
+        # `not overdue` keeps a row's two flags disjoint: an overdue item is
+        # never also "due soon".
+        data["dueSoon"] = bool(
+            i.checkout_due and not overdue
+            and today <= i.checkout_due.date() <= due_soon_end)
         out.append(data)
     return jsonify({"items": out, "total": len(out)})

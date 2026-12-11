@@ -71,6 +71,39 @@ def test_checkout_overdue_flag(auth_client):
     assert res["items"][0]["overdue"] is True
 
 
+def test_checkouts_due_soon_flag(auth_client, app):
+    """`dueSoon` is computed server-side over the household-local calendar date
+    and stays disjoint from `overdue`. Dues are derived from today at runtime
+    (no hardcoded dates) and the window comes from the digest's constant."""
+    from datetime import timedelta
+
+    from app.services.alerts import CHECKOUT_DUE_SOON_DAYS
+    from app.timeutil import to_local, utcnow
+
+    with app.app_context():
+        today = to_local(utcnow()).date()
+
+    def _lend(name, days):
+        item = auth_client.post("/api/v1/items", json={"name": name}).get_json()
+        body = {"person": "Sam"}
+        if days is not None:
+            body["due"] = (today + timedelta(days=days)).isoformat()
+        auth_client.post(f"/api/v1/items/{item['id']}/checkout", json=body)
+
+    _lend("Soon", 2)
+    _lend("Edge", CHECKOUT_DUE_SOON_DAYS)  # exactly N days out: still in
+    _lend("Late", -1)                      # yesterday: overdue, never due-soon
+    _lend("Far", 10)                       # beyond the window: neither flag
+    _lend("NoDue", None)                   # no due date: neither flag
+
+    rows = {r["name"]: r for r in auth_client.get("/api/v1/checkouts").get_json()["items"]}
+    assert (rows["Soon"]["dueSoon"], rows["Soon"]["overdue"]) == (True, False)
+    assert (rows["Edge"]["dueSoon"], rows["Edge"]["overdue"]) == (True, False)
+    assert (rows["Late"]["dueSoon"], rows["Late"]["overdue"]) == (False, True)
+    assert (rows["Far"]["dueSoon"], rows["Far"]["overdue"]) == (False, False)
+    assert (rows["NoDue"]["dueSoon"], rows["NoDue"]["overdue"]) == (False, False)
+
+
 def test_checkout_requires_auth(client):
     assert client.get("/api/v1/checkouts").status_code == 401
 

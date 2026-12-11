@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **See what is due back before it is overdue.** An item checked out with a due
+  date in the next three days now shows a **Due soon** badge with that date on
+  the **Checkouts** page, and the daily digest (and so its Home Assistant
+  notification) names it in a "Due back within 3 days" line. An item that is
+  already overdue keeps its **Overdue** badge and is never counted twice.
+
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
   inventory valuation & insurance summary, an attention digest of what needs a
