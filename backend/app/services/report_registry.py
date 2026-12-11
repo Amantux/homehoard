@@ -33,11 +33,11 @@ itself stays ignorant of which report a row belongs to.
   report's quirks mean — each entry declares its own.
 """
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Callable, Mapping, TypeAlias
 
 from ..models import Item, MaintenanceEntry
 from ..timeutil import as_utc, utcnow
+from .report_dates import is_expiring, today_local
 
 # Warranties within this window of the expiry date are "expiring" for report
 # purposes. (The alert digest applies its own shorter window — services/alerts.)
@@ -297,15 +297,25 @@ def _lookup(item_ref: str, *, group_id: str | None = None, db: Any = None):
     return None
 
 
-def warranty_status(item: Item, now) -> str:
-    """One of: lifetime, active, expiring, expired, none — the row's status source."""
+def warranty_status(item: Item, now=None, group=None) -> str:
+    """One of: lifetime, active, expiring, expired, none — the row's status source.
+
+    ``group`` scopes the household whose local calendar day the "expiring soon"
+    window measures against; it defaults to the item's own group. Warranty dates
+    are calendar days (stored as UTC midnight), so the window compares the stored
+    day against the household's local today — the day that rolls over at local
+    midnight, never UTC's — through the shared date helper. The stored value is
+    never shifted.
+    """
     if item.lifetime_warranty:
         return "lifetime"
     if not item.warranty_expires:
         return "none"
+    now = as_utc(now) or utcnow()
     if as_utc(item.warranty_expires) < now:
         return "expired"
-    if as_utc(item.warranty_expires) < now + timedelta(days=_EXPIRING_SOON_DAYS):
+    today = today_local(group if group is not None else item.group_id, now=now)
+    if is_expiring(item.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
         return "expiring"
     return "active"
 
