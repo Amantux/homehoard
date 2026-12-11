@@ -2,13 +2,16 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { useAuth } from '../stores/auth'
 import { money, loadCurrency } from '../format'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import GettingStartedChecklist from '../components/GettingStartedChecklist.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
+const auth = useAuth()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -62,6 +65,14 @@ const tiles = () => [
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
   <template v-else>
+    <!-- First run: no items yet -> the checklist points at the next step.
+         Once an item exists it stops rendering (itemCount > 0). -->
+    <GettingStartedChecklist
+      v-if="stats && stats.totalItems === 0"
+      :item-count="stats.totalItems"
+      :household-ready="!!auth.user?.groupId"
+    />
+
     <!-- The briefing: only rendered when something needs attention, so a calm
          household gets a calm dashboard. Each line goes to where you act on it. -->
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">

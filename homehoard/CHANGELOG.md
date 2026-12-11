@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A getting-started checklist for a brand-new household.** While your
+  inventory is still empty, the Dashboard shows a three-step checklist — create
+  your household, add your first item, open the inventory report. Each step ticks
+  off as you finish it and links straight to what's next, and the checklist stops
+  showing once your first item exists. It reads data the app already has;
+  nothing extra is stored.
+
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
   inventory valuation & insurance summary, an attention digest of what needs a

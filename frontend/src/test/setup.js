@@ -1,26 +1,40 @@
-// Vitest global setup: give the test environment a `localStorage` global.
+// Vitest global setup — runs once per test file inside that file's environment.
 //
-// happy-dom (the @vitest-environment happy-dom files) does not expose a
-// `localStorage` global on its own in the versions we pin — without one the ui
-// pinia store blows up in its state initializer (`localStorage.getItem(
-// THEME)`) and any view test that touches storage fails with "Cannot read
-// properties of undefined (reading 'getItem'/'clear')". Views and stores read
-// through the standard global, so a single fallback here covers every suite
-// without each test having to stub storage itself.
+// The SPA reads browser storage (theme, item view, auth token, …) through the
+// standard `localStorage` global at module/store init time. happy-dom exposes it
+// on its Window, but the wiring between happy-dom's window and the Node global
+// the test code runs against has to be made explicit — without this, every test
+// that mounts a component backed by the ui store / api layer crashes at store
+// creation with "Cannot read properties of undefined (reading 'getItem')".
 //
-// Tests that need to control storage can still vi.stubGlobal('localStorage', …)
-// — those stubs win over this fallback.
+// Tests that need a specific store can still override via `vi.stubGlobal` /
+// `vi.spyOn` — this only fills the gap when nothing else has.
+import { vi } from 'vitest'
 
-class MemStorage {
-  constructor() { this._m = new Map() }
-  get length() { return this._m.size }
-  getItem(k) { return this._m.has(String(k)) ? this._m.get(String(k)) : null }
-  setItem(k, v) { this._m.set(String(k), String(v)) }
-  removeItem(k) { this._m.delete(String(k)) }
-  clear() { this._m.clear() }
-  key(i) { return Array.from(this._m.keys())[i] ?? null }
+const memoryStorage = () => {
+  const data = new Map()
+  return {
+    getItem: (k) => (data.has(String(k)) ? data.get(String(k)) : null),
+    setItem: (k, v) => void data.set(String(k), String(v)),
+    removeItem: (k) => void data.delete(String(k)),
+    clear: () => void data.clear(),
+    key: (i) => Array.from(data.keys())[i] ?? null,
+    get length() {
+      return data.size
+    },
+  }
 }
 
 if (typeof globalThis.localStorage === 'undefined') {
-  globalThis.localStorage = new MemStorage()
+  globalThis.localStorage = memoryStorage()
 }
+if (typeof globalThis.sessionStorage === 'undefined') {
+  globalThis.sessionStorage = memoryStorage()
+}
+
+// The api layer reads the token through the same global; keep it truthful.
+if (typeof globalThis.localStorage !== 'undefined') {
+  vi.stubGlobal('localStorage', globalThis.localStorage)
+}
+
+export {}

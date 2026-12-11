@@ -33,8 +33,10 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
   },
-  // One storage global for every suite — happy-dom does not expose `localStorage`
-  // on its own, and views/stores read it as a plain global.
+  // Vitest reads its own options off the vite config. The happy-dom environment
+  // needs the browser globals (localStorage in particular) on the Node global the
+  // tests execute against; without this setup every DOM test backed by the ui store
+  // or api layer crashes at store creation.
   test: {
     setupFiles: ['./src/test/setup.js'],
   },
