@@ -25,6 +25,13 @@
   their due date, and items missing key facts — each with its severity, the
   specific gap, the due date and a one-tap link to the item. An inventory with
   nothing to report shows its all-clear line instead.
+- **Warranty "expiring soon" now turns over on your local day.** The Report
+  page measured its "expiring soon" window against UTC's clock while the
+  Home Assistant alert digest used the household's local calendar day, so
+  near midnight — or outside UTC — the two could disagree and a warranty
+  could start or end its warning a day early or late. Both now follow one
+  local-day rule: a warranty turns "expiring" and then "expired" on the day
+  you actually see it, and the Report page and the digest always agree.
 - **Screen readers now hear the status, and every status has words.** Colored
   chips, dots and badges on the dashboard, the inventory report and the Home
   Assistant card always sit beside a visible plain-language label, and each of
