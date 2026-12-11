@@ -1,9 +1,14 @@
+import hashlib
+import json
+from datetime import timedelta
+
 from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
-from ..models import Notifier
+from ..models import DispatchState, Notifier
 from ..auth import login_required, current_group, current_user
 from ..schemas.serializers import notifier_out
+from ..timeutil import as_utc, utcnow
 # The SSRF guard lives in the service so the API and the dispatcher share one
 # definition and both validate at the point of use.
 from ..services.notify import url_is_safe as _url_is_safe
@@ -11,6 +16,28 @@ from ._scoping import get_owned_or_404
 from ._validation import json_body
 
 bp = Blueprint("notifiers", __name__)
+
+# An unchanged digest re-notifies at most weekly: after this many days since
+# the last full send, one condensed "Still open" reminder goes out instead of
+# silence or a daily repeat. Fixed policy, not a config knob.
+NUDGE_AFTER_DAYS = 7
+
+
+def _attention_fingerprint(digest) -> str:
+    """sha256 over the digest's per-row attention content (idea 215).
+
+    One ``kind:json(row)`` string per row, sorted before hashing: covers every
+    field the digest renders (a rename, reschedule or to-person change alters
+    the body and must retrigger), is order-independent, and stores only a hash
+    — no household data rests in the state table."""
+    parts = []
+    for kind, key in (("checkout", "overdueCheckouts"),
+                      ("restock", "lowStock"),
+                      ("warranty", "warrantyExpiringSoon"),
+                      ("maintenance", "maintenanceOverdue")):
+        for row in digest.get(key) or []:
+            parts.append(f"{kind}:{json.dumps(row, sort_keys=True)}")
+    return hashlib.sha256("\n".join(sorted(parts)).encode()).hexdigest()
 
 
 def _get(notifier_id):
@@ -85,7 +112,13 @@ def dispatch_alerts():
     Assistant automation on a schedule (e.g. daily). By default it sends nothing
     when there are no alerts — pass ?force=1 to always send (useful for a "test
     the pipeline" automation). Household-wide: any member's active notifier
-    fires, so a shared install notifies everyone who opted in."""
+    fires, so a shared install notifies everyone who opted in.
+
+    Change-aware (idea 215): a daily digest that hasn't changed since the last
+    SUCCESSFUL send is skipped, with one condensed "Still open" nudge per week
+    until something changes. Per-group state lives in dispatch_state; it is
+    written only when at least one notifier accepted the send, so a delivery
+    failure never silences the next retry."""
     from ..services.alerts import alert_digest
     from ..services.notify import send_to_notifiers
 
@@ -101,10 +134,48 @@ def dispatch_alerts():
     if digest["isEmpty"] and not force:
         return jsonify({"sent": 0, "skipped": "no alerts", "digest": digest})
 
+    now = utcnow()
+    fp = _attention_fingerprint(digest)
+    state = db.session.get(DispatchState, gid)
+
+    nudge = False
+    if not force and state is not None and state.fingerprint == fp:
+        # Unchanged digest: skip inside the week of the last full send …
+        if now - as_utc(state.last_sent_at) < timedelta(days=NUDGE_AFTER_DAYS):
+            return jsonify({"sent": 0, "skipped": "unchanged", "digest": digest})
+        # … and at most one nudge per week after that.
+        if (state.last_nudge_at is not None
+                and now - as_utc(state.last_nudge_at) < timedelta(days=NUDGE_AFTER_DAYS)):
+            return jsonify({"sent": 0, "skipped": "unchanged", "digest": digest})
+        nudge = True
+
+    if nudge:
+        counts = digest["counts"]
+        body = (f"Still open ({sum(counts.values())}): "
+                f"{counts['restock']} low, "
+                f"{counts['overdueCheckouts']} overdue for return, "
+                f"{counts['warrantyExpiringSoon']} warranty expiring, "
+                f"{counts['maintenanceOverdue']} maintenance overdue")
+    else:
+        body = digest["text"]
+
     notifiers = (db.session.query(Notifier)
                  .filter_by(group_id=gid, is_active=True).all())
-    results = send_to_notifiers(notifiers, title="HomeHoard alerts",
-                                body=digest["text"])
+    results = send_to_notifiers(notifiers, title="HomeHoard alerts", body=body)
+
+    if any(r["ok"] for r in results):
+        # Record state only on a delivered send (zero notifiers → no state, so
+        # a notifier added later still gets the next full send).
+        if state is None:
+            state = DispatchState(group_id=gid, fingerprint=fp)
+            db.session.add(state)
+        if nudge:
+            state.last_nudge_at = now
+        else:
+            state.fingerprint = fp
+            state.last_sent_at = now
+        db.session.commit()
+
     return jsonify({"sent": sum(1 for r in results if r["ok"]),
                     "attempted": len(results), "results": results,
                     "digest": digest})

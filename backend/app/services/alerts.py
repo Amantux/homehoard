@@ -122,6 +122,11 @@ def alert_digest(group_id, now=None):
         "counts": counts,
         "overdueCheckouts": [{"id": i.id, "name": i.name,
                               "to": i.checked_out_to} for i in overdue_checkouts],
+        # Per-row restock detail: the only consumer is the dispatcher's
+        # change-aware fingerprint (idea 215), which needs the row fields the
+        # text renders. Additive — no existing key, text or count changes.
+        "lowStock": [{"id": r["id"], "name": r["name"],
+                      "suggestedQuantity": r["suggestedQuantity"]} for r in low],
         "warrantyExpiringSoon": [
             {"id": i.id, "name": i.name,
              "expires": i.warranty_expires.date().isoformat()}

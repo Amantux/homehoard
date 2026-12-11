@@ -38,6 +38,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   source is never modified.
 
 ### Changed
+- **Daily alert digest is change-aware.** The notifier dispatch (`POST
+  /api/v1/notifiers/dispatch`, normally driven by a daily HA automation) now
+  records a sha256 fingerprint of the delivered digest per group. When nothing
+  has changed since the last *successful* send, the run is skipped
+  (`"skipped": "unchanged"`) instead of re-notifying the household; after a
+  week it sends one condensed `Still open (N): …` reminder, at most weekly,
+  until something changes or is resolved. A changed digest, a first send, or
+  `?force=1` (owner-only) always goes out in full. A run where no notifier
+  accepted the send records nothing, so the next run retries — a delivery
+  failure never silences alerts. The digest payload gains an additive
+  `lowStock` row list; existing keys, counts and text are unchanged, and the
+  HA summary and report endpoints are unaffected.
 - **Schema is now managed by Alembic** (`backend/migrations/`) on both SQLite and
   Postgres, replacing the bespoke `create_all` + `_migrate` startup path. Existing
   SQLite databases are brought up to the baseline and adopted automatically on
