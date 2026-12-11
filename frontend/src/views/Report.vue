@@ -6,6 +6,7 @@ import { useUI } from '../stores/ui'
 import { shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { loadReport, downloadReportCsv, reportEnvelope } from '../utils/report'
+import { severityLabel } from '../utils/severityLabels'
 
 const ui = useUI()
 const route = useRoute()
@@ -32,8 +33,17 @@ function money(v) {
   try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: cur.value }).format(v || 0) }
   catch (e) { return (v || 0).toFixed(2) }
 }
-const WLABEL = { lifetime: 'Lifetime', active: 'Active', expiring: 'Expiring soon', expired: 'Expired', none: '—' }
-function wlabel(s) { return WLABEL[s] || s }
+// The report's overall completeness / severity, phrased for the polite
+// live region that announces it as soon as the report loads.
+const reportDigest = computed(() => {
+  const s = report.value?.summary
+  const w = s?.warranty || {}
+  const total = (w.lifetime || 0) + (w.active || 0) + (w.expiring || 0) + (w.expired || 0) + (w.none || 0)
+  const attention = (w.expiring || 0) + (w.expired || 0)
+  if (!s || total === 0) return 'Inventory report: nothing needs attention'
+  const plural = attention === 1 ? 'warranty needs' : 'warranties need'
+  return `Inventory report: ${attention} ${plural} attention`
+})
 
 const generated = computed(() => {
   const d = env.value.generatedAt
@@ -70,10 +80,8 @@ const missingFields = computed(() => {
 // item whose warranty lapsed/approaches, that is still checked out past its due
 // date, or whose key facts are missing. The backend orders them expired, then
 // expiring, then stale/incomplete, due date within a level; we only render.
-const SEV_LABELS = { expired: 'Expired', expiring: 'Expiring soon', stale: 'Stale', incomplete: 'Incomplete' }
 const SEV_CLASS = { expired: 'sev-expired', expiring: 'sev-expiring', stale: 'sev-stale', incomplete: 'sev-incomplete' }
 const attention = computed(() => report.value?.summary?.attention || [])
-function sevLabel(s) { return WLABEL[s] || SEV_LABELS[s] || s }
 function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
 
 function printPage() { window.print() }
@@ -109,6 +117,10 @@ async function downloadCsv() {
   <div v-else-if="report && isInventory" class="report">
     <p class="muted" style="margin-top:-4px">Documented value (purchase price × quantity) · generated {{ generated }}</p>
 
+    <!-- Polite live region: screen readers announce the report's overall
+         completeness / severity as soon as it loads. -->
+    <p class="visually-hidden" aria-live="polite">{{ reportDigest }}</p>
+
     <!-- Summary -->
     <div class="sum-grid">
       <div class="sum"><div class="v">{{ money(report.summary.totalValue) }}</div><div class="l">Total value</div></div>
@@ -121,9 +133,9 @@ async function downloadCsv() {
       <div class="card">
         <strong>Warranty:</strong>
         <span class="chip">{{ report.summary.warranty.active + report.summary.warranty.lifetime }} covered</span>
-        <span class="chip">{{ report.summary.warranty.expiring }} expiring soon</span>
-        <span class="chip">{{ report.summary.warranty.expired }} expired</span>
-        <span class="chip">{{ report.summary.warranty.none }} none</span>
+        <span class="chip">{{ report.summary.warranty.expiring }} {{ severityLabel('expiringSoon') }}</span>
+        <span class="chip">{{ report.summary.warranty.expired }} {{ severityLabel('expired') }}</span>
+        <span class="chip">{{ report.summary.warranty.none }} {{ severityLabel('none') }}</span>
       </div>
 
       <div class="card">
@@ -143,7 +155,7 @@ async function downloadCsv() {
       <div v-if="!attention.length" class="muted">Nothing needs attention — your inventory looks healthy.</div>
       <ul v-else class="attention-list">
         <li v-for="r in attention" :key="r.id" class="row attention-row">
-          <span class="chip" :class="sevClass(r.severity)">{{ sevLabel(r.severity) }}</span>
+          <span class="chip" :class="sevClass(r.severity)">{{ severityLabel(r.severity) }}</span>
           <router-link class="fill" :to="'/items/' + r.id">{{ r.name }}</router-link>
           <span class="muted">{{ r.gap }}</span>
           <span class="txt-sm muted">{{ r.due ? shortDate(r.due) : '—' }}</span>
@@ -193,7 +205,7 @@ async function downloadCsv() {
             <td class="num">{{ money(it.purchasePrice) }}</td>
             <td class="num">{{ money(it.lineValue) }}</td>
             <td>{{ it.insured ? '✓' : '—' }}</td>
-            <td>{{ wlabel(it.warrantyStatus) }}</td>
+            <td><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
           </tr>
         </tbody>
       </table>
