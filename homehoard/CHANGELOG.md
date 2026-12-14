@@ -25,6 +25,13 @@
   their due date, and items missing key facts — each with its severity, the
   specific gap, the due date and a one-tap link to the item. An inventory with
   nothing to report shows its all-clear line instead.
+- **The inventory report shows what falls due, and when.** A new **Needs
+  attention** card on the Report page lists warranties about to lapse and items
+  still out on loan, bucketed against your household's local day: **Expired**,
+  **This week** (through the next 7 days) and **This month** (through the next
+  30), each row linking to the item. Anything due later, a lifetime warranty or
+  an item that is not actually lent out is left out, and an inventory with
+  nothing due shows a single "Nothing due" line.
 - **Warranty "expiring soon" now turns over on your local day.** The Report
   page measured its "expiring soon" window against UTC's clock while the
   Home Assistant alert digest used the household's local calendar day, so
