@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { money, loadCurrency } from '../format'
@@ -7,8 +7,10 @@ import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
+import { useConfirm } from '../composables/useConfirm'
 
 const router = useRouter()
+const confirm = useConfirm()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -35,11 +37,86 @@ const { loading, error, reload: load } = useLoader(async () => {
     overdueLends,
     warranty30: ha.warrantiesExpiring?.days30 || 0,
     maintOverdue: ha.maintenance?.overdue || 0,
+    maintEntries: ha.maintenance?.entries || [],
     restock: ha.restock?.count || 0,
+    restockItems: ha.restock?.items || [],
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
   }
 })
+
+// One-tap clears from the attention rows, keyed by row id. Set on tap so the row
+// clears before the write lands; removed again on failure so it comes back. On
+// success the /ha/summary reload re-renders the block from server truth.
+const cleared = ref({})
+// Row id -> what its pending write is doing, so a busy row can't fire twice.
+const busy = ref({})
+// Row id -> the failure, shown inline next to that row (never a global toast).
+const rowErrors = ref({})
+
+const overdueLends = computed(() => (attention.value?.overdueLends || []).filter((i) => !cleared.value[i.id]))
+const maintRows = computed(() => (attention.value?.maintEntries || []).filter((e) => e.overdue && !cleared.value[e.id]))
+const lowConsumables = computed(() => (attention.value?.restockItems || []).filter((r) => !cleared.value[r.id]))
+
+// Optimistic clear -> existing mutation -> re-fetch /ha/summary. The row clears
+// locally first (no refetch-driven state), and a failure restores it.
+async function act(rowId, label, perform) {
+  if (busy.value[rowId]) return
+  cleared.value = { ...cleared.value, [rowId]: true }
+  busy.value = { ...busy.value, [rowId]: label }
+  try {
+    await perform()
+    await load()
+  } catch (e) {
+    const next = { ...cleared.value }
+    delete next[rowId]
+    cleared.value = next
+    rowErrors.value = { ...rowErrors.value, [rowId]: e?.message || 'That didn’t go through.' }
+  } finally {
+    const next = { ...busy.value }
+    delete next[rowId]
+    busy.value = next
+  }
+}
+
+async function checkIn(item) {
+  // Closing an overdue loan is a household decision, not a foregone conclusion:
+  // it goes through the confirm modal before the one-tap check-in runs.
+  if (!(await confirm({
+    title: `Check “${item.name}” back in?`,
+    body: 'It was out past its due date — checking it in closes that loan.',
+    confirmLabel: 'Check in',
+    danger: false,
+  }))) return
+  await act(item.id, '📥 Checking in…', async () => {
+    await api.post(`/items/${item.id}/checkin`, {})
+  })
+}
+
+async function completeMaintenance(entry) {
+  // "Done" closes a job that can only be closed once (the server refuses a re-do
+  // with onlyIfOpen), so it asks before it closes the job out.
+  if (!(await confirm({
+    title: `Mark “${entry.name}” done?`,
+    body: 'This closes the overdue maintenance job; it cannot be logged done again.',
+    confirmLabel: 'Mark done',
+    danger: true,
+  }))) return
+  await act(entry.id, '🔧 Marking done…', async () => {
+    await api.put(`/items/${entry.itemId}/maintenance/${entry.id}`, {
+      completedDate: new Date().toISOString().slice(0, 10),
+      onlyIfOpen: true,
+    })
+  })
+}
+
+async function buyRestock(item) {
+  // One tap records a purchase; a failed write keeps the row, and the Restock
+  // page already offers Undo for a mistaken buy — same contract.
+  await act(item.id, `🛒 Bought ${item.suggestedQuantity}`, async () => {
+    await api.post(`/restock/${item.id}/restocked`, { quantity: item.suggestedQuantity })
+  })
+}
 
 const tiles = () => [
   { icon: '📦', label: 'Items', value: stats.value.totalItems, to: '/items' },
@@ -67,21 +144,37 @@ const tiles = () => [
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.overdueLends.length }} overdue</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
-        </router-link>
-        <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.maintOverdue }}</span>
-          <span>maintenance job{{ attention.maintOverdue === 1 ? '' : 's' }} overdue</span>
-        </router-link>
-        <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.restock }}</span>
-          <span>consumable{{ attention.restock === 1 ? '' : 's' }} running low</span>
-        </router-link>
+        <!-- Overdue checkouts: one row per lend still out. The check-in clears
+             the row in place; the router-link beside the button is the context
+             affordance (who has it). -->
+        <div v-for="i in overdueLends" :key="'checkout-' + i.id" class="row" style="gap:8px;align-items:center">
+          <span class="badge danger">Overdue</span>
+          <router-link :to="'/checkouts'" class="fill">{{ i.name }}{{ i.to ? ' (to ' + i.to + ')' : '' }} still out</router-link>
+          <button class="secondary sm" :disabled="!!busy[i.id]" @click="checkIn(i)">{{ busy[i.id] || '📥 Check in' }}</button>
+          <span v-if="rowErrors[i.id]" class="row-error">{{ rowErrors[i.id] }}</span>
+        </div>
+
+        <!-- Overdue maintenance: one row per open job past its date. -->
+        <div v-for="m in maintRows" :key="'maint-' + m.id" class="row" style="gap:8px;align-items:center">
+          <span class="badge danger">Overdue</span>
+          <router-link :to="'/maintenance'" class="fill">{{ m.name }}</router-link>
+          <button class="secondary sm" :disabled="!!busy[m.id]" @click="completeMaintenance(m)">{{ busy[m.id] || '🔧 Mark done' }}</button>
+          <span v-if="rowErrors[m.id]" class="row-error">{{ rowErrors[m.id] }}</span>
+        </div>
+
+        <!-- Consumables running low: one row per item. -->
+        <div v-for="r in lowConsumables" :key="'restock-' + r.id" class="row" style="gap:8px;align-items:center">
+          <span class="badge warn">Low</span>
+          <router-link :to="'/restock'" class="fill">{{ r.name }} running low</router-link>
+          <button class="secondary sm" :disabled="!!busy[r.id]" @click="buyRestock(r)">{{ busy[r.id] || '🛒 Bought it' }}</button>
+          <span v-if="rowErrors[r.id]" class="row-error">{{ rowErrors[r.id] }}</span>
+        </div>
+
+        <!-- Warranties expiring within 30 days: no mutation maps to this yet, so
+             it stays a link-only row. -->
         <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ attention.warranty30 }}</span>
-          <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
+          <span class="fill">warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
         </router-link>
       </div>
     </div>
@@ -125,3 +218,9 @@ const tiles = () => [
     </div>
   </template>
 </template>
+
+<style scoped>
+/* An inline per-row error wraps under the action instead of stretching the row. */
+.row { flex-wrap: wrap; }
+.row-error { color: var(--danger); font-size: 0.85rem; }
+</style>
