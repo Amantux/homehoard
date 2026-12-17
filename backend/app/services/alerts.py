@@ -1,6 +1,7 @@
-"""The household alert digest — overdue lends, warranties expiring soon, overdue
-maintenance. One definition, consumed by the HA summary sensor and the notifier
-dispatch so the two never disagree about what counts as an alert.
+"""The household alert digest — overdue lends, checkouts due back soon,
+warranties expiring soon, overdue maintenance. One definition, consumed by the
+HA summary sensor and the notifier dispatch so the two never disagree about
+what counts as an alert.
 
 Each attention rule is declared exactly once, as an ``AttentionRule`` entry in
 ``ATTENTION_RULES``: the canonical rows it reads (``rows_fn`` — the superset
@@ -22,6 +23,10 @@ from ..timeutil import as_utc, to_local, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
+
+# Checkouts due back within this window (inclusive of today and day N) are
+# "due soon": nudge the borrower or extend the date before it goes overdue.
+CHECKOUT_DUE_SOON_DAYS = 3
 
 
 # ---- the date semantics, in one place ---------------------------------------
@@ -149,6 +154,20 @@ def _overdue_only(rows, today):
     return [r for r in rows if r["overdue"]]
 
 
+def _checkout_due_soon(rows, today):
+    """Checkouts due back within the nudge window, soonest first.
+
+    The window starts today — a checkout due today nudges, it is not overdue —
+    and runs through day CHECKOUT_DUE_SOON_DAYS inclusive, so it is disjoint
+    from _overdue_only by construction. Sorted by due date: the digest's text
+    line and rows section mirror that order.
+    """
+    due_soon = [r for r in rows
+                if r["checkout_due"]
+                and in_window(today, r["checkout_due"].date(), CHECKOUT_DUE_SOON_DAYS)]
+    return sorted(due_soon, key=lambda r: r["checkout_due"])
+
+
 def _warranty_soon(rows, today):
     return [r for r in rows
             if in_window(today, r["warranty_expires"].date(), WARRANTY_SOON_DAYS)]
@@ -168,8 +187,10 @@ class AttentionRule:
     them. ``select_fn(rows, today)`` picks the rows that count as an alert.
     ``name_fn``/``project_fn`` render a row into the digest's text line and
     into its rows section (``project_fn`` is None for rules the digest counts
-    but does not list). ``link`` is the tap-through hash route, rendered only
-    when PUBLIC_URL is set.
+    but does not list). The text line shows at most ``cap`` names; the section
+    carries at most ``section_cap`` rows (``None``: every flagged row).
+    ``link`` is the tap-through hash route, rendered only when PUBLIC_URL is
+    set.
     """
 
     key: str                                # digest counts/rows key
@@ -184,6 +205,7 @@ class AttentionRule:
     project_fn: Callable[[dict], dict] | None
     link: str | None
     end: str = "."                          # punctuation after the name list
+    section_cap: int | None = None          # rows per digest section; None = all
 
 
 # Table order is the digest's text-line order.
@@ -200,6 +222,24 @@ ATTENTION_RULES: tuple[AttentionRule, ...] = (
         name_fn=lambda r: r["name"] + (f" (to {r['to']})" if r["to"] else ""),
         project_fn=lambda r: {"id": r["id"], "name": r["name"], "to": r["to"]},
         link="/checkouts",
+    ),
+    AttentionRule(
+        key="checkoutDueSoon",
+        title=f"Due back within {CHECKOUT_DUE_SOON_DAYS} days",
+        visibility="never_hidden",
+        window_days=CHECKOUT_DUE_SOON_DAYS,
+        extended_window_days=None,
+        cap=10,
+        rows_fn=_checkout_rows,
+        select_fn=_checkout_due_soon,
+        name_fn=lambda r: r["name"] + (f" (to {r['to']})" if r["to"] else ""),
+        project_fn=lambda r: {"id": r["id"], "name": r["name"], "to": r["to"],
+                              "due": r["checkout_due"].date().isoformat()},
+        link="/checkouts",
+        # The section mirrors the text line's 10 names (the sibling sections
+        # are uncapped on purpose — they are the actionable lists, this is the
+        # heads-up that something is due back before it is overdue).
+        section_cap=10,
     ),
     AttentionRule(
         key="restock",
@@ -254,9 +294,10 @@ def alert_digest(group_id, now=None):
 
     One loop over ATTENTION_RULES: counts and the rows sections key off each
     rule, text lines follow the table in order — names capped at ``rule.cap``,
-    tap-through links only when PUBLIC_URL is set. `now` is injectable for
-    testing. `isEmpty` is True when nothing needs attention, so a caller can
-    skip sending a "nothing to report" message."""
+    sections at ``rule.section_cap``, tap-through links only when PUBLIC_URL
+    is set. `now` is injectable for testing. `isEmpty` is True when nothing
+    needs attention, so a caller can skip sending a "nothing to report"
+    message."""
     today = local_today(now)
 
     # Tap-through links make the digest actionable — but only when the operator
@@ -277,7 +318,8 @@ def alert_digest(group_id, now=None):
         flagged = rule.select_fn(rule.rows_fn(group_id, today), today)
         counts[rule.key] = len(flagged)
         if rule.project_fn is not None:
-            sections[rule.key] = [rule.project_fn(r) for r in flagged]
+            shown = flagged if rule.section_cap is None else flagged[:rule.section_cap]
+            sections[rule.key] = [rule.project_fn(r) for r in shown]
         if flagged:
             names = ", ".join(rule.name_fn(r) for r in flagged[:rule.cap])
             line = f"{rule.title} ({len(flagged)}): {names}{rule.end}"

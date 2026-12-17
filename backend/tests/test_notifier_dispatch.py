@@ -32,6 +32,7 @@ def test_alert_digest_collects_the_three_alert_kinds(auth_client, app):
         db.session.commit()
         digest = alert_digest(gid, now=now)
     assert digest["counts"] == {"overdueCheckouts": 1,
+                                "checkoutDueSoon": 0,
                                 "warrantyExpiringSoon": 1,
                                 "maintenanceOverdue": 1,
                                 "restock": 0}
@@ -78,22 +79,31 @@ def test_alert_digest_pins_the_rule_boundaries(auth_client, app):
     # due today is not overdue — on either rule
     assert digest["counts"]["overdueCheckouts"] == 0
     assert digest["counts"]["maintenanceOverdue"] == 0
+    # ...but a checkout due today IS the due-soon nudge's first day
+    assert digest["counts"]["checkoutDueSoon"] == 1
 
 
 def test_attention_rule_table_declares_every_rule_once():
-    """The four attention rules are data, declared once: every surface reads
+    """The five attention rules are data, declared once: every surface reads
     windows, caps and visibility from this table instead of re-declaring them.
     never-hidden is the security invariant — notification text outlives the
     sender's session."""
-    from app.services.alerts import ATTENTION_RULES, WARRANTY_SOON_DAYS
+    from app.services.alerts import (ATTENTION_RULES, CHECKOUT_DUE_SOON_DAYS,
+                                     WARRANTY_SOON_DAYS)
 
     rules = {r.key: r for r in ATTENTION_RULES}
-    assert set(rules) == {"overdueCheckouts", "restock",
+    assert set(rules) == {"overdueCheckouts", "checkoutDueSoon", "restock",
                           "warrantyExpiringSoon", "maintenanceOverdue"}
     assert all(r.visibility == "never_hidden" for r in rules.values())
     # the one window declaration, referenced — not repeated
     assert rules["warrantyExpiringSoon"].window_days == WARRANTY_SOON_DAYS
+    assert rules["checkoutDueSoon"].window_days == CHECKOUT_DUE_SOON_DAYS
     assert all(r.cap == 10 for r in rules.values())
+    # the due-soon section is the one that caps itself to the text line's
+    # 10 names; the actionable sections carry every flagged row
+    assert rules["checkoutDueSoon"].section_cap == 10
+    assert all(r.section_cap is None for k, r in rules.items()
+               if k != "checkoutDueSoon")
     # the longer windows /ha/summary extends with, declared on the same rule
     assert rules["warrantyExpiringSoon"].extended_window_days == 90
     assert rules["maintenanceOverdue"].extended_window_days == 30

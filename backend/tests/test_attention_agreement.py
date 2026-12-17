@@ -1,7 +1,7 @@
 """The digest, /ha/summary and the MCP tools are three renderings of ONE rule
 table — this pins that they cannot drift.
 
-One household (``household``) exercises all four attention rules at their
+One household (``household``) exercises all five attention rules at their
 boundaries at once, and ``surfaces`` feeds it through every consumer:
 
 * ``alert_digest(gid)`` — the notifier's digest, called directly;
@@ -13,8 +13,8 @@ boundaries at once, and ``surfaces`` feeds it through every consumer:
 
 Household contents:
 
-* checkouts — one overdue, one due TODAY (due today is not overdue), one
-  hidden + overdue;
+* checkouts — one overdue, one due TODAY (the due-soon nudge's first day —
+  not overdue), one hidden + overdue;
 * warranties — expiring today, +30, +31, +90 (the 30-day window keeps
   today/+30; the summary's 90-day list keeps all four), a lifetime-warranty
   item and a sold item (both excluded), plus a hidden one inside the 30-day
@@ -33,10 +33,12 @@ checked against the widest possible visibility and still must not name them.
 
 Agreement contract (the counts): digest ``counts.restock`` == summary
 ``restock.count``; ``counts.overdueCheckouts`` == the checkedOutItems flagged
-overdue; ``counts.warrantyExpiringSoon`` == ``warrantiesExpiring.days30``;
-``counts.maintenanceOverdue`` == ``maintenance.overdue``. Rows agree by id-set
-and shared-field equality; the MCP wrappers must return the summary's rows
-verbatim.
+overdue; ``counts.checkoutDueSoon`` — the digest's own nudge window, the
+summary carries no due dates — is pinned below as a projection of the
+summary's checked-out rows; ``counts.warrantyExpiringSoon`` ==
+``warrantiesExpiring.days30``; ``counts.maintenanceOverdue`` ==
+``maintenance.overdue``. Rows agree by id-set and shared-field equality; the
+MCP wrappers must return the summary's rows verbatim.
 
 Verification sweep (read-only — every downstream consumer still reads fields
 this endpoint returns; no production change was needed):
@@ -53,11 +55,13 @@ this endpoint returns; no production change was needed):
   ``maintenance.{overdue,upcoming30,entries}``, ``restock.{count,items}`` —
   every key exists in the shape ``test_shapes_are_stable`` pins.
 * ``blueprints/automation/homehoard/homehoard_daily_digest.yaml``: reads the
-  restock sensor's ``items`` attribute and the maintenance sensor's
-  ``entries`` attribute (the SENSORS attrs_fn passthroughs above), then uses
-  ``oneTap``/``name``/``suggestedQuantity``/``id`` on restock rows and
-  ``overdue``/``name``/``itemName``/``itemId``/``id`` on entries — all still
-  in the rows this test pins.
+  restock sensor's ``items`` attribute, the maintenance sensor's ``entries``
+  attribute and the checked-out sensor's ``items`` attribute (the SENSORS
+  attrs_fn passthroughs above), then uses ``oneTap``/``name``/
+  ``suggestedQuantity``/``id`` on restock rows, ``overdue``/``name``/
+  ``itemName``/``itemId``/``id`` on entries and ``overdue``/``name``/``to``/
+  ``daysOverdue`` on checked-out rows (most-overdue-first) — all still in the
+  rows this test pins.
 * ``frontend/src/views/Dashboard.vue`` attention: ``checkedOutItems[].overdue``
   (and ``.name``/``.to``), ``warrantiesExpiring?.days30``,
   ``maintenance?.overdue``, ``restock?.count`` — all present.
@@ -76,7 +80,7 @@ from app.timeutil import utcnow
 
 @pytest.fixture()
 def household(auth_client, app, gid, make_item):
-    """One household exercising all four attention rules at their boundaries.
+    """One household exercising all five attention rules at their boundaries.
 
     Built through the public API — the same routes the real clients use — and
     left vault-UNLOCKED, so every surface is checked against the widest
@@ -204,9 +208,11 @@ def surfaces(household, app, auth_client, monkeypatch, call_tool):
 
 
 def test_counts_agree_across_surfaces(surfaces, household):
-    """The four counts, pinned to the fixture AND equal across surfaces."""
+    """The five counts, pinned to the fixture AND equal across surfaces."""
+    h = household
     s = surfaces
     assert s.digest["counts"] == {"restock": 25, "overdueCheckouts": 1,
+                                  "checkoutDueSoon": 1,
                                   "warrantyExpiringSoon": 2,
                                   "maintenanceOverdue": 1}
     assert s.summary["restock"]["count"] == 25
@@ -214,6 +220,11 @@ def test_counts_agree_across_surfaces(surfaces, household):
     assert s.summary["maintenance"]["overdue"] == 1
     overdue = [r for r in s.summary["checkedOutItems"] if r["overdue"]]
     assert s.digest["counts"]["overdueCheckouts"] == len(overdue) == 1
+    # The due-soon nudge is the digest's own window: its only member is the
+    # checkout due today, and it is disjoint from the overdue rows.
+    due_soon = s.digest["checkoutDueSoon"]
+    assert {r["id"] for r in due_soon} == {h.due_today["id"]}
+    assert not {r["id"] for r in due_soon} & {r["id"] for r in overdue}
 
 
 def test_digest_rows_are_the_summary_rows(surfaces, household):
@@ -247,6 +258,16 @@ def test_digest_rows_are_the_summary_rows(surfaces, household):
     assert set(c_digest) == {i for i, r in checked.items() if r["overdue"]}
     assert set(c_digest) == {h.late["id"]}
     for item_id, row in c_digest.items():
+        assert (row["name"], row["to"]) == (checked[item_id]["name"],
+                                            checked[item_id]["to"])
+
+    # Due-soon: the digest's own window, still a projection — the same ids and
+    # shared fields as the summary's checked-out rows (the due date itself is
+    # digest-only), and disjoint from the overdue section.
+    ds_digest = {r["id"]: r for r in d["checkoutDueSoon"]}
+    assert set(ds_digest) == {h.due_today["id"]}
+    assert not set(ds_digest) & set(c_digest)
+    for item_id, row in ds_digest.items():
         assert (row["name"], row["to"]) == (checked[item_id]["name"],
                                             checked[item_id]["to"])
 
@@ -287,12 +308,13 @@ def test_hidden_items_reach_no_surface(surfaces, household, auth_client):
     # Digest: exact counts, no hidden rows, no hidden (or hidden borrower's)
     # name in the text.
     assert s.digest["counts"] == {"restock": 25, "overdueCheckouts": 1,
+                                  "checkoutDueSoon": 1,
                                   "warrantyExpiringSoon": 2,
                                   "maintenanceOverdue": 1}
     for name in hidden_names:
         assert name not in s.digest["text"]
-    for section in ("overdueCheckouts", "warrantyExpiringSoon",
-                    "maintenanceOverdue"):
+    for section in ("overdueCheckouts", "checkoutDueSoon",
+                    "warrantyExpiringSoon", "maintenanceOverdue"):
         assert not hidden_ids & {r["id"] for r in s.digest[section]}
 
     # Summary: the raw JSON never even mentions them, and no named list
@@ -353,11 +375,17 @@ def test_rule_boundaries_hold_on_every_surface(surfaces, household):
     assert entries["Belt replacement"]["overdue"] is False
     assert {r["id"] for r in d["maintenanceOverdue"]} == {h.filt["id"]}
 
-    # Checkouts: due today is NOT overdue; only the past-due one counts.
+    # Checkouts: due today is NOT overdue — it is the due-soon window's first
+    # day and its only member; only the past-due one counts as overdue, and
+    # its daysOverdue is the whole-day count the blueprint prints.
     checked = {r["name"]: r for r in summ["checkedOutItems"]}
     assert checked["Lent late"]["overdue"] is True
+    assert checked["Lent late"]["daysOverdue"] == 2  # due day(-2)
     assert checked["Due today"]["overdue"] is False
+    assert checked["Due today"]["daysOverdue"] == 0
     assert {r["name"] for r in d["overdueCheckouts"]} == {"Lent late"}
+    assert {r["name"] for r in d["checkoutDueSoon"]} == {"Due today"}
+    assert d["checkoutDueSoon"][0]["due"] == h.today.isoformat()
 
 
 def test_text_and_list_caps_are_enforced(surfaces, household):
@@ -385,6 +413,7 @@ def test_text_and_list_caps_are_enforced(surfaces, household):
 
     # The other lines carry every flagged name (each is under the cap).
     assert "Lent late (to Bob)" in d["text"]
+    assert "Due today (to Carol)" in d["text"]
     assert "Warranty today — " in d["text"] and "Warranty +30 — " in d["text"]
     assert "Warranty +31" not in d["text"]  # outside the 30-day line
     assert "Filter change [Furnace]" in d["text"]
@@ -393,13 +422,15 @@ def test_text_and_list_caps_are_enforced(surfaces, household):
 def test_shapes_are_stable(surfaces):
     """The key sets the consumers above are written against."""
     d, summ = surfaces.digest, surfaces.summary
-    # The digest's counts carry exactly the four rule keys; its rows sections
+    # The digest's counts carry exactly the five rule keys; its rows sections
     # are exactly the rules that project rows (restock counts but does not
     # list).
     assert set(d["counts"]) == {"restock", "overdueCheckouts",
-                                "warrantyExpiringSoon", "maintenanceOverdue"}
-    assert set(d) == {"counts", "overdueCheckouts", "warrantyExpiringSoon",
-                      "maintenanceOverdue", "isEmpty", "text"}
+                                "checkoutDueSoon", "warrantyExpiringSoon",
+                                "maintenanceOverdue"}
+    assert set(d) == {"counts", "overdueCheckouts", "checkoutDueSoon",
+                      "warrantyExpiringSoon", "maintenanceOverdue",
+                      "isEmpty", "text"}
     # The summary's top-level keys — the contract the HA sensors, the digest
     # blueprint and the Dashboard read.
     assert set(summ) == {"health", "restock", "group", "recentItems",

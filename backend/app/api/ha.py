@@ -16,7 +16,7 @@ from ..models import Item, Bin, Label, Location
 from ..auth import login_required, current_group
 from .lookup import item_where
 from ..services import money
-# The four attention rules — canonical rows, windows, the overdue flag — are
+# The five attention rules — canonical rows, windows, the overdue flag — are
 # declared once in alerts.py and shared with the notifier dispatch, so the
 # summary sensor and notifications never disagree about what counts as an
 # alert. (calendar() still renders the raw warranty/maintenance queries.)
@@ -144,7 +144,13 @@ def summary():
             ],
             "checkedOutItems": [
                 {"id": r["id"], "name": r["name"], "to": r["to"],
-                 "overdue": r["overdue"]}
+                 "overdue": r["overdue"],
+                 # Whole calendar days past the due date, counted against the
+                 # same local today as `overdue` — the digest prints "- Nd
+                 # overdue" and ranks by it. 0 when not overdue or never given
+                 # a due date, so consumers need no None check.
+                 "daysOverdue": (today - r["checkout_due"].date()).days
+                 if r["overdue"] else 0}
                 for r in checkout_rows
             ],
             "locations": [

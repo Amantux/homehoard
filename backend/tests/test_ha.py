@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -116,6 +116,37 @@ def test_summary_carries_what_the_digest_blueprint_reads(auth_client, make_item)
     row = summary["maintenance"]["entries"][0]
     assert (row["id"], row["itemId"], row["name"], row["itemName"], row["overdue"]) == (
         entry["id"], item["id"], "Filter change", "Furnace", True)
+
+
+def test_summary_days_overdue_counts_whole_days_past_due(auth_client, monkeypatch, make_item):
+    """The digest blueprint prints "- {daysOverdue}d overdue" from this field and
+    ranks the most overdue checkouts by it; the payload carries no due date, so
+    it cannot compute the count itself. Whole calendar days past the due date,
+    0 when not overdue (or never given a due date)."""
+    import app.api.ha as ha
+    # Freeze the household's "today" so the exact day counts are asserted.
+    monkeypatch.setattr(
+        ha, "utcnow", lambda: datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc))
+    late = make_item("Ladder")
+    auth_client.post(f"/api/v1/items/{late['id']}/checkout",
+                     json={"person": "Sam", "due": "2026-06-12"})
+    open_ended = make_item("Drill")
+    auth_client.post(f"/api/v1/items/{open_ended['id']}/checkout",
+                     json={"person": "Bo"})
+    future = make_item("Saw")
+    auth_client.post(f"/api/v1/items/{future['id']}/checkout",
+                     json={"person": "Al", "due": "2026-06-20"})
+
+    rows = {r["id"]: r for r in
+            auth_client.get("/api/v1/ha/summary").get_json()["checkedOutItems"]}
+
+    assert set(rows[late["id"]]) == {"id", "name", "to", "overdue", "daysOverdue"}
+    assert rows[late["id"]]["overdue"] is True
+    assert rows[late["id"]]["daysOverdue"] == 3
+    assert rows[open_ended["id"]]["overdue"] is False
+    assert rows[open_ended["id"]]["daysOverdue"] == 0
+    assert rows[future["id"]]["overdue"] is False
+    assert rows[future["id"]]["daysOverdue"] == 0
 
 
 # --- the one-tap contract -----------------------------------------------------
