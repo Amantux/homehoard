@@ -7,6 +7,17 @@
   the **Checkouts** page, and the daily digest (and so its Home Assistant
   notification) names it in a "Due back within 3 days" line. An item that is
   already overdue keeps its **Overdue** badge and is never counted twice.
+- **A getting-started checklist for a brand-new household.** While your
+  inventory is still empty, the Dashboard shows a three-step checklist — create
+  your household, add your first item, open the inventory report. Each step ticks
+  off as you finish it and links straight to what's next, and the checklist stops
+  showing once your first item exists. It reads data the app already has;
+  nothing extra is stored.
+- **The frontend test setup no longer trips over Node's own storage globals.**
+  The shared setup installs in-memory `localStorage` / `sessionStorage` only where
+  the environment has no usable one, so the checklist's tests pass on Node 22+,
+  where an inert `localStorage` would otherwise shadow happy-dom's working
+  storage and every read would come back `undefined`.
 
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
