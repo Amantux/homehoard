@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Checkouts agree on what "overdue" means.** `/api/v1/checkouts` (and the MCP `list_checkouts` tool) now use the shared local-date rule from `alerts.py` instead of a UTC-instant comparison: an item is overdue only once the household's local day has moved past its due date — the same day the digest names it — so the surfaces can no longer disagree around midnight. This is a deliberate behavior change for those two endpoints.
+
+- **The HA summary reads the shared overdue rule.** The summary sensor's overdue flags and expiring-soon windows now call the shared helpers and named window constants from `alerts.py` instead of inline date comparisons and 30/90-day literals — same numbers, one definition.
+
+- **One home for the overdue rule.** The digest now calls shared helpers (`is_overdue`, `checkout_overdue`, `days_overdue`) and named window constants from `alerts.py` instead of inlining the due-date comparison — same behavior, one definition every surface can import.
+
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
   and days overdue), and uniquely-named ones get a **Returned** button in the

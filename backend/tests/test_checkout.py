@@ -109,22 +109,34 @@ def test_checkout_requires_auth(client):
 
 
 def test_checkouts_overdue_with_aware_now(auth_client):
-    """The list compares naive stored dues against an aware now (as_utc), and
-    emits checkedOutAt/checkoutDue with an explicit +00:00 offset."""
+    """Overdue is the canonical local-date rule the digest and the HA summary
+    share (alerts.checkout_overdue): a due date is a calendar date, and an item
+    is overdue only once the household's local day has moved past it — not from
+    the due date's midnight UTC. checkedOutAt/checkoutDue still emit with an
+    explicit +00:00 offset (response shape unchanged)."""
     import re
+
+    from app.timeutil import to_local, utcnow
     iso_utc = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+\+00:00$")
     late = auth_client.post("/api/v1/items", json={"name": "Late"}).get_json()
     fine = auth_client.post("/api/v1/items", json={"name": "Fine"}).get_json()
     zulu = auth_client.post("/api/v1/items", json={"name": "Zulu"}).get_json()
+    due_today = auth_client.post("/api/v1/items", json={"name": "Today"}).get_json()
     auth_client.post(f"/api/v1/items/{late['id']}/checkout", json={"due": "2000-01-01"})
     auth_client.post(f"/api/v1/items/{fine['id']}/checkout", json={"due": "2999-01-01"})
     auth_client.post(f"/api/v1/items/{zulu['id']}/checkout",
                      json={"due": "2000-01-01T00:00:00Z"})
+    # Due the household's local today: due back today is not overdue — the day
+    # rolls over at local midnight, and the old instant rule already flagged
+    # this item from 00:00 UTC of its due date.
+    auth_client.post(f"/api/v1/items/{due_today['id']}/checkout",
+                     json={"due": to_local(utcnow()).date().isoformat()})
 
     rows = {r["name"]: r for r in auth_client.get("/api/v1/checkouts").get_json()["items"]}
     assert rows["Late"]["overdue"] is True
     assert rows["Zulu"]["overdue"] is True
     assert rows["Fine"]["overdue"] is False
+    assert rows["Today"]["overdue"] is False
     for r in rows.values():
         assert iso_utc.match(r["checkedOutAt"]), r["checkedOutAt"]
         assert iso_utc.match(r["checkoutDue"]), r["checkoutDue"]

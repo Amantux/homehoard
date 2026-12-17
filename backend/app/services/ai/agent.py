@@ -19,7 +19,7 @@ from ...extensions import db
 from ...models import CheckoutEntry, Item, Label, Location
 from .base import AIProvider
 from .. import vault
-from ...timeutil import as_utc, iso_utc, utcnow
+from ...timeutil import iso_utc, to_local, utcnow
 from ...logging_setup import request_id_var
 from ..jobs import JobError
 
@@ -331,13 +331,16 @@ def execute_tool(gid: str, name: str, args: dict):
 
     if name == "list_checkouts":
         from .. import vault  # local: the sibling branches shadow the module name
-        now = utcnow()
+        from ..alerts import checkout_overdue  # local: the one overdue rule
+        # Same local-date rule as /checkouts and the digest — not a UTC-instant
+        # comparison that flags an item before the digest names it.
+        today = to_local(utcnow()).date()
         rows = (vault.visible(db.session.query(Item))
                 .filter(Item.group_id == gid, Item.checked_out.is_(True))
                 .order_by(Item.checked_out_at.asc()).all())
         return [{"id": i.id, "name": i.name, "to": i.checked_out_to or "",
                  "due": iso_utc(i.checkout_due),
-                 "overdue": bool(i.checkout_due and as_utc(i.checkout_due) < now)}
+                 "overdue": checkout_overdue(i, today)}
                 for i in rows]
 
     if name == "check_out_item":

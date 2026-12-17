@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -150,6 +150,77 @@ def test_summary_carries_what_the_digest_blueprint_reads(auth_client):
     row = summary["maintenance"]["entries"][0]
     assert (row["id"], row["itemId"], row["name"], row["itemName"], row["overdue"]) == (
         entry["id"], item["id"], "Filter change", "Furnace", True)
+
+
+# --- the overdue boundary: the digest, the HA summary, and /checkouts -------
+#
+# One rule, one home (alerts.checkout_overdue): a due date is a calendar date,
+# overdue only once the household's LOCAL day has moved past it. The old
+# /checkouts rule compared UTC instants and flagged an item from its due
+# date's midnight UTC — before the digest named it. This table pins the three
+# surfaces to the same status on each side of that boundary.
+
+_TODAY = date(2026, 6, 15)
+_UTC_NOON = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+# The local-vs-UTC midnight edge: 04:00Z on the 15th is already the 15th in
+# UTC but still the 14th for a household behind UTC (Honolulu: UTC-10, no DST,
+# so mid-June is a safe month). An item due "the 15th" — stored 15th 00:00 UTC,
+# the way the UI's date input saves it — is NOT overdue for that household yet;
+# the old instant rule (15th 00:00 < 15th 04:00) flagged it. (The card's
+# "now D 20:00 UTC with local still D-1" is unreachable in any real zone — the
+# largest offset behind UTC is -12, so D 20:00Z is at worst D 08:00 locally;
+# an early-UTC instant is the self-consistent form of the same edge.)
+_HONOLULU = "Pacific/Honolulu"
+_UTC_EARLY = datetime(2026, 6, 15, 4, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("due", "tz", "now", "overdue"),
+    [
+        pytest.param(_TODAY, "UTC", _UTC_NOON, False, id="due-today"),
+        pytest.param(_TODAY - timedelta(days=1), "UTC", _UTC_NOON, True,
+                     id="due-yesterday"),
+        pytest.param(_TODAY + timedelta(days=1), "UTC", _UTC_NOON, False,
+                     id="due-tomorrow"),
+        pytest.param(_TODAY, _HONOLULU, _UTC_EARLY, False,
+                     id="local-still-the-day-before"),
+    ],
+)
+def test_overdue_boundary_all_three_surfaces_agree(auth_client, app, gid, monkeypatch,
+                                                   due, tz, now, overdue):
+    """alert_digest, ha.summary, and GET /checkouts report the SAME overdue
+    status for a checked-out item whose due date sits on each side of the
+    household's local-day boundary."""
+    import app.api.checkout as checkout_api
+    import app.api.ha as ha
+    from app.services.report_dates import today_local
+    monkeypatch.setitem(app.config["SETTINGS"].values, "TZ", tz)
+    # Freeze "now" on every surface that derives it (the digest takes it as
+    # a parameter instead).
+    monkeypatch.setattr(ha, "utcnow", lambda: now)
+    monkeypatch.setattr(checkout_api, "utcnow", lambda: now)
+
+    item = _item(auth_client, "Ladder")
+    auth_client.post(f"/api/v1/items/{item['id']}/checkout",
+                     json={"person": "Sam", "due": due.isoformat()})
+
+    if tz == _HONOLULU:
+        # The edge is real: for this household the local day is still the 14th
+        # while UTC is already on the 15th.
+        with app.app_context():
+            assert today_local(gid, now=now) == _TODAY - timedelta(days=1)
+
+    with app.app_context():
+        digest = alert_digest(gid, now=now)
+    summary = auth_client.get("/api/v1/ha/summary").get_json()
+    rows = auth_client.get("/api/v1/checkouts").get_json()["items"]
+
+    digest_says = any(r["name"] == "Ladder" for r in digest["overdueCheckouts"])
+    summary_says = next(r["overdue"] for r in summary["checkedOutItems"]
+                        if r["id"] == item["id"])
+    checkouts_says = next(r["overdue"] for r in rows if r["name"] == "Ladder")
+    # All three surfaces agree — and agree on the expected status.
+    assert digest_says is summary_says is checkouts_says is overdue
 
 
 def test_summary_days_overdue_counts_whole_days_past_due(auth_client, monkeypatch):

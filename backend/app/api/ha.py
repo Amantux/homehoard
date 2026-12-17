@@ -20,6 +20,8 @@ from ..services import money
 # never disagree about what counts as an alert.
 from ..services.alerts import active_warranty_items as _active_warranty_items
 from ..services.alerts import open_maintenance as _open_maintenance
+from ..services.alerts import checkout_overdue, days_overdue, is_overdue
+from ..services.alerts import MAINTENANCE_SOON_DAYS, WARRANTY_HORIZON_DAYS, WARRANTY_SOON_DAYS
 from ..services import vault
 from ..timeutil import as_utc, to_local, utcnow
 
@@ -60,12 +62,12 @@ def summary():
     item_count = len(priced)
 
     warranty_items = _active_warranty_items(gid)
-    exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
-    exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=90)]
+    exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_SOON_DAYS)]
+    exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_HORIZON_DAYS)]
 
     maint = _open_maintenance(gid)
-    overdue = [m for m in maint if m.scheduled_date.date() < today]
-    upcoming_30 = [m for m in maint if today <= m.scheduled_date.date() <= today + timedelta(days=30)]
+    overdue = [m for m in maint if is_overdue(m.scheduled_date, today)]
+    upcoming_30 = [m for m in maint if today <= m.scheduled_date.date() <= today + timedelta(days=MAINTENANCE_SOON_DAYS)]
 
     # Overview lists — power the Home Assistant "Overview" dashboard cards.
     # never_hidden, NOT items(): these names land in HA's sensor attributes and the
@@ -116,13 +118,12 @@ def summary():
             "checkedOutItems": [
                 {
                     "id": i.id, "name": i.name, "to": i.checked_out_to,
-                    "overdue": bool(i.checkout_due and i.checkout_due.date() < today),
+                    "overdue": checkout_overdue(i, today),
                     # Whole calendar days past the due date, counted against the
                     # same local today as `overdue` — the digest prints "- Nd
                     # overdue" and ranks by it. 0 when not overdue or never given
                     # a due date, so consumers need no None check.
-                    "daysOverdue": (today - i.checkout_due.date()).days
-                    if i.checkout_due and i.checkout_due.date() < today else 0,
+                    "daysOverdue": days_overdue(i, today),
                 }
                 for i in checked_out_items
             ],
@@ -162,7 +163,7 @@ def summary():
                         "id": m.id, "name": m.name, "itemId": m.item_id,
                         "itemName": m.item.name if m.item else None,
                         "scheduled": m.scheduled_date.date().isoformat(),
-                        "overdue": m.scheduled_date.date() < today,
+                        "overdue": is_overdue(m.scheduled_date, today),
                     }
                     for m in sorted(maint, key=lambda x: x.scheduled_date)
                 ],
