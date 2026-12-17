@@ -56,11 +56,20 @@ def alert_digest(group_id, now=None):
     # they compare by .date() against the household's local "today" — the day
     # rolls over at local midnight, not UTC's. Never shift the stored value.
     today = today_local(group_id, now=now)
-    items = db.session.query(Item).filter_by(group_id=group_id).all()
-
+    # Overdue lends, never-hidden like the sections above whatever the sender's
+    # lock state; sold/archived excluded as in open_maintenance — nobody is
+    # waiting on a lend of what the household no longer keeps.
     overdue_checkouts = [
-        i for i in items
-        if i.checked_out and i.checkout_due and i.checkout_due.date() < today
+        i for i in vault.never_hidden(
+            db.session.query(Item).filter(
+                Item.group_id == group_id,
+                Item.checked_out.is_(True),
+                Item.sold_date.is_(None),
+                Item.archived.is_(False),
+                Item.checkout_due.isnot(None),
+            )
+        ).all()
+        if i.checkout_due.date() < today
     ]
     warranty_soon = [
         i for i in active_warranty_items(group_id)
