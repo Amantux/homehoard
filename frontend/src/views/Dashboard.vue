@@ -2,14 +2,17 @@
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { useAuth } from '../stores/auth'
 import { money, loadCurrency } from '../format'
 import { severityLabel } from '../utils/severityLabels'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import GettingStartedChecklist from '../components/GettingStartedChecklist.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
+const auth = useAuth()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -79,6 +82,14 @@ const tiles = () => [
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
   <template v-else>
+    <!-- First run: no items yet -> the checklist points at the next step.
+         Once an item exists it stops rendering (itemCount > 0). -->
+    <GettingStartedChecklist
+      v-if="stats && stats.totalItems === 0"
+      :item-count="stats.totalItems"
+      :household-ready="!!auth.user?.groupId"
+    />
+
     <!-- Polite live region: screen readers announce the attention digest's
          overall status as soon as it loads. -->
     <p class="visually-hidden" aria-live="polite">{{ attentionDigest }}</p>

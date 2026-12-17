@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('../api', () => ({
@@ -35,6 +36,9 @@ describe('Dashboard', () => {
 
   beforeEach(async () => {
     vi.resetAllMocks()
+    // Dashboard reads the auth store for its first-run checklist, so the store
+    // needs an active pinia before the view is set up.
+    setActivePinia(createPinia())
     api.get.mockImplementation(async (url) => {
       if (url === '/groups/statistics') return { totalItems: 3, totalLocations: 2, totalLabels: 1, totalWithWarranty: 2, totalItemPrice: 100 }
       if (url === '/items?orderBy=createdAt&pageSize=6') return { items: [] }
