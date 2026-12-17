@@ -21,8 +21,9 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db
 from ..models import Group, Item
-from ..schemas.serializers import iso, num
+from ..schemas.serializers import iso
 from ..services import money
+from ..services import report_registry
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
@@ -87,21 +88,15 @@ def _items(gid):
 
 
 def _row(i, group, now):
-    r = {
-        "id": i.id,
-        "name": i.name,
-        "location": i.location.name if i.location else "",
-        "labels": [lbl.name for lbl in i.labels],
-        "serialNumber": i.serial_number or "",
-        "purchaseFrom": i.purchase_from or "",
-        "purchaseDate": iso(i.purchase_date),
-        "purchasePrice": money.out(i.purchase_price) or 0,
-        "quantity": num(i.quantity) or 1,
-        "lineValue": _value(i),
-        "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, group, now),
-        "imageId": next((a.document_id for a in i.attachments if a.primary), None),
-    }
+    # The registry is the only row producer, and its validator is the only gate:
+    # build the item's ReportRow through the registry, validate that the row's
+    # item_ref resolves to a real item of the household, then serialize it back
+    # onto the inventory row keys it owns. A row that fails validation raises
+    # here — a stale row is never serialized into a response.
+    row = report_registry.build_item_row(i, now=now, action_url=f"/#/items/{i.id}")
+    r = report_registry.serialize_item_row(
+        report_registry.validate_report_row(row, group_id=group.id, db=db),
+        i, now=now)
     # Data-completeness: which key facts this item actually has. Derived from the
     # item itself so the flags and the row can never disagree, and so _row stays
     # the single owner of the per-item shape.

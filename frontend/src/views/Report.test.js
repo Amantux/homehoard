@@ -30,6 +30,10 @@ const INVENTORY = {
       id: 'i1', name: 'Drill', location: 'Garage', labels: [], serialNumber: '',
       purchaseFrom: '', purchaseDate: '2025-01-01', purchasePrice: 100, quantity: 1,
       lineValue: 100, insured: true, warrantyStatus: 'active', imageId: null,
+      // The ReportRow contract fields the registry serializer rides along on
+      // every inventory row — the item table renders from these.
+      item_ref: 'item:i1', title: 'Drill', status_label: 'Active',
+      status_tone: 'ok', reason: 'Covered until 2026-06-01.', action_url: '/#/items/i1',
     },
   ],
 }
@@ -98,6 +102,43 @@ function makeAttentionReport(attention = ATTENTION) {
     ...makeGapReport(),
     summary: { ...makeGapReport().summary, attention },
   }
+}
+
+
+// GET /reports/inventory answers an item row carrying the ReportRow contract
+// (item_ref/title/status_label/status_tone/reason/action_url) plus the
+// valuation keys the report itself prints.
+const ROW = {
+  id: 'i1',
+  item_ref: 'item:i1',
+  title: 'Drill',
+  status_label: 'Expired',
+  status_tone: 'bad',
+  reason: 'Warranty expired 2026-08-01.',
+  action_url: '/#/items/i1',
+  location: 'Garage',
+  serialNumber: '',
+  purchaseDate: '2026-01-01T00:00:00',
+  purchasePrice: 100,
+  quantity: 1,
+  lineValue: 100,
+  insured: true,
+}
+
+const REPORT = {
+  generatedAt: '2026-11-23T08:00:00Z',
+  currency: 'usd',
+  summary: {
+    totalItems: 1,
+    totalValue: 100,
+    insuredValue: 100,
+    uninsuredValue: 0,
+    insuredCount: 1,
+    warranty: { lifetime: 0, active: 0, expiring: 0, expired: 1, none: 0 },
+  },
+  byLocation: [],
+  byLabel: [],
+  items: [ROW],
 }
 
 function makeRouter() {
@@ -476,5 +517,45 @@ describe('Report inventory needs attention (due soon)', () => {
     const card = wrapper.get('.needs-attention')
     expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['0', '0', '0'])
     expect(card.text()).toContain('Nothing due')
+  })
+})
+
+describe('Report view', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    // happy-dom in this environment exposes no localStorage; the UI store reads
+    // it while creating its state, so give it a minimal stand-in.
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    api.getReport.mockResolvedValue(REPORT)
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders each item row from the ReportRow fields', async () => {
+    const { wrapper: w } = await mountReport('/report')
+    wrapper = w
+    const row = w.findAll('tbody tr').find((r) => r.text().includes('Drill'))
+    expect(row).toBeTruthy()
+    expect(row.text()).toContain('Expired')
+    expect(row.text()).toContain('Warranty expired 2026-08-01.')
+  })
+
+  it('reads the status label and tone from the row, not a per-surface map', async () => {
+    const { wrapper: w } = await mountReport('/report')
+    wrapper = w
+    const badge = w.find('tbody .badge')
+    expect(badge.text()).toBe('Expired')
+    expect(badge.classes()).toContain('badge')
+    expect(badge.classes()).toContain('bad')
+  })
+
+  it('links the row through its action_url instead of building a path', async () => {
+    const { wrapper: w } = await mountReport('/report')
+    wrapper = w
+    const link = w.find('tbody a')
+    expect(link.attributes('href')).toBe('/#/items/i1')
   })
 })

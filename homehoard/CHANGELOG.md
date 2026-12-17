@@ -45,6 +45,12 @@
   could start or end its warning a day early or late. Both now follow one
   local-day rule: a warranty turns "expiring" and then "expired" on the day
   you actually see it, and the Report page and the digest always agree.
+- **The daily digest now records its schema version.** The alert digest that goes
+  out (and any saved copy of it) carries the schema version it was built under
+  alongside the digest body, and a digest from any other version is refused
+  loudly instead of being rendered as if it were current. Reports and digests are
+  validated against the versioned row contract before they are rendered.
+- Behind the scenes: the schema-versioned row contract is merged with the reports-registry rework — every report row is built and validated through the shared contract before it is rendered or exported.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2

@@ -1,16 +1,65 @@
 from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
-from ..models import Notifier
+from ..models import Item, Notifier
 from ..auth import login_required, current_group, current_user
 from ..schemas.serializers import notifier_out
 # The SSRF guard lives in the service so the API and the dispatcher share one
 # definition and both validate at the point of use.
 from ..services.notify import url_is_safe as _url_is_safe
+from ..services import money
+from ..services.report_row import SCHEMA_VERSION, ReportRow, ReportRowError
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 
 bp = Blueprint("notifiers", __name__)
+
+# Digest alert lists → the ReportRow "kind" each alert row carries.
+_ALERT_ROW_KINDS = {
+    "overdueCheckouts": "checkout",
+    "warrantyExpiringSoon": "warranty",
+    "maintenanceOverdue": "maintenance",
+}
+
+
+def _worth(gid, item_id) -> float:
+    """The documented value of the item an alert is about (purchase price × qty)."""
+    if not item_id:
+        return 0.0
+    i = db.session.get(Item, item_id)
+    if i is None or i.group_id != gid:
+        return 0.0
+    return money.out(money.line_total(i.purchase_price, i.quantity))
+
+
+def _validated_digest(digest, gid) -> None:
+    """Run every alert row the digest carries through the versioned ReportRow
+    contract before it is rendered into a response / notification body. A stale or
+    malformed row raises :class:`ReportRowError` naming the bad row and its
+    reason, so the endpoint answers 422 instead of rendering a broken alert. The
+    digest payload's own schema_version is checked against the current contract
+    too: a stale or unversioned digest raises loudly rather than being rendered."""
+    for key, kind in _ALERT_ROW_KINDS.items():
+        for e in digest.get(key) or []:
+            if not isinstance(e, dict):
+                raise ReportRowError(f"digest row {key} is not a JSON object")
+            try:
+                ReportRow.from_dict({
+                    "schema_version": SCHEMA_VERSION, "kind": kind,
+                    "label": e.get("name") or "",
+                    "value": _worth(gid, e.get("itemId") or e.get("id")),
+                }).to_dict()
+            except ReportRowError as err:
+                raise ReportRowError(f"digest row {key}: {err}") from err
+    # The digest payload itself is versioned as a whole: the saved digest carries
+    # the schema_version it was built under alongside the digest body, and a digest
+    # from any other version is refused loudly instead of being rendered as if current.
+    version = digest.get("schema_version") if isinstance(digest, dict) else None
+    if (isinstance(version, bool) or not isinstance(version, int)
+            or version != SCHEMA_VERSION):
+        raise ReportRowError(
+            f"digest schema_version {version!r} is not the current "
+            f"ReportRow schema version {SCHEMA_VERSION}")
 
 
 def _get(notifier_id):
@@ -91,6 +140,13 @@ def dispatch_alerts():
 
     gid = current_group().id
     digest = alert_digest(gid)
+    try:
+        # Boundary validation: before the digest is rendered into a response or
+        # notification body, every alert row must pass the versioned ReportRow
+        # contract — a stale or malformed row fails the endpoint loudly.
+        _validated_digest(digest, gid)
+    except ReportRowError as e:
+        return jsonify({"error": str(e)}), 422
     force = (request.args.get("force") or "").lower() in ("1", "true", "yes")
     # `force` sends even with nothing to report — the pure "fan out to every
     # notifier on demand" lever, so it's owner-only to keep a non-owner member
