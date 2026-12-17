@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The report row registry now serves the alert digest and the inventory report side by side with the due-soon checkout section, so both keep building their rows the same way.
+- **See what is due back before it is overdue.** An item checked out with a due
+  date in the next three days now shows a **Due soon** badge with that date on
+  the **Checkouts** page, and the daily digest (and so its Home Assistant
+  notification) names it in a "Due back within 3 days" line. An item that is
+  already overdue keeps its **Overdue** badge and is never counted twice.
+
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
   inventory valuation & insurance summary, an attention digest of what needs a
@@ -25,6 +32,13 @@
   their due date, and items missing key facts — each with its severity, the
   specific gap, the due date and a one-tap link to the item. An inventory with
   nothing to report shows its all-clear line instead.
+- **The inventory report shows what falls due, and when.** A new **Needs
+  attention** card on the Report page lists warranties about to lapse and items
+  still out on loan, bucketed against your household's local day: **Expired**,
+  **This week** (through the next 7 days) and **This month** (through the next
+  30), each row linking to the item. Anything due later, a lifetime warranty or
+  an item that is not actually lent out is left out, and an inventory with
+  nothing due shows a single "Nothing due" line.
 - **Warranty "expiring soon" now turns over on your local day.** The Report
   page measured its "expiring soon" window against UTC's clock while the
   Home Assistant alert digest used the household's local calendar day, so
