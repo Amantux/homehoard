@@ -44,6 +44,21 @@ variables:
   overdue: >-
     {{ (state_attr(overdue_sensor, 'entries') or [])
        | selectattr('overdue') | list }}
+  # A checked-out sensor's id ends in _checked_out. Its items attribute is the full
+  # checked-out list; an integration without one, or a server without checkedOutItems,
+  # simply has nothing here.
+  checked_out_sensor: >-
+    {{ integration_entities('homehoard') | select('search', '_checked_out(_[0-9]+)?$')
+       | first | default('', true) }}
+  checked_out: "{{ state_attr(checked_out_sensor, 'items') or [] }}"
+  # Overdue checkouts, most overdue first. daysOverdue may be missing on an older
+  # server, so give it a default before sorting: the sort must never raise on it.
+  overdue_checkouts: >-
+    {% set oc = namespace(rows=[]) %}
+    {% for c in checked_out if c.overdue %}
+      {% set oc.rows = oc.rows + [dict(c, daysOverdue=c.daysOverdue | default(0, true))] %}
+    {% endfor %}
+    {{ oc.rows | sort(attribute='daysOverdue', reverse=true) }}
   # Digest rows whose item no longer exists: the alert outlived its item, so the
   # card says so instead of offering a button at a ghost. Read-only — nothing here
   # creates or repairs the dangling reference.
@@ -54,13 +69,15 @@ variables:
   #   several places).
   # - No restock sensor means an integration too old to hear a tap: no Done either.
   # - Two rows nothing tells apart get none: a tap could act on the wrong one, and
-  #   there is no undo. The message still lists them.
+  #   there is no undo. The message still lists them. A Returned button needs a name
+  #   no other checked-out item shares, for the same reason.
   # - The amount travels in the action: the tap adds what the message said to buy,
   #   not what the server would suggest by then.
-  # Android shows 3 buttons at most, so keep one for maintenance when both have
-  # something to offer.
+  # Android shows 3 buttons at most. With overdue checkouts, Returned takes the slots
+  # first, then Done, then Bought fills the remainder; otherwise Bought keeps one for
+  # maintenance when both have something to offer.
   buttons: >-
-    {% set ns = namespace(bought=[], done=[]) %}
+    {% set ns = namespace(bought=[], done=[], returned=[]) %}
     {% for item in low | selectattr('oneTap') %}
       {% if low | selectattr('name', 'eq', item.name)
          | selectattr('suggestedQuantity', 'eq', item.suggestedQuantity)
@@ -81,8 +98,23 @@ variables:
                                else entry.name or entry.itemName)}] %}
       {% endif %}
     {% endfor %}
-    {% set bought_slots = min(ns.bought | count, 2 if ns.done else 3) %}
-    {{ ns.bought[:bought_slots] + ns.done[:3 - bought_slots] }}
+    {% for checkout in overdue_checkouts %}
+      {% if checked_out | selectattr('name', 'eq', checkout.name)
+         | list | count == 1 %}
+        {% set ns.returned = ns.returned + [{
+          'action': 'hoard:checkin:' ~ checkout.name,
+          'title': 'Returned: ' ~ checkout.name}] %}
+      {% endif %}
+    {% endfor %}
+    {% if overdue_checkouts %}
+      {% set returned_slots = min(ns.returned | count, 3) %}
+      {% set done_slots = min(ns.done | count, 3 - returned_slots) %}
+      {% set bought_slots = min(ns.bought | count, 3 - returned_slots - done_slots) %}
+      {{ ns.returned[:returned_slots] + ns.done[:done_slots] + ns.bought[:bought_slots] }}
+    {% else %}
+      {% set bought_slots = min(ns.bought | count, 2 if ns.done else 3) %}
+      {{ ns.bought[:bought_slots] + ns.done[:3 - bought_slots] }}
+    {% endif %}
 
 triggers:
   - trigger: time
@@ -99,7 +131,17 @@ actions:
         {{ item.name }} (buy {{ item.suggestedQuantity }}){{ ', ' if not loop.last else '' }}
         {%- endfor %}.
         {%- endif -%}
-        {{ '\n' if low and overdue else '' }}
+        {{ '\n' if low and (overdue_checkouts or overdue) else '' }}
+        {%- if overdue_checkouts -%}
+        Overdue for return ({{ overdue_checkouts | count }}):{{ '\n' }}
+        {%- for item in overdue_checkouts[:10] -%}
+        {{ item.name }}
+        {{- ' (to ' ~ item.to ~ ')' if item.to else '' }}
+        {{- ' - ' ~ (item.daysOverdue | default(0, true)) ~ 'd overdue' if (item.daysOverdue | default(0, true)) else '' }}
+        {{- '\n' if not loop.last else '' }}
+        {%- endfor %}
+        {%- endif -%}
+        {{ '\n' if overdue_checkouts and overdue else '' }}
         {%- if overdue -%}
         Maintenance overdue ({{ overdue | count }}):
         {% for entry in overdue[:10] -%}

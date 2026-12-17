@@ -365,3 +365,116 @@ describe('Report inventory attention', () => {
     expect(wrapper.text()).toContain('Nothing needs attention')
   })
 })
+
+// The inventory payload's "expiring" section: warranties and checkouts falling
+// due, bucketed by calendar urgency against the household's local today. The
+// backend builds it from the same items the item rows come from, so every entry
+// has a row here and the counts match the entries.
+const DUE_ITEMS = [
+  { id: 'i7', name: 'Old toaster', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'expired', imageId: null },
+  { id: 'i9', name: 'Camera lens', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'none', imageId: null },
+  { id: 'i12', name: 'Cordless drill', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'active', imageId: null },
+  { id: 'i3', name: 'Sewing machine', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'expiring', imageId: null },
+]
+
+const DUE_SOON = {
+  counts: { expired: 2, thisWeek: 1, thisMonth: 1 },
+  items: [
+    { id: 'i9', name: 'Camera lens', kind: 'checkoutDue', due: '2026-12-08', bucket: 'expired' },
+    { id: 'i7', name: 'Old toaster', kind: 'warranty', due: '2026-12-09', bucket: 'expired' },
+    { id: 'i12', name: 'Cordless drill', kind: 'checkoutDue', due: '2026-12-12', bucket: 'thisWeek' },
+    { id: 'i3', name: 'Sewing machine', kind: 'warranty', due: '2026-12-28', bucket: 'thisMonth' },
+  ],
+}
+
+function makeDueReport(expiring) {
+  return {
+    generatedAt: '2026-12-10T08:00:00+00:00',
+    currency: 'usd',
+    summary: {
+      totalItems: DUE_ITEMS.length, totalValue: 400, insuredValue: 0, uninsuredValue: 400,
+      insuredCount: 0,
+      warranty: { lifetime: 0, active: 1, expiring: 1, expired: 1, none: 1 },
+    },
+    byLocation: [],
+    byLabel: [],
+    ...(expiring === undefined ? {} : { expiring }),
+    items: DUE_ITEMS,
+  }
+}
+
+describe('Report inventory needs attention (due soon)', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(makeDueReport(DUE_SOON))
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders the three due-soon counts from one report fetch', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(api.getReport).toHaveBeenCalledTimes(1)
+
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['2', '1', '1'])
+    expect(card.findAll('.sum .l').map((n) => n.text()))
+      .toEqual(['Expired', 'This week', 'This month'])
+  })
+
+  it('lists due items with kind, due date and bucket, linking to the item', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('thead th').map((th) => th.text()))
+      .toEqual(['Item', 'Kind', 'Due date', 'Bucket'])
+
+    const rows = card.findAll('tbody tr')
+    expect(rows).toHaveLength(4)
+    const rowFor = (name) => rows.find((r) => r.text().includes(name))
+
+    const toaster = rowFor('Old toaster')
+    expect(toaster.text()).toContain('Warranty')
+    expect(toaster.text()).toContain('Expired')
+    expect(toaster.find('a').attributes('href')).toBe('/items/i7')
+    // Cells: item, kind, due date, bucket — the date renders, not an em dash.
+    expect(toaster.findAll('td')[2].text()).toContain('2026')
+
+    const drill = rowFor('Cordless drill')
+    expect(drill.text()).toContain('Checkout due')
+    expect(drill.text()).toContain('This week')
+    expect(drill.find('a').attributes('href')).toBe('/items/i12')
+  })
+
+  it('shows a single Nothing due line when all three counts are zero', async () => {
+    api.getReport.mockResolvedValue(makeDueReport({ counts: { expired: 0, thisWeek: 0, thisMonth: 0 }, items: [] }))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['0', '0', '0'])
+    expect(card.text()).toContain('Nothing due')
+    expect(card.find('table').exists()).toBe(false)
+  })
+
+  it('renders an older payload without the expiring section without breaking', async () => {
+    api.getReport.mockResolvedValue(makeDueReport(undefined))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.find('.report').exists()).toBe(true)
+    expect(wrapper.text()).toContain('By location')
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['0', '0', '0'])
+    expect(card.text()).toContain('Nothing due')
+  })
+})
