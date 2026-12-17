@@ -1,55 +1,55 @@
 """Home-inventory report: a valuation + insurance summary over the household's
 items, using the value / insured / warranty data already on each item.
 
-`GET /reports/inventory`      — structured report (summary + breakdowns + items).
-`GET /reports/inventory.csv`  — the item rows as CSV (for a spreadsheet / insurer).
+`GET /reports`               — index of the registered reports (id + title).
+`GET /reports/<id>`           — one registered report (summary + breakdowns + items).
+`GET /reports/inventory.csv` — the item rows as CSV (for a spreadsheet / insurer).
 
 Read-only and group-scoped. Value is the DOCUMENTED value (purchase price ×
 quantity) — the data we actually hold; no depreciation/replacement is invented.
+
+The report itself — payload construction, valuation, warranty and group scoping —
+is registered as the ``inventory`` spec in :mod:`app.api.reports_registry`; this
+module is the HTTP layer and delegates to it. Before anything renders, every row
+the inventory endpoints are about to emit passes the versioned ReportRow
+contract (the boundary gate below), so a stale or malformed row fails loudly
+with a 422 instead of rendering blank.
 """
 import csv
 import io
 
-from flask import Blueprint, Response, jsonify
-from sqlalchemy.orm import selectinload
+from flask import Blueprint, Response, abort, jsonify
 
 from ..auth import current_group, login_required
 from ..extensions import db
-from ..models import Item
-from ..schemas.serializers import iso
-from ..services import money
-from ..services import report_registry
-from ..services import vault
 from ..services.csv_io import _csv_safe
 from ..services.report_row import SCHEMA_VERSION, ReportRow, ReportRowError
-from ..timeutil import utcnow
+from .reports_registry import REPORTS, ReportSpec, _items, _value
 
 bp = Blueprint("reports", __name__)
 
-def _value(i) -> float:
-    return money.out(money.line_total(i.purchase_price, i.quantity))
+
+def _spec(report_id: str) -> ReportSpec:
+    for spec in REPORTS:
+        if spec.id == report_id:
+            return spec
+    abort(404, description=f"Unknown report: {report_id}")
 
 
-def _items(gid):
-    # Eager-load what _row() touches (location, labels, attachments) so the whole-
-    # inventory report is a handful of queries, not N+1 across every item.
-    return (vault.visible(db.session.query(Item))
-            .filter_by(group_id=gid, archived=False)
-            .options(selectinload(Item.location),
-                     selectinload(Item.labels),
-                     selectinload(Item.attachments))
-            .all())
+@bp.get("/reports")
+@login_required
+def reports_index():
+    """Index of the registered reports: one ``{"id", "title"}`` entry each."""
+    return jsonify([{"id": spec.id, "title": spec.title} for spec in REPORTS])
 
 
-def _row(i, gid, now):
-    # The registry is the only row producer, and its validator is the only gate:
-    # build the item's ReportRow through the registry, validate that the row's
-    # item_ref resolves to a real item of the household, then serialize it back
-    # onto the inventory row keys it owns. A row that fails validation raises
-    # here — a stale row is never serialized into a response.
-    row = report_registry.build_item_row(i, now=now, action_url=f"/#/items/{i.id}")
-    return report_registry.serialize_item_row(
-        report_registry.validate_report_row(row, group_id=gid, db=db), i, now=now)
+@bp.get("/reports/<report_id>")
+@login_required
+def report(report_id):
+    """One registered report by id, or 404 when the id is not registered."""
+    spec = _spec(report_id)
+    group = current_group()
+    return jsonify(spec.build(db, group.id))
 
 
 def _validated(items) -> None:
@@ -72,76 +72,33 @@ def _validated(items) -> None:
 @login_required
 def inventory_report():
     group = current_group()
-    now = utcnow()
-    items = _items(group.id)
-    rows = [_row(i, group.id, now) for i in items]
-
     # Boundary validation: before a row renders, it must pass the versioned
     # ReportRow contract — a stale or malformed row fails the endpoint loudly
     # instead of producing a blank/broken report line.
     try:
-        _validated(items)
+        _validated(_items(group.id))
     except ReportRowError as e:
         return jsonify({"error": str(e)}), 422
-
-    total_value = round(sum(r["lineValue"] for r in rows), 2)
-    insured_value = round(sum(r["lineValue"] for r in rows if r["insured"]), 2)
-    warranty = {"lifetime": 0, "active": 0, "expiring": 0, "expired": 0, "none": 0}
-    for r in rows:
-        warranty[r["warrantyStatus"]] += 1
-
-    def _by(attr_name):
-        agg = {}
-        for i in items:
-            objs = i.labels if attr_name == "labels" else (
-                [i.location] if i.location else [])
-            for o in objs:
-                if o is None:
-                    continue
-                b = agg.setdefault(o.id, {"name": o.name, "count": 0, "value": 0.0})
-                b["count"] += 1
-                b["value"] = round(b["value"] + _value(i), 2)
-        return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
-
-    return jsonify({
-        "generatedAt": iso(now),
-        "currency": group.currency,
-        "summary": {
-            "totalItems": len(rows),
-            "totalValue": total_value,
-            "insuredValue": insured_value,
-            "uninsuredValue": round(total_value - insured_value, 2),
-            "insuredCount": sum(1 for r in rows if r["insured"]),
-            "warranty": warranty,
-        },
-        "byLocation": _by("location"),
-        "byLabel": _by("labels"),
-        "items": sorted(rows, key=lambda r: r["lineValue"], reverse=True),
-    })
+    return jsonify(_spec("inventory").build(db, group.id))
 
 
 @bp.get("/reports/inventory.csv")
 @login_required
 def inventory_report_csv():
+    spec = _spec("inventory")
     group = current_group()
-    now = utcnow()
-    items = _items(group.id)
-    rows = [_row(i, group.id, now) for i in items]
-
     # Boundary validation: before a row renders, it must pass the versioned
     # ReportRow contract — a stale or malformed row fails the endpoint loudly
     # instead of producing a blank/broken CSV row.
     try:
-        _validated(items)
+        _validated(_items(group.id))
     except ReportRowError as e:
         return jsonify({"error": str(e)}), 422
-
+    payload = spec.build(db, group.id)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Name", "Location", "Labels", "Serial", "Purchased from",
-                "Purchase date", "Purchase price", "Quantity", "Line value",
-                "Insured", "Warranty"])
-    for r in sorted(rows, key=lambda r: r["lineValue"], reverse=True):
+    w.writerow(spec.csv_columns)
+    for r in payload["items"]:
         # Neutralize spreadsheet formula injection on the free-text cells (CWE-1236).
         w.writerow([_csv_safe(r["name"]), _csv_safe(r["location"]),
                     _csv_safe("; ".join(r["labels"])), _csv_safe(r["serialNumber"]),
