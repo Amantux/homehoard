@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The daily digest can check overdue loans back in.** Items that are out and past
+  due now appear in an "Overdue for return" section of the daily digest (with borrower
+  and days overdue), and uniquely-named ones get a **Returned** button in the
+  notification that checks the item in through the existing check-in route. Ambiguous
+  names stay text-only, and the three-button cap is shared with Bought/Done.
+
 - **See what is due back before it is overdue.** An item checked out with a due
   date in the next three days now shows a **Due soon** badge with that date on
   the **Checkouts** page, and the daily digest (and so its Home Assistant
@@ -110,6 +116,10 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
+- **The digest can say how overdue a checkout is.** The Home Assistant summary
+  now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
+  item — 0 when not overdue — so the daily digest can show "3d overdue" and
+  rank the most overdue items.
 
 ## 1.1.55
 
