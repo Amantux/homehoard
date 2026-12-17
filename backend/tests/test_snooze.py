@@ -129,8 +129,13 @@ def test_every_subject_returns_when_its_snooze_expires(auth_client, app, gid):
 
     loud = _digest(app, gid, SNOOZED_UNTIL + timedelta(hours=1))
     assert loud["isEmpty"] is False
+    # The full counts dict, base included: checkoutDueSoon is the digest's
+    # third checkout section (due within CHECKOUT_DUE_SOON_DAYS, disjoint from
+    # overdue). The Ladder is strictly past due at this instant, so it lands
+    # in overdueCheckouts and never in the due-soon window — 0 here.
     assert loud["counts"] == {"restock": 1, "overdueCheckouts": 1,
-                              "warrantyExpiringSoon": 0, "maintenanceOverdue": 1}
+                              "checkoutDueSoon": 0, "warrantyExpiringSoon": 0,
+                              "maintenanceOverdue": 1}
     assert "AA batteries" in loud["text"]
     assert "Ladder" in loud["text"]
     assert "Filter change" in loud["text"]
