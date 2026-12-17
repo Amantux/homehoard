@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **The daily digest no longer repeats itself.** A daily notification run that
+  finds nothing changed since the last successful send is skipped, and after a
+  week sends one condensed "Still open" reminder (at most weekly) until
+  something changes. A changed digest, the first send, or an owner-forced run
+  always goes out in full, and a failed send never silences the next retry.
+
+- **The daily digest can check overdue loans back in.** Items that are out and past
+  due now appear in an "Overdue for return" section of the daily digest (with borrower
+  and days overdue), and uniquely-named ones get a **Returned** button in the
+  notification that checks the item in through the existing check-in route. Ambiguous
+  names stay text-only, and the three-button cap is shared with Bought/Done.
+
+- **See what is due back before it is overdue.** An item checked out with a due
+  date in the next three days now shows a **Due soon** badge with that date on
+  the **Checkouts** page, and the daily digest (and so its Home Assistant
+  notification) names it in a "Due back within 3 days" line. An item that is
+  already overdue keeps its **Overdue** badge and is never counted twice.
+- **A getting-started checklist for a brand-new household.** While your
+  inventory is still empty, the Dashboard shows a three-step checklist — create
+  your household, add your first item, open the inventory report. Each step ticks
+  off as you finish it and links straight to what's next, and the checklist stops
+  showing once your first item exists. It reads data the app already has;
+  nothing extra is stored.
+- **The frontend test setup no longer trips over Node's own storage globals.**
+  The shared setup installs in-memory `localStorage` / `sessionStorage` only where
+  the environment has no usable one, so the checklist's tests pass on Node 22+,
+  where an inert `localStorage` would otherwise shadow happy-dom's working
+  storage and every read would come back `undefined`.
+
 - **A Reports page, with more than one report to choose from.** The inventory
   report is now one of several: **Reports** lists what the app can produce — the
   inventory valuation & insurance summary, an attention digest of what needs a
@@ -25,6 +54,20 @@
   their due date, and items missing key facts — each with its severity, the
   specific gap, the due date and a one-tap link to the item. An inventory with
   nothing to report shows its all-clear line instead.
+- **The inventory report shows what falls due, and when.** A new **Needs
+  attention** card on the Report page lists warranties about to lapse and items
+  still out on loan, bucketed against your household's local day: **Expired**,
+  **This week** (through the next 7 days) and **This month** (through the next
+  30), each row linking to the item. Anything due later, a lifetime warranty or
+  an item that is not actually lent out is left out, and an inventory with
+  nothing due shows a single "Nothing due" line.
+- **Warranty "expiring soon" now turns over on your local day.** The Report
+  page measured its "expiring soon" window against UTC's clock while the
+  Home Assistant alert digest used the household's local calendar day, so
+  near midnight — or outside UTC — the two could disagree and a warranty
+  could start or end its warning a day early or late. Both now follow one
+  local-day rule: a warranty turns "expiring" and then "expired" on the day
+  you actually see it, and the Report page and the digest always agree.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
@@ -79,6 +122,10 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
+- **The digest can say how overdue a checkout is.** The Home Assistant summary
+  now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
+  item — 0 when not overdue — so the daily digest can show "3d overdue" and
+  rank the most overdue items.
 
 ## 1.1.55
 

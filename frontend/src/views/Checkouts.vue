@@ -60,8 +60,12 @@ async function checkIn(row) {
           <td>{{ r.checkedOutTo || '—' }}</td>
           <td>{{ shortDate(r.checkedOutAt) }}</td>
           <td>
+            <!-- Independent v-ifs, not an else-chain: the server guarantees
+                 overdue/dueSoon are mutually exclusive, and the plain due date
+                 shows only when neither badge is. -->
             <span v-if="r.overdue" class="badge danger">Overdue · {{ shortDate(r.checkoutDue) }}</span>
-            <template v-else>{{ r.checkoutDue ? shortDate(r.checkoutDue) : '—' }}</template>
+            <span v-if="r.dueSoon" class="badge warn">Due soon · {{ shortDate(r.checkoutDue) }}</span>
+            <template v-if="!r.overdue && !r.dueSoon">{{ r.checkoutDue ? shortDate(r.checkoutDue) : '—' }}</template>
           </td>
           <!-- @click.stop like every action inside a clickable row: without it,
                checking in would ALSO navigate to the item. -->

@@ -7,8 +7,8 @@ hex digest of the delivered digest content, computed by the caller — this
 model only stores it (hash-only at rest). Ownership edge: deleting a Group
 cascades this row away (ORM-enforced; SQLite runs with foreign_keys=ON).
 
-Nothing reads or writes this table yet — the digest dispatch path lands in a
-follow-up change.
+The digest dispatch path (app/api/notifiers.py) is the only reader and writer
+of this table.
 """
 from datetime import datetime
 

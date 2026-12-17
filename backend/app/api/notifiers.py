@@ -24,19 +24,25 @@ NUDGE_AFTER_DAYS = 7
 
 
 def _attention_fingerprint(digest) -> str:
-    """sha256 over the digest's per-row attention content (idea 215).
+    """sha256 over the digest's rendered attention content (idea 215).
 
-    One ``kind:json(row)`` string per row, sorted before hashing: covers every
-    field the digest renders (a rename, reschedule or to-person change alters
-    the body and must retrigger), is order-independent, and stores only a hash
-    — no household data rests in the state table."""
+    One ``kind:json(row)`` string per row plus one ``counts:json`` line, sorted
+    before hashing: covers every field the digest renders (a rename,
+    reschedule or to-person change alters the body and must retrigger), is
+    order-independent, and stores only a hash — no household data rests in
+    the state table. The counts are hashed too: the due-soon array is capped
+    at 10 rows while its count is not, so a count-only change (an 11th item
+    entering the window) must still retrigger."""
     parts = []
     for kind, key in (("checkout", "overdueCheckouts"),
+                      ("due-soon", "checkoutDueSoon"),
                       ("restock", "lowStock"),
                       ("warranty", "warrantyExpiringSoon"),
                       ("maintenance", "maintenanceOverdue")):
         for row in digest.get(key) or []:
             parts.append(f"{kind}:{json.dumps(row, sort_keys=True)}")
+    parts.append("counts:" + json.dumps(digest.get("counts") or {},
+                                        sort_keys=True))
     return hashlib.sha256("\n".join(sorted(parts)).encode()).hexdigest()
 
 
@@ -154,6 +160,7 @@ def dispatch_alerts():
         body = (f"Still open ({sum(counts.values())}): "
                 f"{counts['restock']} low, "
                 f"{counts['overdueCheckouts']} overdue for return, "
+                f"{counts['checkoutDueSoon']} due soon, "
                 f"{counts['warrantyExpiringSoon']} warranty expiring, "
                 f"{counts['maintenanceOverdue']} maintenance overdue")
     else:
