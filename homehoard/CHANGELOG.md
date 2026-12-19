@@ -121,6 +121,8 @@
   item — 0 when not overdue — so the daily digest can show "3d overdue" and
   rank the most overdue items.
 
+- Runs on Python 3.15.
+
 ## 1.1.55
 
 - Maintenance release.
