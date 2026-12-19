@@ -1511,6 +1511,24 @@ def test_deleting_a_place_while_locked_keeps_where_a_hidden_item_was(auth_client
     assert "House › Safe Room › Closet" in coat["notes"]
 
 
+def test_deleting_a_bin_while_locked_keeps_where_a_hidden_item_was(auth_client, app):
+    """The item keeps the bin's location, as anyone's does, but not the bin, and the bin
+    read as empty to whoever deleted it. DOCS says a place it was in is noted."""
+    shed = auth_client.post("/api/v1/locations", json={"name": "Shed"}).get_json()
+    box = auth_client.post("/api/v1/bins", json={"name": "Lockbox", "locationId": shed["id"]}).get_json()
+    ring = _item(auth_client, "Secret Ring", binId=box["id"], notes="Grandma's")
+    plain = _item(auth_client, "Plain Saw", binId=box["id"])
+    _hide(app, ring["id"])
+
+    assert auth_client.delete(f"/api/v1/bins/{box['id']}").status_code == 204
+
+    assert auth_client.get(f"/api/v1/items/{plain['id']}").get_json()["notes"] == ""
+    _unlock(auth_client)
+    ring = auth_client.get(f"/api/v1/items/{ring['id']}").get_json()
+    assert ring["bin"] is None and ring["location"]["name"] == "Shed"
+    assert ring["notes"] == "Grandma's\nWas in Shed › Lockbox until that was deleted."
+
+
 def test_deleting_a_place_while_unlocked_leaves_the_notes_alone(auth_client, app):
     """They saw it in the count, and said yes."""
     room = auth_client.post("/api/v1/locations", json={"name": "Safe Room"}).get_json()

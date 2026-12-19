@@ -11,6 +11,7 @@ from ._validation import list_limit, json_body
 from ..schemas.serializers import bin_out, bin_summary, item_summary
 from ..services.holdings import resync_item, primary_holding, resync_bin_holdings
 from ..services import vault
+from .lookup import location_path_str
 
 bp = Blueprint("bins", __name__)
 
@@ -118,6 +119,12 @@ def delete_bin(bin_id):
     # Detach placements (keep the items, in the bin's location) rather than
     # deleting them with the bin. Null bin_id BEFORE delete to avoid an FK break.
     affected = {h.item for h in b.holdings if h.item}
+    # A locked session was never shown a hidden item in here and can't be asked about it,
+    # so the item keeps the bin in its notes for whoever unlocks, as for a location.
+    place = (f"{location_path_str(b.location)} › " if b.location else "") + b.name
+    for item in affected:
+        if not vault.readable(item):
+            item.notes = f"{item.notes}\nWas in {place} until that was deleted.".strip()
     for h in list(b.holdings):
         h.bin_id = None
     db.session.delete(b)

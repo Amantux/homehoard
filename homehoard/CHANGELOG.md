@@ -92,8 +92,8 @@
   which files those are, it takes them all, as it always did.
 - **Restoring an unlocked CSV export keeps hidden items hidden.** It marks them in a
   new `HB.hidden` column.
-- **Deleting a place while locked no longer loses track of a hidden item in it.** The
-  item's notes say where it was. Nor can an item be put inside itself any more, which
+- **Deleting a place or a bin while locked no longer loses track of a hidden item in
+  it.** The item's notes say where it was. Nor can an item be put inside itself any more, which
   could stop a vault reset from working.
 - **An item with a linked video opens again**, and a failed AI request now shows an
   error you can read, rather than claiming AI isn't set up and dropping your message.
