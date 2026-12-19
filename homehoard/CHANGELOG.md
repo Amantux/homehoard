@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.56
 
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
