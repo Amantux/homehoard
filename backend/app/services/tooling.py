@@ -60,6 +60,9 @@ def icl_examples(gid, kind, limit=8) -> str:
             .filter(AiSuggestion.group_id == gid, AiSuggestion.kind == kind,
                     AiSuggestion.status.in_(("accepted", "rejected")))
             .order_by(AiSuggestion.resolved_at.desc()).limit(limit * 3).all())
+    # These names go to the provider, which may be someone else's server, from a
+    # background run no session unlocked (same rule as the enrich job).
+    rows = [r for r in rows if r.item is None or not r.item.hidden]
     pos = [r for r in rows if r.status == "accepted"][:limit]
     neg = [r for r in rows if r.status == "rejected"][:limit]
     parts = []

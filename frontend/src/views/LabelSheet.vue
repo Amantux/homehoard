@@ -308,7 +308,7 @@ function printSheet() {
         <div class="label-text">
           <div class="label-name">{{ tagName(t) }}</div>
           <div v-if="extraText(t)" class="label-asset">{{ extraText(t) }}</div>
-          <div class="label-token">{{ t.token }}</div>
+          <div class="label-token">{{ t.code || t.token }}</div>
         </div>
       </div>
     </div>

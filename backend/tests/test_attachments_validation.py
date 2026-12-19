@@ -1,0 +1,94 @@
+"""Attachment label validation and missing-file handling."""
+import io
+import os
+
+import pytest
+
+
+def _item(c):
+    return c.post("/api/v1/items", json={"name": "Drill", "quantity": 1}).get_json()
+
+
+def _upload(c, item, **form):
+    data = {"file": (io.BytesIO(b"hello"), "a.txt"), **form}
+    return c.post(f"/api/v1/items/{item['id']}/attachments", data=data,
+                  content_type="multipart/form-data")
+
+
+def _att(c, item):
+    r = _upload(c, item)
+    assert r.status_code == 201
+    return r.get_json()["attachments"][0]
+
+
+def test_upload_rejects_unknown_type(auth_client):
+    assert _upload(auth_client, _item(auth_client), type="bogus").status_code == 422
+
+
+def test_update_rejects_unknown_and_non_string_type(auth_client):
+    item = _item(auth_client)
+    a = _att(auth_client, item)
+    url = f"/api/v1/items/{item['id']}/attachments/{a['id']}"
+    assert auth_client.put(url, json={"type": "bogus"}).status_code == 422
+    assert auth_client.put(url, json={"type": {"a": 1}}).status_code == 422
+    assert auth_client.put(url, json={"type": "photo"}).status_code == 200
+
+
+def test_update_rejects_long_title(auth_client):
+    item = _item(auth_client)
+    a = _att(auth_client, item)
+    url = f"/api/v1/items/{item['id']}/attachments/{a['id']}"
+    assert auth_client.put(url, json={"title": "x" * 300}).status_code == 422
+    assert auth_client.put(url, json={"title": "x" * 200}).status_code == 200
+
+
+@pytest.mark.parametrize("length", [201, 218, 219, 300])
+def test_upload_shortens_a_long_file_name(auth_client, length):
+    """The Items page sends the file's own name, so a long one was refused, and v1.1.56
+    answered 500 from 219 characters, its stored name too long for the disk. Only a title
+    typed in afterwards is refused for its length."""
+    name = "x" * (length - 4) + ".pdf"
+    data = {"file": (io.BytesIO(b"hello"), name), "name": name}
+
+    r = auth_client.post(f"/api/v1/items/{_item(auth_client)['id']}/attachments", data=data,
+                         content_type="multipart/form-data")
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    title = r.get_json()["attachments"][0]["title"]
+    assert len(title) == min(length, 200) and title.endswith(".pdf")
+
+
+def test_download_of_missing_file_is_404(auth_client, app):
+    from app.extensions import db
+    from app.models import Attachment
+    item = _item(auth_client)
+    a = _att(auth_client, item)
+    with app.app_context():
+        os.remove(db.session.get(Attachment, a["id"]).document.path)
+    r = auth_client.get(f"/api/v1/items/{item['id']}/attachments/{a['id']}")
+    assert r.status_code == 404
+    assert "no longer on disk" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("kind", ["attachment", "manual", "warranty", "wifi", "photo", "receipt"])
+def test_every_kind_the_model_documents_can_be_uploaded_and_echoed_back(kind, auth_client):
+    """The list was cut to what the UI sends, and refused the rest with a 422, including a
+    client echoing back a row it had uploaded before that."""
+    item = _item(auth_client)
+
+    r = _upload(auth_client, item, type=kind)
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    att = r.get_json()["attachments"][-1]
+    assert att["type"] == kind
+    assert auth_client.put(f"/api/v1/items/{item['id']}/attachments/{att['id']}",
+                           json={"type": kind}).status_code == 200
+
+
+def test_downloading_a_link_is_a_404_not_a_crash(auth_client):
+    """A linked video has no file. It's in the same table, under the same routes."""
+    item = _item(auth_client)
+    video = auth_client.post(f"/api/v1/items/{item['id']}/videos",
+                             json={"url": "https://youtu.be/dQw4w9WgXcQ"}).get_json()
+
+    assert auth_client.get(f"/api/v1/items/{item['id']}/attachments/{video['id']}").status_code == 404
