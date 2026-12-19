@@ -2,6 +2,75 @@
 
 ## Unreleased
 
+- **Photo previews are made only for JPEG, PNG, WebP and GIF** (phone
+  multi-picture JPEGs included), so a crafted upload can't reach the image
+  library's other decoders. A TIFF, BMP or AVIF photo still uploads and
+  downloads as before but gets no preview: its card loads the full-size file
+  (Chrome and Firefox can't display a TIFF, so that card stays blank);
+  previews already made are kept.
+
+## 1.1.56
+
+- **The daily digest can check overdue loans back in.** Items that are out and past
+  due now appear in an "Overdue for return" section of the daily digest (with borrower
+  and days overdue), and uniquely-named ones get a **Returned** button in the
+  notification that checks the item in through the existing check-in route. Ambiguous
+  names stay text-only, and the three-button cap is shared with Bought/Done.
+
+- **See what is due back before it is overdue.** An item checked out with a due
+  date in the next three days now shows a **Due soon** badge with that date on
+  the **Checkouts** page, and the daily digest (and so its Home Assistant
+  notification) names it in a "Due back within 3 days" line. An item that is
+  already overdue keeps its **Overdue** badge and is never counted twice.
+- **A getting-started checklist for a brand-new household.** While your
+  inventory is still empty, the Dashboard shows a three-step checklist — create
+  your household, add your first item, open the inventory report. Each step ticks
+  off as you finish it and links straight to what's next, and the checklist stops
+  showing once your first item exists. It reads data the app already has;
+  nothing extra is stored.
+- **The frontend test setup no longer trips over Node's own storage globals.**
+  The shared setup installs in-memory `localStorage` / `sessionStorage` only where
+  the environment has no usable one, so the checklist's tests pass on Node 22+,
+  where an inert `localStorage` would otherwise shadow happy-dom's working
+  storage and every read would come back `undefined`.
+
+- **A Reports page, with more than one report to choose from.** The inventory
+  report is now one of several: **Reports** lists what the app can produce — the
+  inventory valuation & insurance summary, an attention digest of what needs a
+  look right now, an item data-completeness breakdown, and the expiring & stale
+  items list — and each opens on its own page. The inventory report, its
+  printable layout and its CSV export work as before. Reports are added by
+  registering them on the backend, so the page always lists exactly what the
+  app can build.
+
+- **Data-completeness gaps now deep-link into the item list.** The inventory
+  report's data-completeness card lists each missing key fact (value, photo,
+  location, label, warranty date, purchase date) with its missing count, and each
+  gap is now a link into **Items** filtered to just the items lacking it
+  (`?missing=<gap>`). The item list reads that query param, shows the active gap
+  as a filter with a clear-control, and the report and list share one gap
+  vocabulary so they can't drift: a gap's count and the items its link lists are
+  checked against each other, so they can't disagree.
+- **The Report page now lists what needs your attention.** The inventory
+  report's **Attention** section renders the ranked rows the backend already
+  computes — expired or expiring warranties, items still checked out past
+  their due date, and items missing key facts — each with its severity, the
+  specific gap, the due date and a one-tap link to the item. An inventory with
+  nothing to report shows its all-clear line instead.
+- **The inventory report shows what falls due, and when.** A new **Needs
+  attention** card on the Report page lists warranties about to lapse and items
+  still out on loan, bucketed against your household's local day: **Expired**,
+  **This week** (through the next 7 days) and **This month** (through the next
+  30), each row linking to the item. Anything due later, a lifetime warranty or
+  an item that is not actually lent out is left out, and an inventory with
+  nothing due shows a single "Nothing due" line.
+- **Warranty "expiring soon" now turns over on your local day.** The Report
+  page measured its "expiring soon" window against UTC's clock while the
+  Home Assistant alert digest used the household's local calendar day, so
+  near midnight — or outside UTC — the two could disagree and a warranty
+  could start or end its warning a day early or late. Both now follow one
+  local-day rule: a warranty turns "expiring" and then "expired" on the day
+  you actually see it, and the Report page and the digest always agree.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
@@ -27,6 +96,12 @@
   one more, so "buy 5" can read "buy 6" on the Restock page, in the Home Assistant
   to-do list and in notifications. Set a Target to buy up to a specific number.
 
+- **Inventory report: see what’s missing before you hand it to the insurer.**
+  The **Report** page now carries a **Data completeness** card beside the warranty
+  summary. It lists the key facts your items are missing — value, photo, location,
+  label, warranty date and purchase date — with a missing count each, and offers a
+  filter link per gap that narrows the item list to the items lacking it.
+
 - **Security updates.** Pillow 13 fixes dozens of image-decoder flaws, some of
   them reachable just by uploading a photo, and the MCP library fixes 4 more.
   Also updates SQLAlchemy to 2.1 and the other backend and frontend libraries.
@@ -50,12 +125,10 @@
   integration's own key. Because the Dashboard reads the same data, its restock
   count and overdue lends leave them out too, even while you are unlocked. Looking
   up a hidden item by its id no longer finds it while the vault is locked.
-- **Photo previews are made only for JPEG, PNG, WebP and GIF** (phone
-  multi-picture JPEGs included), so a crafted upload can't reach the image
-  library's other decoders. A TIFF, BMP or AVIF photo still uploads and
-  downloads as before but gets no preview: its card loads the full-size file
-  (Chrome and Firefox can't display a TIFF, so that card stays blank);
-  previews already made are kept.
+- **The digest can say how overdue a checkout is.** The Home Assistant summary
+  now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
+  item — 0 when not overdue — so the daily digest can show "3d overdue" and
+  rank the most overdue items.
 
 ## 1.1.55
 

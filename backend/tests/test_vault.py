@@ -372,14 +372,34 @@ def test_no_registered_get_route_leaks_a_hidden_item(auth_client, app):
 def test_notifications_never_name_a_hidden_item_even_when_unlocked(auth_client, app):
     """A digest outlives the session and leaves the machine — an unlock is one
     browser tab, a notification on a phone is permanent."""
+    from datetime import timedelta
+
     from app.services.alerts import alert_digest
     from app.models import Group
+    from app.timeutil import to_local, utcnow
+
+    with app.app_context():
+        today = to_local(utcnow()).date()
+    in_window = (today + timedelta(days=2)).isoformat()
 
     secret = _item(auth_client, "Secret Telescope",
                    warrantyExpires="2026-08-20")
     auth_client.post(f"/api/v1/items/{secret['id']}/maintenance",
                      json={"name": "Secret service", "scheduledDate": "2026-01-01"})
+    # Checked out BEFORE hiding (a hidden item 404s on the checkout endpoint):
+    # the hidden due-soon lend and the hidden overdue lend must both stay out
+    # of the digest even with the vault unlocked.
+    auth_client.post(f"/api/v1/items/{secret['id']}/checkout",
+                     json={"person": "Bob", "due": in_window})
     _hide(app, secret["id"])
+    hidden_late = _item(auth_client, "Secret Late Lend")
+    auth_client.post(f"/api/v1/items/{hidden_late['id']}/checkout",
+                     json={"person": "Bob",
+                           "due": (today - timedelta(days=1)).isoformat()})
+    _hide(app, hidden_late["id"])
+    visible = _item(auth_client, "Open Ladder")
+    auth_client.post(f"/api/v1/items/{visible['id']}/checkout",
+                     json={"person": "Bo", "due": in_window})
     _set_phrase(auth_client, "open sesame")
     auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
 
@@ -389,6 +409,10 @@ def test_notifications_never_name_a_hidden_item_even_when_unlocked(auth_client, 
 
     assert "Secret Telescope" not in digest["text"]
     assert "Secret service" not in digest["text"]
+    assert "Secret Late Lend" not in digest["text"]
+    assert "Open Ladder" in digest["text"], "the visible lend was dropped too"
+    assert digest["counts"]["checkoutDueSoon"] == 1, "hidden due-soon lend was counted"
+    assert digest["counts"]["overdueCheckouts"] == 0, "hidden overdue lend was counted"
 
 
 # ---- setting the passphrase ------------------------------------------------
