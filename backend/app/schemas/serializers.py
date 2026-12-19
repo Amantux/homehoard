@@ -216,6 +216,9 @@ def maintenance_out(m):
         "completedDate": iso(m.completed_date),
         "recurMonths": m.recur_months,
         "itemId": m.item_id,
+        # App list: the snooze rides along so the UI can dim the row; the
+        # digest/HA summary filter on it in services/alerts.open_maintenance.
+        "snoozedUntil": iso(m.snoozed_until),
         # Videos for THIS job. Ride along in the existing per-item maintenance
         # payload, matching how the item detail page already loads its tabs.
         "videos": [attachment_out(a) for a in m.attachments],
@@ -280,6 +283,10 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
+            # The item's current snooze (null = not snoozed). The snooze
+            # endpoints answer with the item, so the caller can dim/un-dim the
+            # row straight from the response; the attention lists carry it too.
+            "snoozedUntil": iso(i.snoozed_until),
             "checkoutHistory": [
                 checkout_out(e)
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,

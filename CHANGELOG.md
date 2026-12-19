@@ -9,6 +9,40 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Snooze attention items (schema).** New nullable `snoozed_until` (UTC
+  instant, NULL = not snoozed) on items and on maintenance entries — one
+  column per table; on an item it covers both low-stock and overdue-checkout
+  attention. Additive-only migration (`0021_item_snooze`) with no backfill, so
+  nothing changes behaviour yet: the digest and HA summary keep nagging
+  exactly as before until the snooze rules and UI ship in a later release.
+- **Snooze rules on the push surfaces.** A subject whose snooze is still active
+  goes quiet where it counts: the daily digest and the HA summary — and
+  everything derived from them (restock/maintenance sensor attributes, todo
+  entity, blueprint, MCP attention counts) — skip snoozed low-stock,
+  overdue-checkout and overdue-maintenance subjects; they return on their own
+  when the snooze expires. Warranty-expiring items are never snoozed, and
+  hidden/vault rules are unchanged. The app's lists keep every snoozed subject,
+  now carrying a `snoozedUntil` field (`GET /restock`, the checkout list, the
+  maintenance list), so nothing disappears silently; the dimming UI lands with
+  the snooze UI release.
+- **Snooze write side (set & clear).** New group-scoped endpoints:
+  `POST /api/v1/items/<id>/snooze` and
+  `POST /api/v1/items/<id>/maintenance/<entry_id>/snooze` accept
+  `{"until": <ISO-8601>}` — any parseable instant, a past date simply
+  expires immediately — and `DELETE` on the same paths clears it,
+  idempotently. Acting on a snoozed subject ends the snooze in the same
+  commit: marking bought (restock), checking an item back in, or completing
+  a maintenance job (including the HA onlyIfOpen Done button) — so a stale
+  snooze can never mask the next need. Item payloads now carry
+  `snoozedUntil` too, so the snooze endpoints answer with the updated row.
+- **Snooze controls in the app (the UI the schema entry deferred to).** The
+  restock list, the overdue-checkout rows, and the maintenance list each get
+  the same control: **Snooze 1 week** (seven days from the click) or an
+  **until date**, sent to the snooze endpoints above. Rows with an active
+  snooze are dimmed — never removed — and show *snoozed until* with a **Clear**
+  button; the row state comes straight from each endpoint's response, and the
+  Bought / Check in / Done buttons stay offered (acting ends the snooze
+  server-side). A snooze that runs out simply leaves the row plain again.
 - **Richer printable QR label sheets.** The Print QR labels page now offers multiple layout presets: Address labels 3-up (63.5×38.1mm), Small labels 4-up (50.8×25.4mm), and Large labels 2-up (101.6×50.8mm). The large layout also prints each item's asset id under its name (an item without one prints nothing extra). The chosen layout is remembered in the browser (localStorage). The sheet prints with no page margin, so labels come out at their stated size at 100% scale; a QR image that fails to load holds printing until it is retried or deselected.
 - **MCP tools sharpened (HA voice / agents).** New tools: `inventory_value`
   (what it's worth / insured vs. uninsured / by room & label), `warranties_expiring`,

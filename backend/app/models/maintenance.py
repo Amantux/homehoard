@@ -20,6 +20,9 @@ class MaintenanceEntry(IDMixin, TimestampMixin, db.Model):
     # Repeat every N calendar months; NULL = one-shot. Completing a recurring
     # entry spawns the next scheduled one (api.maintenance), keeping history.
     recur_months: Mapped[int] = mapped_column(Integer, nullable=True)
+    # Snooze this task's overdue attention: a UTC instant, or NULL when not
+    # snoozed. Mirrors Item.snoozed_until (migration 0021).
+    snoozed_until: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
     item_id: Mapped[str] = mapped_column(String(36), ForeignKey("items.id"))
     item = relationship("Item", back_populates="maintenance_entries")

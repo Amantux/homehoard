@@ -2,6 +2,14 @@
 
 ## 1.1.56
 
+- **Snooze an attention item instead of dealing with it now.** The restock
+  list, the overdue-checkout rows, and the maintenance list each get a snooze
+  control — **Snooze 1 week** or pick an until date — and a snoozed subject
+  drops off the daily digest and the Home Assistant summary until its snooze
+  expires (warranties are never snoozed). Snoozed rows stay in the app, dimmed
+  with a *snoozed until* label and a **Clear** button, and **Bought** /
+  **Check in** / **Done** end the snooze as part of the action, so a stale
+  snooze can never hide the next need.
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
   and days overdue), and uniquely-named ones get a **Returned** button in the

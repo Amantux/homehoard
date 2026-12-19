@@ -5,6 +5,8 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import SnoozeControl from '../components/SnoozeControl.vue'
+import { isSnoozed, snoozeUntilLabel } from '../utils/snooze'
 import { useLoader } from '../components/useLoader'
 
 // One tap writes stock with no confirmation, so the row under the pointer must be
@@ -24,6 +26,7 @@ const rows = ref([])
 const busy = ref({})        // item id -> the label its button shows while a write is pending
 const bought = ref({})      // item id -> { res, before }: POST response + row as it was, while held
 const multiPlaced = ref({}) // item id -> true once the server refused a tap (several placements)
+const snoozing = ref({})    // item id -> a snooze write for that row is pending
 const lastClick = {}        // item id -> when its button was last clicked
 let lastTap = 0             // when a tap or Undo last started
 let rowsMovedAt = 0         // when a row last changed slot
@@ -69,7 +72,11 @@ async function placeRows(fresh) {
   rows.value = next
   if (slot < 0) return
   await nextTick()
-  const actions = document.querySelectorAll('.restock-table tbody td:last-child > *')
+  // Each row's action element: its Bought/Undo button, or the placements link
+  // a refused tap swapped in. Direct children only — the snooze control nests
+  // buttons of its own, which are not the row's action.
+  const actions = [...document.querySelectorAll('.restock-table tbody tr')]
+    .map((tr) => tr.querySelector('td:last-child > button, td:last-child > a'))
   const target = focused.isConnected ? focused : actions[slot] ?? actions[actions.length - 1] ?? heading.value
   target?.focus()
 }
@@ -149,6 +156,51 @@ async function undoBought(r) {
   }
   refresh()
 }
+
+// ---- snooze ------------------------------------------------------------------
+
+// Both snooze actions answer with the item, which IS the row's new snooze
+// state: the row takes snoozedUntil from the response instead of waiting for a
+// refresh, and stays on the list either way — a snoozed row is dimmed, not gone.
+function applySnooze(r, res) {
+  rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, snoozedUntil: res.snoozedUntil } : x))
+}
+
+async function snoozeRow(r, until) {
+  snoozing.value[r.id] = true
+  try {
+    const res = await api.post(`/items/${r.id}/snooze`, { until })
+    applySnooze(r, res)
+    ui.toast(`“${r.name}” is snoozed until ${snoozeUntilLabel(res.snoozedUntil)}`)
+  } catch (e) {
+    if (e.status === 404) {
+      ui.error(`“${r.name}” is no longer available.`)
+      refresh() // the row is out of date
+    } else {
+      ui.error(e.message || `Could not snooze “${r.name}”.`)
+    }
+  } finally {
+    delete snoozing.value[r.id]
+  }
+}
+
+async function clearSnooze(r) {
+  snoozing.value[r.id] = true
+  try {
+    const res = await api.del(`/items/${r.id}/snooze`)
+    applySnooze(r, res)
+    ui.toast(`“${r.name}” is no longer snoozed`)
+  } catch (e) {
+    if (e.status === 404) {
+      ui.error(`“${r.name}” is no longer available.`)
+      refresh() // the row is out of date
+    } else {
+      ui.error(e.message || `Could not clear the snooze for “${r.name}”.`)
+    }
+  } finally {
+    delete snoozing.value[r.id]
+  }
+}
 </script>
 
 <template>
@@ -167,7 +219,7 @@ async function undoBought(r) {
     <table>
       <thead><tr><th>Item</th><th>On hand</th><th class="roomy-only">Restock at</th><th class="roomy-only">Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
+        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id], snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
           <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
           <td>{{ r.onHand }}</td>
@@ -180,12 +232,16 @@ async function undoBought(r) {
                recording a purchase would ALSO navigate to the item. -->
           <td @click.stop style="text-align:right">
             <router-link v-if="multiPlaced[r.id]" :id="'placements-' + r.id" :to="'/items/' + r.id">Edit placements</router-link>
-            <!-- aria-disabled, not disabled: a disabled button drops keyboard focus,
-                 and one element for every state keeps it through Bought, Adding, Undo. -->
-            <button v-else class="secondary sm" :aria-disabled="!!busy[r.id]"
-                    :aria-label="`${buttonLabel(r)}: ${r.name}`" @click="tapRow(r)">
-              {{ buttonLabel(r) }}
-            </button>
+            <template v-else>
+              <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
+                             @snooze="snoozeRow(r, $event)" @clear="clearSnooze(r)" />
+              <!-- aria-disabled, not disabled: a disabled button drops keyboard focus,
+                   and one element for every state keeps it through Bought, Adding, Undo. -->
+              <button class="secondary sm" :aria-disabled="!!busy[r.id]"
+                      :aria-label="`${buttonLabel(r)}: ${r.name}`" @click="tapRow(r)">
+                {{ buttonLabel(r) }}
+              </button>
+            </template>
           </td>
         </tr>
       </tbody>
@@ -202,6 +258,9 @@ async function undoBought(r) {
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
 .restock-table .badge { white-space: nowrap; }
 .restock-table tr.done td { color: var(--muted); }
+/* A snoozed row is dimmed, not gone: it stays tappable and still offers
+   Bought — buying clears the snooze server-side. */
+.restock-table tr.snoozed td { color: var(--muted); }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
 .restock-table button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }

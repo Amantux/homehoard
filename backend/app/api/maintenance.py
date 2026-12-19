@@ -62,6 +62,18 @@ def _get_item(item_id) -> Item:
     return item
 
 
+def _get_entry(item_id, entry_id) -> MaintenanceEntry:
+    """The entry under <item_id>, or 404. The entry has no group_id column —
+    it scopes via its item — so a foreign, unknown or mismatched id is one
+    indistinguishable 404."""
+    _get_item(item_id)
+    entry = db.session.get(MaintenanceEntry, entry_id)
+    if (not entry or entry.item_id != item_id
+            or entry.item.group_id != current_group().id):
+        abort(404)
+    return entry
+
+
 @bp.get("/maintenance")
 @login_required
 def all_maintenance():
@@ -149,11 +161,7 @@ def create_entry(item_id):
 @bp.put("/items/<item_id>/maintenance/<entry_id>")
 @login_required
 def update_entry(item_id, entry_id):
-    _get_item(item_id)
-    entry = db.session.get(MaintenanceEntry, entry_id)
-    if (not entry or entry.item_id != item_id
-            or entry.item.group_id != current_group().id):  # no group_id column; scope via item
-        abort(404)
+    entry = _get_entry(item_id, entry_id)
     data = json_body()
     # A one-tap "Done" can be days old, or already tapped on another phone. It asks
     # to be refused once there is nothing left to do, because writing again would
@@ -176,6 +184,13 @@ def update_entry(item_id, entry_id):
     was_completed = entry.completed_date is not None
     if "completedDate" in data:
         entry.completed_date = _parse_dt(data["completedDate"])
+    # Completing the job ends its snooze too, in the same commit: a stale
+    # snooze must never mask the next occurrence's need. Piggybacks the
+    # completion detection the recurrence logic below uses, so the HA
+    # onlyIfOpen Done button (a completedDate write) clears it as well.
+    # Re-saving an already-completed entry, or reopening one, does not.
+    if entry.completed_date and not was_completed:
+        entry.snoozed_until = None
     # Spawn only on the not-completed -> completed transition, so re-saving an
     # already-completed entry can never duplicate the next occurrence.
     if entry.recur_months and entry.completed_date and not was_completed:
@@ -184,14 +199,38 @@ def update_entry(item_id, entry_id):
     return jsonify(maintenance_out(entry))
 
 
+@bp.post("/items/<item_id>/maintenance/<entry_id>/snooze")
+@login_required
+def snooze_entry(item_id, entry_id):
+    """Quiet this maintenance job until a chosen instant — the maintenance
+    twin of the item snooze endpoint: same {"until": <ISO-8601>} body, same
+    rules (any parseable instant; a past date simply expires immediately).
+    While the snooze is active the digest and HA summary skip the job; the
+    maintenance list keeps it, carrying snoozedUntil."""
+    entry = _get_entry(item_id, entry_id)
+    data = json_body()
+    until = _parse_dt(data.get("until"))
+    if until is None:
+        abort(422, description="until must be an ISO-8601 timestamp")
+    entry.snoozed_until = until
+    db.session.commit()
+    return jsonify(maintenance_out(entry))
+
+
+@bp.delete("/items/<item_id>/maintenance/<entry_id>/snooze")
+@login_required
+def unsnooze_entry(item_id, entry_id):
+    """Clear the snooze. Idempotent, like the item twin."""
+    entry = _get_entry(item_id, entry_id)
+    entry.snoozed_until = None
+    db.session.commit()
+    return jsonify(maintenance_out(entry))
+
+
 @bp.delete("/items/<item_id>/maintenance/<entry_id>")
 @login_required
 def delete_entry(item_id, entry_id):
-    _get_item(item_id)
-    entry = db.session.get(MaintenanceEntry, entry_id)
-    if (not entry or entry.item_id != item_id
-            or entry.item.group_id != current_group().id):  # no group_id column; scope via item
-        abort(404)
+    entry = _get_entry(item_id, entry_id)
     db.session.delete(entry)
     db.session.commit()
     return "", 204

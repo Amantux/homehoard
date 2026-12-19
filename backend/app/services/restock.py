@@ -14,6 +14,7 @@ from sqlalchemy import func
 
 from ..extensions import db
 from ..models import Item, ItemHolding
+from ..timeutil import snooze_active
 from . import vault
 
 
@@ -21,7 +22,8 @@ def restock_state(item) -> dict | None:
     """The one low-stock computation. None when the item has no policy."""
     if item.min_quantity is None:
         return None
-    from ..schemas.serializers import num  # local: schemas imports services
+    # local: schemas imports services
+    from ..schemas.serializers import iso, num
     on_hand = item.quantity or 0
     threshold = item.min_quantity
     target = item.target_quantity if item.target_quantity is not None else threshold
@@ -39,16 +41,27 @@ def restock_state(item) -> dict | None:
         "suggestedQuantity": num(need),
         # Sold or archived: the household no longer keeps it, so nothing is low.
         "isLow": on_hand <= threshold and not item.archived and item.sold_date is None,
+        # Always reported, even while snoozed: restock_restocked validates the
+        # purchase against this row, and a snoozed item the user buys from the
+        # dimmed row must still clear. Push surfaces filter on the snooze
+        # themselves (restock_suggestions), never on isLow.
+        "snoozedUntil": iso(item.snoozed_until),
     }
 
 
-def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
+def restock_suggestions(gid, *, include_hidden=None, now=None,
+                        include_snoozed=False) -> list[dict]:
     """Everything at/below its threshold, lowest first.
 
     Vault-aware via the standard query filter: an unlocked session sees its
     hidden consumables' needs, a locked one does not. The notifier digest must
     NOT pass include_hidden — it uses `never_hidden` semantics by calling this
     with the default in a request-less context, where visible() excludes.
+
+    Actively snoozed subjects drop out by default — the push surfaces (digest,
+    HA summary) want the silence. The app's GET /restock passes
+    ``include_snoozed=True`` so the dimmed rows stay visible; ``now`` is the
+    injectable evaluation instant for both.
     """
     q = vault.visible(
         db.session.query(Item).filter(
@@ -60,6 +73,8 @@ def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
     )
     out = []
     for item in q.all():
+        if not include_snoozed and snooze_active(item, now):
+            continue
         st = restock_state(item)
         if st is None or not st["isLow"]:
             continue

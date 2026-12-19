@@ -45,6 +45,16 @@ def iso_utc(dt: datetime | date | None) -> str | None:
     return dt.isoformat()
 
 
+def snooze_active(obj, now: datetime | None = None) -> bool:
+    """True while ``obj.snoozed_until`` is set and still in the future at
+    ``now`` — the one predicate the push surfaces (notifier digest, HA
+    summary) use to drop a snoozed subject. ``obj`` is any row carrying the
+    column (Item, MaintenanceEntry); ``now`` is the injectable evaluation
+    instant, defaulting to :func:`utcnow`. An expired or absent snooze is
+    inactive, so the subject returns on its own."""
+    return obj.snoozed_until is not None and as_utc(obj.snoozed_until) > (now or utcnow())
+
+
 def local_zone() -> tzinfo:
     """The configured display zone (settings ``TZ``). UTC outside an app
     context, or when the name is unknown — config validation already warned."""
