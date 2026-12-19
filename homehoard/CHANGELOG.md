@@ -120,6 +120,15 @@
   now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
   item — 0 when not overdue — so the daily digest can show "3d overdue" and
   rank the most overdue items.
+- **The daily digest always answers.** The Home Assistant digest notification now
+  arrives every day, even on a quiet one: it says "Nothing needs attention."
+  instead of sending nothing at all, so silence no longer means the automation
+  might have stopped.
+- **The digest tells you when a row outlived its item.** An overdue maintenance
+  entry (here or in a notification) whose item no longer exists is now flagged
+  as an orphan, and the digest ends with "N rows point at missing items."
+  instead of quietly leaving the row out. The Reports page's attention digest
+  carries the same per-row flag and count.
 
 ## 1.1.55
 
