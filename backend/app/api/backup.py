@@ -20,10 +20,12 @@ from .misc import _whole_database_denied
 bp = Blueprint("backup", __name__)
 
 
-def _attached_files(snapshot) -> set:
+def _attached_files(snapshot, att_dir) -> set:
     """The files this snapshot's attachments name, with their thumbnails. Only those: a
     file can outlive its row (a delete leaves it, and a reset removes it after committing),
-    and holds what nothing may read any more. A damaged table gives what could be read."""
+    and holds what nothing may read any more. A damaged table can't say which they are, and
+    a backup with none of its photos is worse than one with a stray file: then every file
+    goes, as it did before, like the pages of the damaged copy itself."""
     names = set()
     conn = sqlite3.connect(snapshot)
     try:
@@ -31,7 +33,10 @@ def _attached_files(snapshot) -> set:
                                     "JOIN attachments a ON a.document_id = d.id"):
             names |= {os.path.basename(path), os.path.basename(path) + thumbnails.THUMB_SUFFIX}
     except sqlite3.DatabaseError:
-        current_app.logger.exception("full backup: could not read every attachment")
+        current_app.logger.exception("full backup: can't tell which files are attached, "
+                                     "so it takes them all")
+        return {n for n in (os.listdir(att_dir) if os.path.isdir(att_dir) else ())
+                if os.path.isfile(os.path.join(att_dir, n))}
     finally:
         conn.close()
     return names
@@ -104,7 +109,7 @@ def download_backup():
         att_dir = current_app.config["attachments_dir"]()
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.write(snap_path, "homehoard.db")
-            for name in sorted(_attached_files(snap_path)):
+            for name in sorted(_attached_files(snap_path, att_dir)):
                 try:
                     zf.write(os.path.join(att_dir, name), f"attachments/{name}")
                 except FileNotFoundError:

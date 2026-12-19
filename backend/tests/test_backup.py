@@ -4,6 +4,8 @@ import os
 import sqlite3
 import zipfile
 
+import pytest
+
 from app.extensions import db
 from app.models import Document, Item, User
 
@@ -168,6 +170,40 @@ def test_backup_still_answers_on_a_damaged_database(app, auth_client, gid):
         conn = sqlite3.connect(copy)
         assert conn.execute("SELECT email FROM users").fetchone() == ("t@t.com",)
         conn.close()
+    finally:
+        with app.app_context():
+            db.session.remove()
+            db.engine.dispose()
+        with open(src_db, "r+b") as f:     # or the fixture can't clean up
+            f.seek(at)
+            f.write(good)
+
+
+@pytest.mark.parametrize("table", ["documents", "attachments"])
+def test_a_damaged_file_list_still_backs_up_every_file(app, auth_client, table):
+    """Which files are attached is read from those two tables. When one can't be read, the
+    backup answered 200 with no photos at all, and said so only in the log."""
+    item = _make_item(auth_client, "Cordless Drill")
+    photos = [os.path.basename(_path(app, _attach(auth_client, item, f"p{i}.png", "photo")))
+              for i in range(3)]
+    with app.app_context():
+        src_db = db.engine.url.database
+        db.session.remove()
+        db.engine.dispose()
+    conn = sqlite3.connect(src_db)
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    page = conn.execute("PRAGMA page_size").fetchone()[0]
+    root = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+    conn.close()
+    at = (root - 1) * page
+    with open(src_db, "r+b") as f:
+        f.seek(at)
+        good = f.read(page)
+        f.seek(at)
+        f.write(os.urandom(page))
+    try:
+        assert _attachments_in(auth_client.get("/api/v1/backup")) == {
+            *photos, *(p + ".thumb.jpg" for p in photos)}
     finally:
         with app.app_context():
             db.session.remove()

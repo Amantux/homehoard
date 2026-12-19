@@ -83,8 +83,8 @@
   longer ends in a red error though it worked. Owners now find **Set vault passphrase**
   on the Items page before anything is hidden.
 - **The full backup holds only files something still points at**, so it can't carry a
-  deleted item's photo, and it still works on a damaged database, where it used to
-  fail just when you needed it.
+  deleted item's photo. On a damaged database it still works, and if it can't tell
+  which files those are, it takes them all, as it always did.
 - **Restoring an unlocked CSV export keeps hidden items hidden.** It marks them in a
   new `HB.hidden` column.
 - **Deleting a place while locked no longer loses track of a hidden item in it.** The
