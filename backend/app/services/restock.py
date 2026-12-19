@@ -10,10 +10,13 @@ with no min_quantity has no policy and is never suggested: most inventory is
 not a consumable, and nagging about a couch would teach people to ignore the
 list.
 """
+import json
+from datetime import datetime, timezone
+
 from sqlalchemy import func
 
 from ..extensions import db
-from ..models import Item, ItemHolding
+from ..models import AppSetting, Item, ItemHolding
 from . import vault
 
 
@@ -67,6 +70,49 @@ def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
         out.append(st)
     out.sort(key=lambda s: (s["onHand"], s["name"].lower()))
     return out
+
+
+# ---- shopping-list check state -----------------------------------------------
+#
+# One AppSetting row holds the whole map as JSON: {item_id: ISO-8601 UTC}. NOT
+# via services/settings_store — its allowlist would silently drop this key —
+# and no new table: the generic key/value row is exactly what it is for.
+_TICKS_ROW = "restock_shopping_checked"
+
+
+def shopping_checked() -> dict:
+    """The persisted check-off map, {item_id: timestamp}. A missing row or a
+    malformed value reads as nothing checked."""
+    row = db.session.get(AppSetting, _TICKS_ROW)
+    if row is None or not row.value:
+        return {}
+    try:
+        data = json.loads(row.value)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def set_shopping_checked(item_id: str, checked: bool) -> str | None:
+    """Tick (checked -> now) or untick (False -> remove) one item's entry and
+    commit; returns the stored timestamp, or None when unticked. Entries for
+    items that are no longer low are never pruned: list rows always come from
+    the live suggestions, so a stale entry is invisible."""
+    stamp = datetime.now(timezone.utc).isoformat() if checked else None
+    current = shopping_checked()
+    if stamp is None:
+        if item_id not in current:
+            return None
+        current.pop(item_id)
+    else:
+        current[item_id] = stamp
+    row = db.session.get(AppSetting, _TICKS_ROW)
+    if row is None:
+        db.session.add(AppSetting(key=_TICKS_ROW, value=json.dumps(current)))
+    else:
+        row.value = json.dumps(current)
+    db.session.commit()
+    return stamp
 
 
 def in_several_places(item_ids) -> set:
