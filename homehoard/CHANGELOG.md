@@ -64,9 +64,9 @@
 - **You can now reset the vault from the Items page, and it removes what it says it
   does.** Household owners get a **Reset vault** button once a passphrase is set, as the
   add-on's API can't be reached any other way. (Before one is set, setting it shows what
-  members have hidden, so nothing needs deleting.) It deletes the hidden items for good, so take a Home Assistant
-  backup first if you might want them. Their files, QR codes and AI suggestions go too,
-  as do the passphrase and every open unlock. In chat history it overwrites any turn
+  members have hidden, so nothing needs deleting.) It deletes the hidden items for good,
+  so take a Home Assistant backup first if you might want them. Their files, QR codes
+  and AI suggestions go too, as do the passphrase and every open unlock. In chat history it overwrites any turn
   where the assistant looked one up or was asked to unlock, and the later turns of that
   chat, except those run locked after the item was hidden; in chats from before this
   update, every later turn. Other chats are left alone. A full backup downloaded
@@ -92,8 +92,8 @@
 - **Restoring an unlocked CSV export keeps hidden items hidden.** It marks them in a
   new `HB.hidden` column.
 - **Deleting a place or a bin while locked no longer loses track of a hidden item in
-  it.** The item's notes say where it was. Nor can an item be put inside itself any more, which
-  could stop a vault reset from working.
+  it.** The item's notes say where it was. Nor can an item be put inside itself any
+  more, which could stop a vault reset from working.
 - **An item with a linked video opens again**, and a failed AI request now shows an
   error you can read, rather than claiming AI isn't set up and dropping your message.
 - **Hiding, unlocking and locking through the assistant no longer end in an

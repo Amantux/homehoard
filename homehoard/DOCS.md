@@ -415,7 +415,7 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
   directly is one user and shares them. Vault passphrase guesses also count for the
   household as a whole, up to twice what one person may try (20 a minute, 120 an hour),
   so new accounts bring no fresh guesses. One person can't use that up, but two or more
-  together can, and then nobody can unlock until the hour has passed.
+  together can, and then nobody can unlock for up to an hour.
 - **Hardened install.** Set `disable_auth: false` if you are not using Ingress
   only, `allow_registration: false`, `mcp_require_key: true` (give other MCP
   clients a key), leave `mcp_expose_external` and `mcp_debug_tools` off, use a
