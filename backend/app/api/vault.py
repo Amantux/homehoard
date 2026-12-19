@@ -32,6 +32,11 @@ _UNLOCK_LIMIT = limiter.shared_limit(_UNLOCK_RATE, scope="vault-unlock")
 # bucket — so it bounds one session, not one guesser.
 _USER_UNLOCK_ITEMS = parse_many(_UNLOCK_RATE)
 _USER_UNLOCK_SCOPE = "vault-unlock-user"
+# ...and from a third, the HOUSEHOLD's, as every new member is a fresh user, and an owner
+# key can mint invitations. It holds twice one user's, and only an attempt the user's own
+# allowed reaches it: one person can't use it up and lock the others out.
+_HOUSEHOLD_UNLOCK_ITEMS = parse_many("20/minute;120/hour")
+_HOUSEHOLD_UNLOCK_SCOPE = "vault-unlock-household"
 
 
 def _hit(items, key: str, scope: str) -> bool:
@@ -47,18 +52,20 @@ def _hit(items, key: str, scope: str) -> bool:
 
 
 def user_unlock_attempt_allowed() -> bool:
-    """Consume one attempt from the per-user unlock bucket ONLY. Call after
-    authentication. Always True when the limiter is disabled."""
+    """Consume one attempt from the per-user unlock bucket and, only if that allows it,
+    from the household's. Not the credential bucket. Call after authentication. Always
+    True when the limiter is disabled."""
     if not limiter.enabled:
         return True
-    return _hit(_USER_UNLOCK_ITEMS, f"user:{current_user().id}",
-                _USER_UNLOCK_SCOPE)
+    return (_hit(_USER_UNLOCK_ITEMS, f"user:{current_user().id}", _USER_UNLOCK_SCOPE)
+            and _hit(_HOUSEHOLD_UNLOCK_ITEMS, f"group:{current_group().id}",
+                     _HOUSEHOLD_UNLOCK_SCOPE))
 
 
 def unlock_attempt_allowed() -> bool:
-    """Consume one attempt from BOTH unlock buckets — the shared credential
-    bucket (same storage, key and scope the @_UNLOCK_LIMIT decorator uses) and
-    the per-user one. For surfaces with no decorator (the chat phrase turn);
+    """Consume one attempt from EVERY unlock bucket — the shared credential
+    bucket (same storage, key and scope the @_UNLOCK_LIMIT decorator uses), the
+    per-user one and the household's. For surfaces with no decorator (the chat phrase turn);
     POST /vault/unlock gets the credential hit from its decorator and calls
     user_unlock_attempt_allowed() only, so each bucket is hit once per attempt.
     False = exhausted: do not try the passphrase."""

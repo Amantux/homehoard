@@ -333,6 +333,61 @@ def test_a_forged_ha_user_gets_no_bucket_of_its_own(tmp_path, monkeypatch):
             db.drop_all()
 
 
+# ---- the household's budget ---------------------------------------------------
+# Every new member is a fresh user with a fresh budget, and an owner's key can mint the
+# invitations, so the household's vault has a budget of its own.
+
+def _owner_with_a_vault(c):
+    token = _register_and_login(c, "o@o.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    assert c.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+                  headers=headers).status_code == 200
+    return headers
+
+
+def _new_member(c, owner, n):
+    """A member through an invitation, from an address of its own: registering is 5 a
+    minute per address, which someone minting members spreads out."""
+    invite = c.post("/api/v1/groups/invitations", json={"uses": 1}, headers=owner).get_json()
+    at = {"REMOTE_ADDR": f"10.0.0.{n + 1}"}
+    assert c.post("/api/v1/users/register", environ_overrides=at, json={
+        "email": f"m{n}@m.com", "password": "password", "name": "M",
+        "token": invite["token"]}).status_code == 201
+    token = c.post("/api/v1/users/login", environ_overrides=at, json={
+        "username": f"m{n}@m.com", "password": "password"}).get_json()["token"]
+    return {"Authorization": token}
+
+
+def _unlock(c, headers, phrase):
+    return c.post("/api/v1/vault/unlock", json={"phrase": phrase}, headers=headers).status_code
+
+
+def test_new_members_bring_no_fresh_guesses(limited_client):
+    owner = _owner_with_a_vault(limited_client)
+
+    members = [_new_member(limited_client, owner, n) for n in range(4)]
+
+    answers = [_unlock(limited_client, m, f"guess {i}") for m in members for i in range(10)]
+
+    assert answers.count(403) == 20, answers
+    assert answers[20:] == [429] * 20
+
+
+def test_one_person_cannot_use_up_the_households_guesses(limited_client):
+    """However many keys they hold: only a guess their own budget allows reaches the
+    household's, and that holds twice one person's."""
+    owner = _owner_with_a_vault(limited_client)
+    member = _new_member(limited_client, owner, 0)
+    keys = [{"Authorization": "Bearer " + limited_client.post(
+        "/api/v1/tokens", json={"name": f"k{i}"}, headers=owner).get_json()["token"]}
+        for i in range(3)]
+
+    answers = [_unlock(limited_client, key, "wrong") for key in keys for _ in range(10)]
+
+    assert answers == [403] * 10 + [429] * 20
+    assert _unlock(limited_client, member, "right") == 200
+
+
 # ---- changing the passphrase is a guess at it too ----------------------------
 
 def _key(c, token):
