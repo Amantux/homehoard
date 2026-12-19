@@ -11,13 +11,12 @@
   the vault for everyone reaching it until someone locks it or 12 hours pass.
 - **A locked vault now hides everything** — including the hidden-items list,
   placement suggestions and the assistant's by-id lookups. Unlocking is per
-  household and per sign-in or API key, so one key's unlock never opens another
-  caller's vault. Passphrase guesses are limited per person as
+  household and per sign-in or API key, so with auth on, one key's unlock never opens
+  another caller's vault. Passphrase guesses are limited per person as
   well as per session, whether typed on the vault screen, into the assistant or
   when changing the phrase, and for the household as a whole, so new accounts bring
   no fresh guesses; that is twice one person's allowance, so one person can't use it
-  up. Hidden items no longer show up in asset-tag lookups or in
-  overdue-checkout notifications.
+  up. Hidden items no longer show up in asset-tag lookups.
 - **Hidden items stay hidden in their QR codes too.** While the vault is
   locked, a hidden item's QR code no longer appears in the QR list or the label
   picker, and scanning it finds nothing; before, its name, description, asset
