@@ -194,3 +194,59 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     from app import create_app
     monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
     _round_trip_0019(create_app())
+
+
+def _dispatch_state_shape(engine):
+    """(columns, pk, fks) of dispatch_state — the 0021 delta must recreate
+    exactly what the metadata baseline builds, or fresh and adopted DBs
+    drift apart."""
+    insp = inspect(engine)
+    cols = {c["name"]: (str(c["type"]), c["nullable"])
+            for c in insp.get_columns("dispatch_state")}
+    pk = tuple(insp.get_pk_constraint("dispatch_state")["constrained_columns"])
+    fks = [(tuple(fk["constrained_columns"]), fk["referred_table"],
+            tuple(fk["referred_columns"]))
+           for fk in insp.get_foreign_keys("dispatch_state")]
+    return cols, pk, fks
+
+
+def test_dispatch_state_round_trip(app):
+    """0021 is expand-only: a fresh DB carries dispatch_state from the
+    metadata baseline; downgrading one step drops it, and upgrading back to
+    head recreates it in EXACTLY the baseline shape."""
+    from alembic import command
+    with app.app_context():
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        assert _revision() == _head()  # fresh DB is at head
+        shape = _dispatch_state_shape(db.engine)
+
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        assert not inspect(db.engine).has_table("dispatch_state")
+
+        command.upgrade(cfg, "head")
+        assert _revision() == _head()
+        assert _dispatch_state_shape(db.engine) == shape
+
+
+def test_group_delete_cascades_dispatch_state(app):
+    """The ownership edge is ORM-enforced: SQLite runs with foreign_keys=ON,
+    so without the cascade a group delete would fail on the FK — the
+    dispatch_state row must go with its group."""
+    from app.models import DispatchState
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        db.session.add(DispatchState(group_id=g.id, fingerprint="f" * 64))
+        db.session.commit()
+
+        row = db.session.query(DispatchState).one()
+        assert row.last_sent_at is not None  # default=utcnow fired
+        assert row.last_nudge_at is None
+
+        db.session.delete(g)
+        db.session.commit()
+        assert db.session.query(DispatchState).count() == 0

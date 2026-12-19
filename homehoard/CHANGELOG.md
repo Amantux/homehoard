@@ -2,6 +2,12 @@
 
 ## 1.1.56
 
+- **The daily digest no longer repeats itself.** A daily notification run that
+  finds nothing changed since the last successful send is skipped, and after a
+  week sends one condensed "Still open" reminder (at most weekly) until
+  something changes. A changed digest, the first send, or an owner-forced run
+  always goes out in full, and a failed send never silences the next retry.
+
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
   and days overdue), and uniquely-named ones get a **Returned** button in the
