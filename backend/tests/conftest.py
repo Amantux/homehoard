@@ -72,3 +72,28 @@ def gid(app, auth_client):
     with app.app_context():
         return db.session.query(User).filter_by(
             email="t@t.com").first().group_id
+
+
+@pytest.fixture()
+def make_item(auth_client):
+    """Create an item through POST /api/v1/items; return the created row.
+
+    The digest, HA-summary and agreement tests all build households this way —
+    one definition, so no surface is fed through a forked helper.
+    """
+    def _make(name, **fields):
+        return auth_client.post(
+            "/api/v1/items", json={"name": name, **fields}).get_json()
+    return _make
+
+
+@pytest.fixture()
+def call_tool():
+    """Invoke the undecorated function behind an MCP tool object.
+
+    The ``@mcp.tool`` decorator may wrap the handler; ``.fn`` is the plain
+    callable under it (same adapter as test_mcp_resolution.py uses).
+    """
+    def _call(tool, **kwargs):
+        return getattr(tool, "fn", tool)(**kwargs)
+    return _call

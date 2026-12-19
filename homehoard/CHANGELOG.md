@@ -2,6 +2,12 @@
 
 ## 1.1.56
 
+- **The daily digest's attention rules are now a single rule table.** Overdue
+  checkouts, checkouts due back soon, low stock, expiring warranties and
+  overdue maintenance are each declared once in the backend and shared by the
+  digest, the Home Assistant summary and the MCP tools, so every surface
+  reports the same counts and the same rows.
+
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
   and days overdue), and uniquely-named ones get a **Returned** button in the
