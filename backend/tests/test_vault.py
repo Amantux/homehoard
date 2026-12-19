@@ -1280,6 +1280,12 @@ def _secret(c, app, name="Secret Telescope", **kw):
     return item
 
 
+def _reset(c):
+    """Confirm a reset of what a preview has just counted, as the Items page does."""
+    n = c.post("/api/v1/vault/reset", json={}).get_json()["willDestroy"]
+    return c.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": n})
+
+
 def _unlock(c):
     _set_phrase(c)
     r = c.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
@@ -1909,7 +1915,7 @@ def test_a_chat_is_known_by_the_id_after_the_item_is_renamed(path, auth_client, 
     for c in (auth_client, member):
         body = c.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
         assert "Ring" not in body and "ring" not in body and "Bank box" not in body, body
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
     assert "Ring" not in json.dumps(_stored_lines(app, sid)), "the reset left it in the database"
 
 
@@ -2108,7 +2114,7 @@ def test_a_title_with_no_line_behind_it_stays_withheld_once_someone_posts(auth_c
     assert member.get(f"/api/v1/chat/sessions/{sid}").get_json()["title"] == vault.WITHHELD
     assert member.get("/api/v1/chat/sessions").get_json()["items"][0]["title"] == vault.WITHHELD
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
     assert _stored_lines(app, sid)[0] == vault.SEALED, "the reset kept the title for good"
 
 
@@ -2220,7 +2226,7 @@ def test_a_decoy_cannot_confirm_a_hidden_items_name(auth_client, app, monkeypatc
     for sid, line in ((guess, "first"), (control, "second")):
         assert [m["content"] for m in member.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]] == [
             line, "Here."]
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
     assert [line for line, _ in _stored_lines(app, guess)[1]] == ["first", "Here."]
 
 
@@ -2230,7 +2236,7 @@ def test_a_blank_named_hidden_item_seals_nothing(auth_client, app, gid):
     _age(app, secret)
     sid = _old_chat(app, gid, ("hello", "hi", [{"tool": "get_item", "result": {"name": ""}}]))
 
-    auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    _reset(auth_client)
 
     assert _stored_lines(app, sid)[1][0][0] == "hello"
 
@@ -2246,7 +2252,7 @@ def test_reset_overwrites_what_the_chat_history_said_about_the_vault(auth_client
     auth_client.post("/api/v1/vault/lock")
     keep = _say(auth_client, "/chat", "where is my hammer?")
 
-    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    r = _reset(auth_client)
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 1
     body = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
@@ -2273,7 +2279,7 @@ def test_reset_overwrites_what_followed_a_lookup_and_any_passphrase_attempt(auth
     _hide(app, secret["id"])
     attempt = _say(auth_client, "/chat", "the phrase is open sesam")
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     for sid in (looked_up, attempt):
         title, lines = _stored_lines(app, sid)
@@ -2303,7 +2309,7 @@ def test_a_chat_that_only_mentions_a_hidden_name_stays(hidden_name, turn, auth_c
     locked = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
     assert [m["content"] for m in locked["messages"]] == [question, answer]
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     title, lines = _stored_lines(app, sid)
     assert title == question and [line for line, _ in lines] == [question, answer]
@@ -2333,7 +2339,7 @@ def test_reset_keeps_a_chat_that_never_returned_a_hidden_item(call, auth_client,
     for name in names:
         _secret(auth_client, app, name)
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     title, lines = _stored_lines(app, sid)
     assert title == "show me"
@@ -2362,7 +2368,7 @@ def test_reset_keeps_an_old_chat_for_a_word_that_only_reads_like_a_hidden_item(
     sid = _old_chat(app, gid, ("show me", "Here.", [{"tool": tool, "args": {}, "result": result}]),
                     title="show me")
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["show me", "Here."]
 
@@ -2380,7 +2386,7 @@ def test_reset_overwrites_an_old_lookup_by_its_name(stored, result, auth_client,
     sid = _old_chat(app, gid, ("where's the ring?", "In Bank box 12.",
                                [{"tool": "where_is", "args": {}, "result": result}]))
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert "Bank box" not in json.dumps(_stored_lines(app, sid))
 
@@ -2391,7 +2397,7 @@ def test_reset_keeps_an_old_lookup_of_something_else_of_that_name(auth_client, a
                                [{"tool": "where_is", "args": {}, "result": {"name": "Ring"}}]))
     _secret(auth_client, app, "Ring")
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["where's the ring?", "In the shed."]
 
@@ -2413,7 +2419,7 @@ def test_reset_keeps_a_chat_about_a_visible_item_of_the_same_name(path, auth_cli
                                    [{"tool": "where_is", "args": {}, "result": {"name": "Drill"}}]))
     _hide(app, twin["id"])
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["where is the drill?", "In the shed."]
 
@@ -2469,7 +2475,7 @@ def test_reset_knows_a_lookup_by_its_id_after_the_item_is_renamed(auth_client, a
         db.session.commit()
         sid = session.id
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert "Spyglass" not in json.dumps(_stored_lines(app, sid))
 
@@ -2492,7 +2498,7 @@ def test_a_reset_does_not_leave_a_chat_waiting_for_a_passphrase(auth_client, app
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, "/chat", "unhide my items")
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     r = auth_client.post("/api/v1/chat", json={"message": "where is my saw?", "sessionId": sid})
     assert r.get_json()["reply"] == "In the shed."
@@ -2505,7 +2511,7 @@ def test_a_reset_with_nothing_to_reset_changes_nothing(auth_client, app, monkeyp
                         lambda: _Scripted(("unhide_items", {}), "There's no vault yet."))
     sid = _say(auth_client, "/chat", "unhide my items")
 
-    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    r = _reset(auth_client)
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 0
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["unhide my items", "There's no vault yet."]
@@ -2520,7 +2526,7 @@ def test_a_chat_a_reset_overwrote_says_so_whatever_is_hidden_next(auth_client, a
     script = _Scripted(("unhide_items", {}), "What's the phrase?", "Fine.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, "/chat", "unhide my items")
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
     _say(auth_client, "/chat", "the weather?", sid)
     _hide(app, later["id"])
 
@@ -2540,7 +2546,7 @@ def test_a_chat_run_with_the_vault_open_reads_again_after_a_reset(auth_client, a
     auth_client.post("/api/v1/vault/lock")
     assert auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["title"] == vault.WITHHELD
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     session = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()
     assert session["title"] == "what's the weather?"
@@ -3063,7 +3069,7 @@ def test_reset_with_confirm_wipes_the_hidden_items_and_clears_the_phrase(auth_cl
     _hide(app, a["id"])
     _set_phrase(auth_client, "forgotten")
 
-    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    r = _reset(auth_client)
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 1
     with app.app_context():
@@ -3088,6 +3094,38 @@ def test_only_a_real_true_confirms_a_reset(confirm, auth_client, app):
         assert db.session.get(Item, a["id"]) is not None, "destroyed without a real confirm"
 
 
+def test_a_reset_deletes_only_what_its_preview_counted(auth_client, app):
+    """Any member can hide something while the owner reads the warning, and the confirm took
+    whatever was hidden by then: a member's keepsake went with what the owner agreed to."""
+    _set_phrase(auth_client, "forgotten")
+    old = _secret(auth_client, app, "Old Secret")
+    member = _member(auth_client, app)
+    keepsake = _item(member, "Grandma's Letters")
+    n = auth_client.post("/api/v1/vault/reset", json={}).get_json()["willDestroy"]
+    assert member.patch(f"/api/v1/items/{keepsake['id']}", json={"hidden": True}).status_code == 200
+
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": n})
+
+    assert r.status_code == 409 and r.get_json()["willDestroy"] == 2, r.get_json()
+    with app.app_context():
+        assert db.session.get(Item, old["id"]) and db.session.get(Item, keepsake["id"])
+    assert auth_client.get("/api/v1/vault/status").get_json()["configured"] is True
+    assert _reset(auth_client).get_json()["destroyed"] == 2
+
+
+@pytest.mark.parametrize("count", [None, True, "1", 1.0])
+def test_a_reset_confirm_repeats_the_previews_count(count, auth_client, app):
+    a = _secret(auth_client, app)
+    _set_phrase(auth_client, "forgotten")
+    body = {"confirm": True} if count is None else {"confirm": True, "willDestroy": count}
+
+    r = auth_client.post("/api/v1/vault/reset", json=body)
+
+    assert r.status_code == 422, r.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.get(Item, a["id"]) is not None, "destroyed without the count"
+
+
 @pytest.mark.filterwarnings("error::sqlalchemy.exc.SAWarning")   # a row deleted twice
 def test_reset_leaves_nothing_of_a_hidden_item_behind(auth_client, app):
     """It promises to delete everything inside the vault, and hands nothing back to the
@@ -3100,7 +3138,7 @@ def test_reset_leaves_nothing_of_a_hidden_item_behind(auth_client, app):
     assert all(os.path.exists(p) for p in paths)
     assert os.path.exists(paths[0] + ".thumb.jpg"), "the fixture's photo has no thumbnail"
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert not any(os.path.exists(p) or os.path.exists(p + ".thumb.jpg") for p in paths)
     assert os.path.exists(keep), "a bin's photo went with the hidden item's"
@@ -3150,7 +3188,7 @@ def test_reset_says_when_a_file_could_not_be_removed(auth_client, app, monkeypat
 
     monkeypatch.setattr("app.services.vault.os.remove", refuses)
     with caplog.at_level("WARNING", logger="homehoard.vault"):
-        r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+        r = _reset(auth_client)
 
     assert r.status_code == 200 and r.get_json()["filesLeft"] == 2, r.get_json()    # and its thumbnail
     assert os.path.exists(path)
@@ -3174,7 +3212,7 @@ def test_a_parent_cycle_cannot_stop_a_reset(shape, auth_client, app):
         one.hidden = two.hidden = True
         db.session.commit()
 
-    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    r = _reset(auth_client)
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 2, r.get_data(as_text=True)
     assert auth_client.get(f"/api/v1/items/{child['id']}").get_json()["parent"] is None
@@ -3211,7 +3249,7 @@ def test_reset_leaves_no_document_row_or_file_behind_that_nothing_points_at(auth
     assert os.path.exists(path)
     _secret(auth_client, app)
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert not os.path.exists(path) and not os.path.exists(path + ".thumb.jpg")
     with app.app_context():
@@ -3244,7 +3282,7 @@ def test_a_reset_cannot_delete_what_was_unhidden_as_it_began(auth_client, app, m
 
     monkeypatch.setattr("app.services.vault.seal_chat", unhide_first)
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert unhid == [False], "the reset chose what to delete before it held the lock"
     with app.app_context():
@@ -3264,7 +3302,7 @@ def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
         db.session.commit()
         cluster_id = cluster.id
 
-    assert auth_client.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(auth_client).status_code == 200
 
     assert auth_client.get(f"/api/v1/documents/{photo}").status_code == 200
     assert cluster_id in {s["id"] for s in auth_client.get("/api/v1/suggestions").get_json()["items"]}
@@ -3274,7 +3312,7 @@ def test_reset_lets_you_start_over(auth_client, app):
     a = _item(auth_client, "Secret Telescope")
     _hide(app, a["id"])
     _set_phrase(auth_client, "forgotten")
-    auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    _reset(auth_client)
 
     assert auth_client.post("/api/v1/vault/passphrase",
                             json={"phrase": "a fresh one"}).status_code == 200
@@ -3331,7 +3369,7 @@ def test_reset_also_closes_any_open_unlock(auth_client, app):
     _set_phrase(auth_client, "forgotten")
     auth_client.post("/api/v1/vault/unlock", json={"phrase": "forgotten"})
 
-    auth_client.post("/api/v1/vault/reset", json={"confirm": True})
+    _reset(auth_client)
 
     assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is True
 
@@ -3711,7 +3749,7 @@ def test_a_reset_frees_the_whole_database(owner):
     _hidden_with_a_photo(c, app)
     assert c.get("/api/v1/backup").status_code == 403
 
-    assert c.post("/api/v1/vault/reset", json={"confirm": True}).status_code == 200
+    assert _reset(c).status_code == 200
 
     r = c.get("/api/v1/backup")
     assert r.status_code == 200, r.get_data(as_text=True)

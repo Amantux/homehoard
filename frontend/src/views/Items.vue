@@ -244,25 +244,31 @@ async function setVaultPassphrase() {
 }
 
 // Forgot the passphrase: the way back, at the price of what's inside. The server's preview
-// says what goes, as a count: it is the one thing a preview here can't name.
+// says what goes, as a count: it is the one thing a preview here can't name. The confirm
+// repeats that count, so what goes is what was agreed to, and the toast says what went.
+const hiddenItems = (n) => `${n} hidden item${n === 1 ? '' : 's'}`
 async function resetVault() {
   try {
     const { willDestroy: n, warning } = await api.post('/vault/reset', {})
-    const what = `${n} hidden item${n === 1 ? '' : 's'}`
     if (!await confirm({
-      title: n ? `Reset the vault and delete ${what}?` : 'Reset the vault?',
+      title: n ? `Reset the vault and delete ${hiddenItems(n)}?` : 'Reset the vault?',
       body: warning,
-      confirmLabel: n ? `Delete ${what}` : 'Reset vault',
+      confirmLabel: n ? `Delete ${hiddenItems(n)}` : 'Reset vault',
       danger: true,
     })) return
-    const { filesLeft } = await api.post('/vault/reset', { confirm: true })
-    ui.toast(n ? `Vault reset: ${what} deleted.` : 'Vault reset.')
-    if (filesLeft) {
-      ui.error(`${filesLeft} of their files couldn’t be removed from the disk. Backups made here leave them out; whoever runs the server can delete them.`)
+    const done = await api.post('/vault/reset', { confirm: true, willDestroy: n })
+    if (done.confirmed !== true) {
+      ui.error('The vault was not reset. Nothing was deleted.')
+    } else {
+      ui.toast(done.destroyed ? `Vault reset: ${hiddenItems(done.destroyed)} deleted.` : 'Vault reset.')
+    }
+    if (done.filesLeft) {
+      ui.error(`${done.filesLeft} of their files couldn’t be removed from the disk. Backups made here leave them out; whoever runs the server can delete them.`)
     }
   } catch (e) {
-    ui.error(e.status === 429 ? 'Too many tries — wait an hour, then try again.' : (e.message || 'Could not reset the vault.'))
-    return
+    ui.error(e.status === 429 ? 'Too many tries — wait an hour, then try again.'
+      : e.status === 409 ? 'Something was hidden or unhidden while you were deciding, so nothing was deleted. Open Reset vault again to see what it would delete now.'
+      : (e.message || 'Could not reset the vault.'))
   }
   await loadVault(); await load()
 }

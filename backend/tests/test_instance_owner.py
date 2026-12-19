@@ -219,7 +219,7 @@ def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
     assert users["j@j.com"] == users["s@s.com"] != users["t@t.com"]
 
     assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine"}).status_code == 200
-    assert stranger.post("/api/v1/vault/reset", json={"confirm": True}).get_json()["destroyed"] == 0
+    assert stranger.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 0}).get_json()["destroyed"] == 0
     with app.app_context():
         assert db.session.get(Item, item["id"]) is not None, "a reset destroyed another household's"
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "theirs"}).status_code == 200

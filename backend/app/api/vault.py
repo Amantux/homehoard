@@ -8,7 +8,6 @@ from flask import Blueprint, abort, jsonify, request
 from limits import parse_many
 
 from ..auth import current_group, current_user, login_required, no_api_key, owner_required
-from ..models import Item
 import logging
 
 from ..extensions import db, limiter
@@ -164,6 +163,11 @@ _RESET_WARNING = (
 )
 
 
+def _reset_preview(group) -> dict:
+    return {"willDestroy": vault.hidden_count(group.id), "confirmed": False,
+            "warning": _RESET_WARNING}
+
+
 @bp.post("/vault/reset")
 @owner_required
 @no_api_key  # a key can't read the vault, so it mustn't be able to erase it
@@ -175,7 +179,9 @@ def reset():
     """Forgot the passphrase: reset the vault, at the price of its contents.
 
     Two-step, like every destructive operation here — a call without
-    ``{"confirm": true}`` previews and changes nothing.
+    ``{"confirm": true}`` previews and changes nothing. The confirm repeats the
+    preview's ``willDestroy``, and a vault that no longer holds that many is a 409:
+    any member can hide something while the owner is reading the warning.
 
     The preview reports a COUNT and never the names. The house rule is that a
     destructive preview must name exactly what is lost, and this is the one
@@ -192,19 +198,21 @@ def reset():
     # Strict: "false" is truthy, and this deletes for good. And only as real JSON, which a
     # web page can't send with no preflight: with auth off it needs no credential either.
     if not request.is_json or json_body().get("confirm") is not True:
-        count = (db.session.query(Item)
-                 .filter(Item.group_id == group.id, Item.hidden.is_(True)).count())
-        return jsonify({
-            "willDestroy": count,
-            "confirmed": False,
-            "warning": _RESET_WARNING,
-        })
+        return jsonify(_reset_preview(group))
+    expected = json_body().get("willDestroy")
+    if type(expected) is not int:           # True is an int too
+        return jsonify({"error": "willDestroy is required: repeat the count the preview "
+                                 "showed"}), 422
 
     if not vault.configured(group) and not vault.hidden_count(group.id):
         return jsonify({"destroyed": 0, "filesLeft": 0, "confirmed": True,
                         **vault.status(group)})     # no vault: nothing to overwrite for one
 
-    count, files_left = vault.destroy_hidden(group)
+    done = vault.destroy_hidden(group, expected)
+    if done is None:
+        return jsonify({"error": "the hidden items changed since the preview, so nothing "
+                                 "was deleted", **_reset_preview(group)}), 409
+    count, files_left = done
     _LOGGER.info("vault reset for group %s by user %s: %s item(s) destroyed",
                  group.id, current_user().id, count)
     return jsonify({"destroyed": count, "filesLeft": files_left, "confirmed": True,

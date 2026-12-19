@@ -481,12 +481,15 @@ curl -X POST http://<host>/api/v1/vault/reset \
   -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" -d '{}'
 # -> {"willDestroy": 3, "confirmed": false, "warning": "..."}
 
-# 2. confirm — irreversible
+# 2. confirm, repeating the preview's count — irreversible
 curl -X POST http://<host>/api/v1/vault/reset \
   -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" \
-  -d '{"confirm": true}'
+  -d '{"confirm": true, "willDestroy": 3}'
 # -> {"destroyed": 3, "filesLeft": 0, "configured": false, ...}
 ```
+
+If the vault no longer holds that many, because someone hid or unhid something in
+between, the confirm deletes nothing and answers `409` with a fresh preview.
 
 `filesLeft` counts files it couldn't remove from the disk, each named in the log by its
 uuid. Nothing in HomeHoard can reach them any more, and the full backup leaves them out,
@@ -505,7 +508,8 @@ names precisely what it is about to remove. This one reports a number, because
 listing the names would hand the contents to someone who has just demonstrated
 they can't open the vault.
 
-Owner-only, rate-limited, and two-step: only `{"confirm": true}`, sent as JSON, acts.
+Owner-only, rate-limited, and two-step: only `{"confirm": true}` with the preview's
+`willDestroy`, sent as JSON, acts.
 
 ### What this does and does not protect
 
@@ -665,7 +669,7 @@ Vault (hidden items):
 | POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`, which closes every open unlock and counts against the unlock limit); owner-only |
 | POST | `/vault/unlock` | `{phrase}` → unlocks **this session** (see [Using it](#using-it)); 403 wrong, 409 if none set |
 | POST | `/vault/lock` | Re-hide immediately |
-| POST | `/vault/reset` | Preview; with `{"confirm": true}`, exactly that and as JSON, **deletes every hidden item** and clears the passphrase. A signed-in owner only: API keys get a 403 |
+| POST | `/vault/reset` | Preview; with `{"confirm": true, "willDestroy": <the preview's count>}`, exactly that and as JSON, **deletes every hidden item** and clears the passphrase (a 409 if the count changed). A signed-in owner only: API keys get a 403 |
 
 An item is hidden with `PATCH /items/{id} {"hidden": true}`, and
 `GET /items?onlyHidden=true` lists the vault once unlocked (while locked it lists

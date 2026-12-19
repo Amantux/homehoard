@@ -4,7 +4,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
-let status, me, preview
+let status, me, preview, confirmReply
 
 vi.mock('../api', () => ({
   api: {
@@ -16,7 +16,9 @@ vi.mock('../api', () => ({
     }),
     post: vi.fn(async (url, body) => {
       if (url === '/vault/reset') {
-        return body.confirm ? { destroyed: preview.willDestroy, filesLeft: preview.filesLeft || 0 } : preview
+        if (!body.confirm) return preview
+        if (typeof confirmReply === 'function') return confirmReply(body)
+        return confirmReply || { destroyed: preview.willDestroy, filesLeft: preview.filesLeft || 0, confirmed: true }
       }
       return {}
     }),
@@ -35,6 +37,7 @@ describe('the Items page vault controls', () => {
     status = { configured: true, locked: true, hiddenCount: 2 }
     me = { isOwner: true }
     preview = { willDestroy: 2, confirmed: false, warning: 'This permanently deletes things.' }
+    confirmReply = undefined
   })
   afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals() })
 
@@ -74,8 +77,37 @@ describe('the Items page vault controls', () => {
     await flushPromises()
     ui.resolveConfirm(true)
     await flushPromises()
-    expect(api.post).toHaveBeenLastCalledWith('/vault/reset', { confirm: true })
+    expect(api.post).toHaveBeenLastCalledWith('/vault/reset', { confirm: true, willDestroy: 2 })
     expect(ui.toasts.map((t) => t.message)).toEqual(['Vault reset: 2 hidden items deleted.'])
+  })
+
+  async function confirmReset() {
+    const ui = await mountItems()
+    await button('Reset vault').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm(true)
+    await flushPromises()
+    return ui.toasts.map((t) => [t.type, t.message])
+  }
+
+  it('says what the server deleted, not what the preview counted', async () => {
+    confirmReply = { destroyed: 3, filesLeft: 0, confirmed: true }
+    expect(await confirmReset()).toEqual([['success', 'Vault reset: 3 hidden items deleted.']])
+  })
+
+  it('does not say it reset when the server only previewed', async () => {
+    confirmReply = { willDestroy: 2, confirmed: false, warning: 'w' }
+    const toasts = await confirmReset()
+    expect(toasts.map(([type]) => type)).toEqual(['error'])
+    expect(toasts[0][1]).toContain('Nothing was deleted')
+  })
+
+  it('says nothing was deleted when the vault changed while the dialog was open', async () => {
+    confirmReply = () => { throw Object.assign(new Error('changed'), { status: 409 }) }
+    const toasts = await confirmReset()
+    expect(toasts.map(([type]) => type)).toEqual(['error'])
+    expect(toasts[0][1]).toContain('nothing was deleted')
+    expect(api.get).toHaveBeenLastCalledWith(expect.stringMatching(/^\/items\?/))
   })
 
   it('says when a reset could not remove a file', async () => {

@@ -477,16 +477,20 @@ def seal_chat(gid) -> None:
             session.title = SEALED
 
 
-def destroy_hidden(group) -> tuple:
+def destroy_hidden(group, expected=None):
     """The reset: every hidden item gone for good, with what would otherwise outlive it
     and hand it back to the person the reset refused. Commits, and removes the files only
-    once that has held. Returns how many items went and how many files wouldn't."""
+    once that has held. Returns how many items went and how many files wouldn't, or None,
+    changing nothing, when there aren't as many as the owner was `expected` to agree to."""
     clear(group)                         # drop the phrase AND every open unlock
     # That write took the lock first, and FOR UPDATE takes these rows' on Postgres: an
     # unhide landing after this read would otherwise lose an item nobody meant to delete.
     db.session.flush()
     hidden = (db.session.query(Item).with_for_update()
               .filter(Item.group_id == group.id, Item.hidden.is_(True)).all())
+    if expected is not None and len(hidden) != expected:
+        db.session.rollback()
+        return None
     seal_chat(group.id)                  # before the rows that key it are gone
     # A file outlives its attachment row, and a maintenance video hangs off its entry.
     docs = [a.document for i in hidden
