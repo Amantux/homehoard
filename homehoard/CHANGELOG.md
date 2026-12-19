@@ -66,14 +66,14 @@
   add-on's API can't be reached any other way. (Before one is set, setting it shows what
   members have hidden, so nothing needs deleting.) It deletes the hidden items for good,
   so take a Home Assistant backup first if you might want them. Their files, QR codes
-  and AI suggestions go too, as do the passphrase and every open unlock. In chat history it overwrites any turn
-  where the assistant looked one up or was asked to unlock, and the later turns of that
-  chat, except those run locked after the item was hidden; in chats from before this
-  update, every later turn. Other chats are left alone. A full backup downloaded
-  afterwards no longer carries any of it, and if a file can't be removed from the disk
-  the reset says so. If someone hides or unhides something while you're deciding, it
-  deletes nothing and asks you to look again. Opening and closing its dialog doesn't use
-  up the five resets an hour.
+  and AI suggestions go too, as do the passphrase and every open unlock. In chat history
+  it overwrites any turn where the assistant looked one up or was asked to unlock, and
+  the later turns of that chat, except those run locked after the item was hidden; in
+  chats from before this update, every later turn. Other chats are left alone. A full
+  backup downloaded afterwards no longer carries any of it, and if a file can't be
+  removed from the disk the reset says so. If someone hides or unhides something while
+  you're deciding, it deletes nothing and asks you to look again. Opening and closing
+  its dialog doesn't use up the five resets an hour.
 - **Changing the vault passphrase now closes every open unlock**, yours included, so
   you can shut out someone who has the old one.
 - **A passphrase given to the assistant is handled more carefully.** With streaming
