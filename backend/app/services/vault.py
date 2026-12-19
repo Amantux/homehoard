@@ -449,18 +449,24 @@ def chat_title(session, items) -> str:
     return WITHHELD
 
 
-def seal_chat(gid) -> None:
+def seal_chat(gid, hidden) -> None:
     """Overwrite, for good, the turns that looked up a hidden item or tried a passphrase,
     and the ones that followed them. The reset calls this before deleting the hidden
     items: withholding is keyed on those rows, so these would otherwise come back readable
     to the person the reset just refused. The other turns stay, with nothing left to
     withhold them for. One with no stamp stays that way, as it could still be about what
-    is hidden next."""
-    # A name a visible item shares can't say which of them a tool returned, so its id must.
+    is hidden next.
+
+    `hidden` are the rows the reset has locked and will delete, not whatever reads as
+    hidden by now: on Postgres a hide can still land, and that item stays, so its chats
+    aren't the reset's to overwrite."""
+    going = {i.id for i in hidden}
+    # A name an item that stays shares can't say which of them a tool returned, so its id
+    # must.
     shared = {n.strip().casefold() for (n,) in db.session.query(Item.name)
-              .filter(Item.group_id == gid, Item.hidden.is_(False))}
-    items = {i: ("" if name in shared else name, made)
-             for i, (name, made) in hidden_terms(gid).items()}
+              .filter(Item.group_id == gid, Item.id.notin_(going))}
+    items = {i.id: ("" if (name := i.name.strip().casefold()) in shared else name, i.created_at)
+             for i in hidden}
     for session in db.session.query(ChatSession).filter_by(group_id=gid):
         session.awaiting_vault_phrase = False
         first = _first_turn(session)
@@ -491,7 +497,7 @@ def destroy_hidden(group, expected=None):
     if expected is not None and len(hidden) != expected:
         db.session.rollback()
         return None
-    seal_chat(group.id)                  # before the rows that key it are gone
+    seal_chat(group.id, hidden)          # before the rows that key it are gone
     # A file outlives its attachment row, and a maintenance video hangs off its entry.
     docs = [a.document for i in hidden
             for a in (*i.attachments, *(a for e in i.maintenance_entries for a in e.attachments))

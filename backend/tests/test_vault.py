@@ -3285,7 +3285,7 @@ def test_a_reset_cannot_delete_what_was_unhidden_as_it_began(auth_client, app, m
     real_seal = vault.seal_chat
     unhid = []
 
-    def unhide_first(gid):
+    def unhide_first(gid, hidden):
         other = sqlite3.connect(path, timeout=0)
         try:
             other.execute("UPDATE items SET hidden = 0 WHERE id = ?", (secret["id"],))
@@ -3295,7 +3295,7 @@ def test_a_reset_cannot_delete_what_was_unhidden_as_it_began(auth_client, app, m
             unhid.append(False)      # database is locked: the reset holds it
         finally:
             other.close()
-        real_seal(gid)
+        real_seal(gid, hidden)
 
     monkeypatch.setattr("app.services.vault.seal_chat", unhide_first)
 
@@ -3304,6 +3304,31 @@ def test_a_reset_cannot_delete_what_was_unhidden_as_it_began(auth_client, app, m
     assert unhid == [False], "the reset chose what to delete before it held the lock"
     with app.app_context():
         assert db.session.get(Item, secret["id"]) is None
+
+
+def test_a_reset_overwrites_only_the_chats_of_what_it_deletes(auth_client, app, monkeypatch):
+    """On Postgres a hide can land after the reset has locked its rows. That item stays, and
+    the reset read what was hidden again to choose which chats to overwrite, so the item
+    that stayed lost its chats for good."""
+    _set_phrase(auth_client)
+    _secret(auth_client, app, "Old Secret")
+    drill = _item(auth_client, "Cordless Drill")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted(
+        ("get_item", {"name_or_id": drill["id"]}), "In the shed."))
+    sid = _say(auth_client, "/chat", "where is my drill?")
+    real_seal = vault.seal_chat
+
+    def a_hide_lands_first(gid, hidden):
+        db.session.get(Item, drill["id"]).hidden = True     # as another commit would there
+        real_seal(gid, hidden)
+
+    monkeypatch.setattr("app.services.vault.seal_chat", a_hide_lands_first)
+
+    assert _reset(auth_client).get_json()["destroyed"] == 1
+
+    with app.app_context():
+        assert db.session.get(Item, drill["id"]).hidden
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == ["where is my drill?", "In the shed."]
 
 
 def test_reset_keeps_a_visible_items_cluster_and_files(auth_client, app, gid):
