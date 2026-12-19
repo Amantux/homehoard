@@ -110,6 +110,9 @@
   lock the whole household out behind Home Assistant. A new `proxy_hops`
   option is available for reverse-proxy deployments.
 - The assistant previews a merge and asks before combining two items.
+- **Merging two items keeps the duplicate's QR codes.** They were deleted with it, so a
+  printed code scanned as nothing; now it opens the item it was merged into, and undoing
+  the merge gives it back.
 - The backup hook refuses to follow symbolic links inside the data directory;
   a tampered backups folder fails the backup loudly.
 - The MCP server rejects oversized and cross-site browser requests and no

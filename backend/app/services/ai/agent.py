@@ -16,7 +16,7 @@ from datetime import datetime
 from werkzeug.exceptions import HTTPException
 
 from ...extensions import db
-from ...models import CheckoutEntry, Item, Label, Location
+from ...models import CheckoutEntry, Item, Label, Location, QrTag
 from .base import AIProvider
 from .. import vault
 from ...timeutil import as_utc, iso_utc, utcnow
@@ -418,7 +418,8 @@ def execute_tool(gid: str, name: str, args: dict):
                         "quantities": f"{num(keep.quantity)} + {num(source.quantity)}",
                         "placements": len(source.holdings),
                         "labels": len(source.labels),
-                        "attachments": len(source.attachments)},
+                        "attachments": len(source.attachments),
+                        "qrCodes": db.session.query(QrTag).filter_by(item_id=source.id).count()},
                     "willDelete": source.name,
                     "note": "Nothing was merged. Show this preview, ask the user "
                             "to confirm, then call again with confirm=true."}
@@ -448,6 +449,8 @@ def _merge_items(keep, source) -> None:
         keep.maintenance_entries.append(m_entry)
     for ce in list(source.checkout_entries):
         keep.checkout_entries.append(ce)
+    for tag in db.session.query(QrTag).filter_by(item_id=source.id).all():
+        tag.item = keep                  # or it cascades with the source
     # Notes/details: keep's win; fill blanks from the source so data isn't lost.
     for attr in ("description", "notes", "manufacturer", "model_number",
                  "serial_number", "barcode"):

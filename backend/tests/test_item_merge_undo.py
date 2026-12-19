@@ -65,6 +65,24 @@ def test_undo_restores_quantities_placements_labels_and_attachments(auth_client)
     assert len(got["attachments"]) == 0, "photo duplicated onto the keeper"
 
 
+def test_a_merged_items_qr_codes_follow_it_and_come_back_on_undo(auth_client):
+    """The source's tags cascaded with its row, so a code printed for it scanned as
+    nothing after a merge, and an undo couldn't bring it back."""
+    keep = _item(auth_client, "Drill")
+    dupe = _item(auth_client, "Drill (garage)")
+    r = auth_client.post("/api/v1/qr-tags", json={"kind": "item", "targetId": dupe["id"],
+                                                  "source": "external", "code": "PRINTED-42"})
+    assert r.status_code == 201, r.get_data(as_text=True)
+
+    merged = _merge(auth_client, keep["id"], dupe["id"])
+
+    scan = auth_client.get("/api/v1/qr-tags/resolve/PRINTED-42")
+    assert scan.status_code == 200 and scan.get_json()["targetId"] == keep["id"]
+    restored = auth_client.post("/api/v1/items/undo-merge", json=merged["undo"]).get_json()
+    assert auth_client.get("/api/v1/qr-tags/resolve/PRINTED-42").get_json()["targetId"] == \
+        restored["id"]
+
+
 def test_undo_after_keeper_deleted_is_409(auth_client):
     keep = _item(auth_client, "AA batteries", quantity=6)
     dupe = _item(auth_client, "AA batteries", quantity=4)

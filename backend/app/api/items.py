@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
 from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
-                      Attachment, MaintenanceEntry, CheckoutEntry)
+                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
@@ -400,6 +400,10 @@ def merge_items(item_id):
     if source.id == keep.id:
         return jsonify({"error": "cannot merge an item into itself"}), 422
 
+    # Its QR codes: a code printed for the duplicate should open the item it went into,
+    # and the row cascades with the source otherwise.
+    tags = db.session.query(QrTag).filter_by(item_id=source.id).all()
+
     # Snapshot the source BEFORE anything moves: the merge deletes its row, so
     # this payload is the only road back. Same shape POST /items accepts (the
     # vault/versions precedent — restore is "apply this payload", no bespoke
@@ -428,6 +432,7 @@ def merge_items(item_id):
             "attachmentIds": [a.id for a in source.attachments],
             "maintenanceIds": [m.id for m in source.maintenance_entries],
             "checkoutIds": [ce.id for ce in source.checkout_entries],
+            "qrTagIds": [t.id for t in tags],
         },
     }
 
@@ -451,6 +456,8 @@ def merge_items(item_id):
         keep.maintenance_entries.append(m_entry)
     for ce in list(source.checkout_entries):
         keep.checkout_entries.append(ce)
+    for tag in tags:
+        tag.item = keep
     # Notes/details: keep's win; fill blanks from the source so data isn't lost.
     for attr in ("description", "notes", "manufacturer", "model_number",
                  "serial_number", "barcode"):
@@ -508,7 +515,7 @@ def undo_merge():
     collected = {}
     for model, key in ((ItemHolding, "holdingIds"), (Attachment, "attachmentIds"),
                        (MaintenanceEntry, "maintenanceIds"),
-                       (CheckoutEntry, "checkoutIds")):
+                       (CheckoutEntry, "checkoutIds"), (QrTag, "qrTagIds")):
         rows = []
         for rid in moved.get(key) or []:
             row = db.session.get(model, str(rid))
@@ -534,6 +541,8 @@ def undo_merge():
         item.maintenance_entries.append(m_entry)
     for ce in collected["checkoutIds"]:
         item.checkout_entries.append(ce)
+    for tag in collected["qrTagIds"]:
+        tag.item = item
 
     resync_item(item)                          # quantity + primary from holdings
     resync_item(keep)                          # keeper shrinks back
