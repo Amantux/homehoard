@@ -122,7 +122,9 @@
   rejected instead of being saved as 0.
 - AI provider errors show a reference instead of the provider's raw message;
   AI source links are limited to http(s); attachment labels are validated and
-  a missing attachment file reports "not found".
+  a missing attachment file reports "not found". A file whose name runs past 218
+  characters can now be attached, where it failed with an error; its title is
+  shortened to 200 characters.
 - DOCS gains a "Security notes" section.
 
 ## 1.1.56

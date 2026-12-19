@@ -36,6 +36,18 @@ def _clean_title(value: object) -> str:
     return value
 
 
+def _fit(name):
+    """An uploaded file's name cut to TITLE_MAX characters, keeping its extension. The
+    Items page sends the file's own name as the title, so a long one was refused, and
+    from 219 characters the stored name was more than a disk allows. Only a title typed
+    in is refused for its length."""
+    if not isinstance(name, str) or len(name) <= TITLE_MAX:
+        return name
+    stem, ext = os.path.splitext(name)
+    ext = ext[:TITLE_MAX // 4]
+    return stem[:TITLE_MAX - len(ext)] + ext
+
+
 def _send_stored(path: str, title: str):
     """send_file for a stored attachment; a file removed out of band is a 404."""
     if not os.path.isfile(path):
@@ -59,8 +71,8 @@ def upload(item_id):
         return jsonify({"error": "file required"}), 422
 
     atype = _clean_type(request.form.get("type", "attachment"))
-    name = _clean_title(request.form.get("name") or file.filename)
-    stored = f"{uuid.uuid4()}-{secure_filename(file.filename)}"
+    name = _clean_title(_fit(request.form.get("name") or file.filename))
+    stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
     file.save(path)
     if atype == "photo":
@@ -147,8 +159,8 @@ def bin_upload(bin_id):
         return jsonify({"error": "file required"}), 422
 
     atype = _clean_type(request.form.get("type", "attachment"))
-    name = _clean_title(request.form.get("name") or file.filename)
-    stored = f"{uuid.uuid4()}-{secure_filename(file.filename)}"
+    name = _clean_title(_fit(request.form.get("name") or file.filename))
+    stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
     file.save(path)
     if atype == "photo":

@@ -42,8 +42,20 @@ def test_update_rejects_long_title(auth_client):
     assert auth_client.put(url, json={"title": "x" * 200}).status_code == 200
 
 
-def test_upload_rejects_long_name(auth_client):
-    assert _upload(auth_client, _item(auth_client), name="x" * 300).status_code == 422
+@pytest.mark.parametrize("length", [201, 218, 219, 300])
+def test_upload_shortens_a_long_file_name(auth_client, length):
+    """The Items page sends the file's own name, so a long one was refused, and v1.1.56
+    answered 500 from 219 characters, its stored name too long for the disk. Only a title
+    typed in afterwards is refused for its length."""
+    name = "x" * (length - 4) + ".pdf"
+    data = {"file": (io.BytesIO(b"hello"), name), "name": name}
+
+    r = auth_client.post(f"/api/v1/items/{_item(auth_client)['id']}/attachments", data=data,
+                         content_type="multipart/form-data")
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    title = r.get_json()["attachments"][0]["title"]
+    assert len(title) == min(length, 200) and title.endswith(".pdf")
 
 
 def test_download_of_missing_file_is_404(auth_client, app):
