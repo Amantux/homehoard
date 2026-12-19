@@ -168,13 +168,20 @@ def _reset_preview(group) -> dict:
             "warning": _RESET_WARNING}
 
 
+def _previewing() -> bool:
+    """Is this reset request a preview? It counts what GET /vault/status already says, and
+    the Items page asks for one each time its dialog opens."""
+    data = request.get_json(silent=True) if request.is_json else None
+    return not (isinstance(data, dict) and data.get("confirm") is True)
+
+
 @bp.post("/vault/reset")
 @owner_required
 @no_api_key  # a key can't read the vault, so it mustn't be able to erase it
-# Destructive and owner-gated, but still rate-limited: a reset is also a way to
-# repeatedly probe how much is hidden. After the checks: behind ingress everyone shares
-# one address, and a member refused here could otherwise keep the owner's way out shut.
-@limiter.limit("5/hour")
+# Destructive and owner-gated, but still rate-limited. After the checks: a member refused
+# here must not use up the owner's way out. Only a confirm counts: limiting previews too
+# refused the owner's confirm once the dialog had been opened and closed five times.
+@limiter.limit("5/hour", exempt_when=_previewing)
 def reset():
     """Forgot the passphrase: reset the vault, at the price of its contents.
 

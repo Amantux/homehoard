@@ -338,18 +338,37 @@ def _ingress(c, who, path, body):
                   headers={"X-Remote-User-Id": who}).status_code
 
 
-@pytest.mark.parametrize("path, limit", [("reset", 5), ("passphrase", 10)])
-def test_someone_refused_a_vault_route_does_not_use_up_its_limit(limited_client, path, limit):
-    """Behind ingress everyone shares one address, and the limit ran before the check, so a
+@pytest.mark.parametrize("path, body, limit", [
+    ("reset", {"confirm": True, "willDestroy": 0}, 5), ("passphrase", {"phrase": "x"}, 10)])
+def test_someone_refused_a_vault_route_does_not_use_up_its_limit(limited_client, path, body,
+                                                                   limit):
+    """Behind ingress everyone shared one address, and the limit ran before the check, so a
     member could keep the owner's only way out of a forgotten phrase shut."""
     assert _ingress(limited_client, "owner", "lock", {}) == 200
     assert limited_client.get("/api/v1/me", environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
                               headers={"X-Remote-User-Id": "member"}).status_code == 200
 
-    assert [_ingress(limited_client, "member", path, {"phrase": "x"}) for _ in range(limit + 1)] == \
+    assert [_ingress(limited_client, "member", path, body) for _ in range(limit + 1)] == \
         [403] * (limit + 1)
 
-    assert _ingress(limited_client, "owner", path, {"phrase": "x"}) == 200
+    assert _ingress(limited_client, "owner", path, body) == 200
+
+
+def test_opening_the_reset_dialog_does_not_use_up_the_reset(limited_client):
+    """The Items page previews each time the dialog opens, and the preview drew on the
+    confirm's 5 an hour: open and cancel it five times and the reset itself was refused."""
+    token = _register_and_login(limited_client)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "forgotten"},
+                               headers=headers).status_code == 200
+
+    for _ in range(6):
+        assert limited_client.post("/api/v1/vault/reset", json={},
+                                   headers=headers).status_code == 200
+
+    confirm = {"confirm": True, "willDestroy": 0}
+    assert [limited_client.post("/api/v1/vault/reset", json=confirm, headers=headers).status_code
+            for _ in range(6)] == [200] * 5 + [429]
 
 
 def test_each_relayed_mcp_caller_has_its_own_unlock_attempts(limited_client):

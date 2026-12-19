@@ -71,7 +71,8 @@
   update, every later turn. Other chats are left alone. A full backup downloaded
   afterwards no longer carries any of it, and if a file can't be removed from the disk
   the reset says so. If someone hides or unhides something while you're deciding, it
-  deletes nothing and asks you to look again.
+  deletes nothing and asks you to look again. Opening and closing its dialog doesn't use
+  up the five resets an hour.
 - **Changing the vault passphrase now closes every open unlock**, yours included, so
   you can shut out someone who has the old one.
 - **A passphrase given to the assistant is handled more carefully.** With streaming
