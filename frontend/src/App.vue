@@ -96,6 +96,7 @@ const nav = [
   { to: '/maintenance', icon: '🔧', label: 'Maintenance' },
   { to: '/checkouts', icon: '📤', label: 'Checked out' },
   { to: '/restock', icon: '🛒', label: 'Restock' },
+  { to: '/stocktake', icon: '📋', label: 'Stocktake' },
 ]
 </script>
 

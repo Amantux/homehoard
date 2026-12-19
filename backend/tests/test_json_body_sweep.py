@@ -46,6 +46,7 @@ ROUTES = {
     "misc": ("put", lambda c: f"{H}/settings/chat"),
     "notifiers": ("post", lambda c: f"{H}/notifiers"),
     "qrtags": ("post", lambda c: f"{H}/qr-tags"),
+    "stocktakes": ("post", lambda c: f"{H}/stocktakes"),
     "tokens": ("post", lambda c: f"{H}/tokens"),
     "users": ("post", lambda c: f"{H}/users/login"),
 }

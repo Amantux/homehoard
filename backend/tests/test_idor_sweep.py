@@ -53,6 +53,7 @@ def _ids(app, client, a):
     label = post("/labels", json={"name": "Tools"})
     item = post("/items", json={"name": "Drill", "binId": b["id"]})
     holding = post(f"/items/{item['id']}/holdings", json={"binId": b["id"], "quantity": 2})
+    stocktake = post("/stocktakes", json={"locationId": loc["id"]})
     att = post(f"/items/{item['id']}/attachments", data=_file("a.png"),
                content_type="multipart/form-data")
     bin_att = post(f"/bins/{b['id']}/attachments", data=_file("b.png"),
@@ -82,6 +83,7 @@ def _ids(app, client, a):
     return {
         "item_id": item["id"], "bin_id": b["id"], "location_id": loc["id"],
         "label_id": label["id"], "holding_id": holding["id"],
+        "stocktake_id": stocktake["id"],
         "attachment_id": att["id"], "entry_id": entry["id"], "tag_id": tag["id"],
         "token_id": token["id"], "document_id": doc_id,
         "_bin_attachment_id": bin_att["id"], "_video_id": video["id"],
@@ -172,6 +174,7 @@ BODY_PROBES = [
     ("POST", "/locations", {"name": "x", "parentId": "{location_id}"}),
     ("PUT", "/locations/{own_location_id}", {"parentId": "{location_id}"}),
     ("POST", "/items/{own_item_id}/holdings", {"binId": "{bin_id}", "quantity": 1}),
+    ("POST", "/stocktakes", {"locationId": "{location_id}"}),
 ]
 
 

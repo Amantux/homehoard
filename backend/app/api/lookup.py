@@ -36,6 +36,39 @@ def item_where(item) -> str:
     return "Unassigned"
 
 
+def find_tag(gid, code):
+    """The group's QR/asset tag carrying this scanned value (token or raw
+    code) — the resolution qrtags.resolve's scan_url flow performs."""
+    return (
+        db.session.query(QrTag)
+        .filter(QrTag.group_id == gid,
+                db.or_(QrTag.token == code, QrTag.code == code))
+        .first()
+    )
+
+
+def find_item_by_barcode(gid, code):
+    """The oldest item in this group carrying `code` as its product barcode,
+    or None. Duplicates are allowed — two identical items share a UPC — so
+    resolution is deterministic: oldest first. Vault-aware like every read."""
+    return (vault.visible(db.session.query(Item))
+            .filter_by(group_id=gid, barcode=code)
+            .order_by(Item.created_at.asc(), Item.id.asc()).first())
+
+
+def item_for_code(gid, code):
+    """The ITEM a scanned code names, or None — /barcode's resolution as a
+    callable: a registered item tag's target, else a product barcode carried
+    by an item. A bin/location tag names no item. The caller decides what None
+    means; stocktakes gates the result against its expected set, which is
+    where the vault boundary lives (a hidden item is absent while the vault
+    is locked, so it can never be recorded)."""
+    tag = find_tag(gid, code)
+    if tag is not None and tag.target is not None:
+        return tag.target if tag.kind == "item" else None
+    return find_item_by_barcode(gid, code)
+
+
 @bp.get("/barcode/<code>")
 @login_required
 def barcode_lookup(code):
@@ -43,18 +76,11 @@ def barcode_lookup(code):
     target; a product barcode already on an item returns that item. Inventory-only
     (no network) — external product identification is /items/identify/<code>."""
     gid = current_group().id
-    tag = (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == code, QrTag.code == code))
-        .first()
-    )
+    tag = find_tag(gid, code)
     if not tag or tag.target is None:
         # An item already carrying this product barcode? (Duplicates are allowed —
         # two identical items share a UPC — so resolve deterministically: oldest first.)
-        item = (vault.visible(db.session.query(Item))
-                .filter_by(group_id=gid, barcode=code)
-                .order_by(Item.created_at.asc(), Item.id.asc()).first())
+        item = find_item_by_barcode(gid, code)
         if item:
             return jsonify({"status": "item", "targetId": item.id,
                             "target": item_summary(item)})
