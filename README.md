@@ -454,8 +454,9 @@ What you *can* do is **reset the vault, which permanently deletes everything in
 it**. If you might want those items back, take a Home Assistant or `scripts/backup.py`
 backup first: one made before the reset still has everything.
 
-Click **Reset vault** on the Items page (household owners only, while locked). It shows
-what goes before anything does:
+Click **Reset vault** on the Items page (household owners only, while locked, once a
+passphrase is set: before that, setting one opens whatever a member hid, and nothing need
+be deleted). It shows what goes before anything does:
 
 - the hidden items, with their files, QR codes and AI suggestions, and any file or
   document record nothing points at any more. Visible items stored inside them stay;

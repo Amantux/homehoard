@@ -356,7 +356,7 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
             @click="setVaultPassphrase">Change phrase</button>
-    <button v-if="isOwner && vault.locked && (vault.configured || vault.hiddenCount)" class="ghost sm"
+    <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
             title="Forgot the passphrase? This deletes the hidden items."
             @click="resetVault">Reset vault</button>
     <span v-if="missing" class="chip" :title="`Showing items missing this key fact — clear to see all items`">{{ missingLabel }}</span>

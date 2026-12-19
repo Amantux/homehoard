@@ -142,6 +142,13 @@ describe('the Items page vault controls', () => {
     expect(button('Set vault passphrase')).toBeUndefined()
   })
 
+  it('offers no reset when there is no passphrase to forget, only setting one', async () => {
+    status = { configured: false, locked: true, hiddenCount: 1 }
+    await mountItems()
+    expect(button('Set vault passphrase')).toBeDefined()
+    expect(button('Reset vault')).toBeUndefined()
+  })
+
   it('setting a passphrase ends in a success message, not an error', async () => {
     status = { configured: false, locked: true, hiddenCount: 1 }
     vi.stubGlobal('prompt', () => 'open sesame')

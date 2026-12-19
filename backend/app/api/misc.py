@@ -583,12 +583,12 @@ def _whole_database_denied():
         return denied
     group = current_group()
     if vault.hidden_count(group.id) and not vault.is_unlocked(group):
-        how = ("Unlock the vault on the Items page" if vault.configured(group)
-               else "Set a vault passphrase on the Items page, unlock with it")
-        return jsonify({"error": f"This copy would include your hidden items. {how}, then try "
-                                 "again. Forgotten it? Items > Reset vault deletes them instead, "
-                                 "and a Home Assistant or scripts/backup.py backup still "
-                                 "covers everything."}), 403
+        how = ("Unlock the vault on the Items page, then try again. Forgotten the passphrase? "
+               "Items > Reset vault deletes them instead, and a" if vault.configured(group)
+               else "Set a vault passphrase on the Items page, unlock with it, then try again. A")
+        return jsonify({"error": f"This copy would include your hidden items. {how} Home "
+                                 "Assistant or scripts/backup.py backup still covers "
+                                 "everything."}), 403
     return None
 
 

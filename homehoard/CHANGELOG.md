@@ -61,8 +61,9 @@
   the host read the files directly, so they still include everything: keep those
   somewhere safe.
 - **You can now reset the vault from the Items page, and it removes what it says it
-  does.** Household owners get a **Reset vault** button, as the add-on's API can't be
-  reached any other way. It deletes the hidden items for good, so take a Home Assistant
+  does.** Household owners get a **Reset vault** button once a passphrase is set, as the
+  add-on's API can't be reached any other way. (Before one is set, setting it shows what
+  members have hidden, so nothing needs deleting.) It deletes the hidden items for good, so take a Home Assistant
   backup first if you might want them. Their files, QR codes and AI suggestions go too,
   as do the passphrase and every open unlock. In chat history it overwrites any turn
   where the assistant looked one up or was asked to unlock, and the later turns of that

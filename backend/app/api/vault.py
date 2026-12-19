@@ -204,7 +204,12 @@ def reset():
         return jsonify({"error": "willDestroy is required: repeat the count the preview "
                                  "showed"}), 422
 
-    if not vault.configured(group) and not vault.hidden_count(group.id):
+    if not vault.configured(group):
+        # No passphrase to forget: setting one opens whatever a member has hidden, so a
+        # reset would only destroy what the owner could simply look at.
+        if vault.hidden_count(group.id):
+            return jsonify({"error": "no vault passphrase is set, so nothing needs deleting: "
+                                     "set one, then unlock to see the hidden items"}), 409
         return jsonify({"destroyed": 0, "filesLeft": 0, "confirmed": True,
                         **vault.status(group)})     # no vault: nothing to overwrite for one
 

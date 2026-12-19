@@ -1281,7 +1281,10 @@ def _secret(c, app, name="Secret Telescope", **kw):
 
 
 def _reset(c):
-    """Confirm a reset of what a preview has just counted, as the Items page does."""
+    """Confirm a reset of what a preview has just counted, as the Items page does. A reset
+    is for a passphrase someone forgot, so one is set first if there is none."""
+    if not c.get("/api/v1/vault/status").get_json()["configured"]:
+        assert _set_phrase(c, "forgotten").status_code == 200
     n = c.post("/api/v1/vault/reset", json={}).get_json()["willDestroy"]
     return c.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": n})
 
@@ -2511,7 +2514,7 @@ def test_a_reset_with_nothing_to_reset_changes_nothing(auth_client, app, monkeyp
                         lambda: _Scripted(("unhide_items", {}), "There's no vault yet."))
     sid = _say(auth_client, "/chat", "unhide my items")
 
-    r = _reset(auth_client)
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 0})
 
     assert r.status_code == 200 and r.get_json()["destroyed"] == 0
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["unhide my items", "There's no vault yet."]
@@ -3111,6 +3114,20 @@ def test_a_reset_deletes_only_what_its_preview_counted(auth_client, app):
         assert db.session.get(Item, old["id"]) and db.session.get(Item, keepsake["id"])
     assert auth_client.get("/api/v1/vault/status").get_json()["configured"] is True
     assert _reset(auth_client).get_json()["destroyed"] == 2
+
+
+def test_no_reset_with_no_passphrase_to_forget(auth_client, app):
+    """Any member can hide something before a passphrase exists, and the reset deleted it,
+    though setting a first one needs no old one and opens it."""
+    member = _member(auth_client, app)
+    letters = _item(member, "Grandma's Letters")
+    assert member.patch(f"/api/v1/items/{letters['id']}", json={"hidden": True}).status_code == 200
+
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 1})
+
+    assert r.status_code == 409 and "set one" in r.get_json()["error"], r.get_json()
+    _unlock(auth_client)
+    assert auth_client.get(f"/api/v1/items/{letters['id']}").get_json()["name"] == "Grandma's Letters"
 
 
 @pytest.mark.parametrize("count", [None, True, "1", 1.0])
