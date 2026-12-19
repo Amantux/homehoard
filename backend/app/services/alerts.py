@@ -14,10 +14,36 @@ from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
+# The wider warranty horizon a summary splits "expiring soon" from "later".
+WARRANTY_HORIZON_DAYS = 90
+# Maintenance scheduled within this window of its date is "due soon"; past
+# it, the entry is overdue.
+MAINTENANCE_SOON_DAYS = 30
 
 # Checkouts due back within this window (inclusive of today and day N) are
 # "due soon": nudge the borrower or extend the date before it goes overdue.
 CHECKOUT_DUE_SOON_DAYS = 3
+
+
+def is_overdue(d, today) -> bool:
+    """The one shared overdue rule: a due date (a calendar date stored as UTC
+    midnight) is overdue when its ``.date()`` is strictly before the
+    household's local ``today``. ``None`` is never overdue."""
+    return d is not None and d.date() < today
+
+
+def checkout_overdue(item, today) -> bool:
+    """A checked-out item is overdue when its due date is strictly before
+    ``today`` — delegates to :func:`is_overdue`, the single date rule."""
+    return is_overdue(item.checkout_due, today)
+
+
+def days_overdue(item, today) -> int:
+    """Whole calendar days a checked-out item is past due: 0 when there is no
+    due date or nothing is overdue, else the gap to ``today``."""
+    if not checkout_overdue(item, today):
+        return 0
+    return (today - item.checkout_due.date()).days
 
 
 def active_warranty_items(group_id):
@@ -69,7 +95,7 @@ def alert_digest(group_id, now=None):
 
     overdue_checkouts = [
         i for i in items
-        if i.checked_out and i.checkout_due and i.checkout_due.date() < today
+        if i.checked_out and checkout_overdue(i, today)
     ]
     # Disjoint from overdue_checkouts by construction: overdue is strictly
     # before today, this window starts at today (inclusive) — an item is never
@@ -84,7 +110,7 @@ def alert_digest(group_id, now=None):
         if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
     maintenance_overdue = [
-        m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
+        m for m in open_maintenance(group_id) if is_overdue(m.scheduled_date, today)
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default

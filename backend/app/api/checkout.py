@@ -9,8 +9,8 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import list_limit
 from ..schemas.serializers import item_out, item_summary, checkout_out, iso
-from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
-from ..timeutil import as_utc, to_local, utcnow
+from ..services.alerts import CHECKOUT_DUE_SOON_DAYS, checkout_overdue
+from ..timeutil import to_local, utcnow
 from ..services import vault
 
 bp = Blueprint("checkout", __name__)
@@ -140,9 +140,10 @@ def all_checked_out():
         .all()
     )
     now = utcnow()
-    # `overdue` below compares instants (UTC); `dueSoon` compares the
-    # household-local calendar date, like the alert digest does. The near-
-    # midnight divergence between the two is pre-existing — do not align them.
+    # One overdue rule for every surface: `overdue` and `dueSoon` both compare
+    # the household-local calendar date (alerts.checkout_overdue), the day the
+    # alert digest names the item on. The old UTC-instant comparison flagged an
+    # item from its due date's midnight UTC — before the digest did.
     today = to_local(now).date()
     due_soon_end = today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
     out = []
@@ -151,7 +152,7 @@ def all_checked_out():
         data["checkedOutTo"] = i.checked_out_to
         data["checkedOutAt"] = iso(i.checked_out_at)
         data["checkoutDue"] = iso(i.checkout_due)
-        overdue = bool(i.checkout_due and as_utc(i.checkout_due) < now)
+        overdue = checkout_overdue(i, today)
         data["overdue"] = overdue
         # `not overdue` keeps a row's two flags disjoint: an overdue item is
         # never also "due soon".
