@@ -22,6 +22,8 @@ from flask import g, request
 from sqlalchemy import event, select
 from werkzeug.datastructures import ImmutableMultiDict
 
+from app.api.reports_registry import REPORTS
+from app.services.completeness import COMPLETENESS_FIELDS
 from app.extensions import db
 from app.integration_token import ensure_integration_token
 from app.models import (
@@ -406,6 +408,8 @@ def _sweep_args(w):
         "code": [w.item_token, w.external_code, w.barcode],
         "value": [w.item_token, w.external_code],
         "path": ["some/spa/route"],
+        # Every registered report, so a new one is swept the day it is added.
+        "report_id": [spec.id for spec in REPORTS],
     }
 
 
@@ -441,6 +445,9 @@ def _param_values(w):
         "status": ["accepted", "scheduled"],
         "kind": ["cluster", "item"],
         "thumb": ["1"],
+        # A completeness gap: the hidden item lacks some of these facts, so each narrows the
+        # list to a set that would include it.
+        "missing": [f.lower() for f in COMPLETENESS_FIELDS],
     }
 
 
