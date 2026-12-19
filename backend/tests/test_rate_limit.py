@@ -250,8 +250,9 @@ def test_unlock_user_bucket_is_shared_across_logins(limited_client):
 
 def test_unlock_guesses_behind_ingress_are_limited(limited_client):
     """No credential to key a bucket on here, and the right phrase now works, so this is
-    an oracle like any other. The user's own bucket and the Supervisor's address both
-    count, so a second HA user shares the limit, as DOCS says."""
+    an oracle like any other. Each HA user has their own limit: all of them arrive from
+    the Supervisor's one address, and keyed on that, one person's wrong guesses refused
+    everyone else's right one."""
     def unlock(who, phrase):
         return limited_client.post("/api/v1/vault/unlock", json={"phrase": phrase},
                                    environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
@@ -264,7 +265,72 @@ def test_unlock_guesses_behind_ingress_are_limited(limited_client):
         assert unlock("alice", "wrong").status_code == 403
 
     assert unlock("alice", "right").status_code == 429
-    assert unlock("bob", "right").status_code == 429
+    assert unlock("bob", "right").status_code == 200
+
+
+def test_one_ha_users_chatting_does_not_use_up_anothers(limited_client, monkeypatch):
+    """The chat's 30 a minute belonged to the Supervisor's address, so one member chatting
+    away refused the whole household's assistant."""
+    from app.services.ai.base import ChatResult
+
+    class Model:
+        name = "fake"
+
+        def available(self):
+            return True
+
+        def chat(self, messages, system="", tools=None, max_tokens=2048):
+            return ChatResult(content="hi")
+
+    monkeypatch.setattr("app.api.chat.get_provider", Model)
+
+    def chat(who):
+        return limited_client.post("/api/v1/chat", json={"message": "hello"},
+                                   environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+                                   headers={"X-Remote-User-Id": who}).status_code
+
+    assert [chat("member") for _ in range(31)] == [200] * 30 + [429]
+    assert chat("owner") == 200
+
+
+def test_a_forged_ha_user_gets_no_bucket_of_its_own(tmp_path, monkeypatch):
+    """Only the Supervisor's address vouches for X-Remote-User-Id. From anywhere else a new
+    value per request would be a fresh bucket per request."""
+    from app.services.ai.base import ChatResult
+
+    class OpenMode(Config):
+        DATA_DIR = str(tmp_path)
+        DATABASE_URL = f"sqlite:///{tmp_path}/test.db"
+        DISABLE_AUTH = True
+        SECRET_KEY = "test-secret-key-that-is-long-enough-32b"
+        RATELIMIT_ENABLED = True
+        RATELIMIT_STORAGE_URI = "memory://"
+        PROXY_HOPS = 0
+        WORKER_ENABLED = False
+
+    class Model:
+        name = "fake"
+
+        def available(self):
+            return True
+
+        def chat(self, messages, system="", tools=None, max_tokens=2048):
+            return ChatResult(content="hi")
+
+    monkeypatch.setattr("app.api.chat.get_provider", Model)
+    app = create_app(OpenMode)
+    try:
+        c = app.test_client()
+        codes = [c.post("/api/v1/chat", json={"message": "hello"},
+                        environ_overrides={"REMOTE_ADDR": "192.168.1.50"},
+                        headers={"X-Remote-User-Id": f"forged-{n}"}).status_code
+                 for n in range(31)]
+        assert codes == [200] * 30 + [429]
+    finally:
+        limiter.reset()
+        with app.app_context():
+            db.session.remove()
+            db.drop_all()
 
 
 # ---- changing the passphrase is a guess at it too ----------------------------

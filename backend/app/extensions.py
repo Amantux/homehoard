@@ -71,7 +71,8 @@ def _limiter_key() -> str:
     the bare IP for the same reason, and because keying it on the submitted
     email would let one address mint unlimited accounts by varying the email.
     Elsewhere: the credential (hash of the normalised relayed key or Authorization
-    header) when present, else the remote IP. Never raises."""
+    header) when present, else the Home Assistant user behind ingress, else the remote
+    IP. Never raises."""
     ip = get_remote_address() or "unknown"
     try:
         if request.path.endswith(_LOGIN_PATH):
@@ -93,6 +94,13 @@ def _limiter_key() -> str:
                                     or request.headers.get("Authorization") or "")
         if cred:
             return "cred:" + _digest(cred)
+        # Behind ingress no request carries a credential, and every HA user arrives from the
+        # Supervisor's one address. The user it names is the identity auth trusts from that
+        # peer alone, so it keys the bucket too.
+        from .auth import _request_from_ingress  # local: auth imports this module
+        ha_user = (request.headers.get("X-Remote-User-Id") or "").strip()
+        if ha_user and _request_from_ingress():
+            return "ingress:" + _digest(ha_user)
     except Exception:  # noqa: BLE001 - a key function must never break a request
         pass
     return ip

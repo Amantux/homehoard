@@ -408,9 +408,11 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
   a web page) is accepted only when both the Origin and the `Host` header are
   loopback, `homeassistant.local`, `*.local.hass.io`, or the host of your
   configured public URL; anything else gets 403. Clients without an `Origin`
-  (Home Assistant, scripts) are unaffected. Behind Ingress, every household
-  member shares one unlock-attempt bucket, so repeated wrong vault passphrases
-  from one person can rate-limit the others.
+  (Home Assistant, scripts) are unaffected.
+- **Rate limits.** Each Home Assistant user behind Ingress has their own, as each
+  sign-in and API key does, so one person can't use up the others'. With
+  `disable_auth` on and no Home Assistant identity, everyone reaching the app's port
+  directly is one user and shares them.
 - **Hardened install.** Set `disable_auth: false` if you are not using Ingress
   only, `allow_registration: false`, `mcp_require_key: true` (give other MCP
   clients a key), leave `mcp_expose_external` and `mcp_debug_tools` off, use a
