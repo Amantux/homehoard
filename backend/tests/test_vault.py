@@ -2556,6 +2556,63 @@ def test_a_chat_run_with_the_vault_open_reads_again_after_a_reset(auth_client, a
     assert [m["content"] for m in session["messages"]] == ["what's the weather?", "Sunny, I'd say."]
 
 
+def _reset_elsewhere(app, gid):
+    """The reset, as another request makes it: its own session, its own `g`. A request made
+    from inside a streamed turn would share the turn's."""
+    with app.app_context():
+        assert vault.destroy_hidden(db.session.get(Group, gid))[0] == 1
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
+def test_a_turn_still_answering_when_the_vault_is_reset_lands_overwritten(
+        path, auth_client, app, gid, monkeypatch):
+    """It ran with the vault open and was saved after the reset had overwritten every turn
+    like it, so it read back the destroyed item's name and place to whoever set a new
+    passphrase and unlocked: what the reset says it never returns."""
+    _set_phrase(auth_client)
+    ring = _secret(auth_client, app, "Engagement Ring")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted("Hello."))
+    sid = _say(auth_client, path, "hello")
+    _open(auth_client)
+
+    class ResetMidTurn(_Scripted):
+        def _next(self, messages):
+            out = super()._next(messages)
+            if not self.turns:                   # the reply is being written
+                _reset_elsewhere(app, gid)
+            return out
+
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: ResetMidTurn(
+        ("get_item", {"name_or_id": ring["id"]}), "Your Engagement Ring is in the safe."))
+    _say(auth_client, path, "where's my ring?", sid)
+    _set_phrase(auth_client, "a new start")
+    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "a new start"}).status_code == 200
+
+    session = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
+    assert "Engagement Ring" not in session and ring["id"] not in session
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == ["hello", "Hello.", *[vault.SEALED] * 2]
+
+
+def test_a_turn_run_locked_lands_as_it_was_when_the_vault_is_reset(auth_client, app, gid,
+                                                                    monkeypatch):
+    """Nothing it said came from the vault, so there is nothing to overwrite."""
+    _set_phrase(auth_client)
+    _secret(auth_client, app, "Engagement Ring")
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted("Hello."))
+    sid = _say(auth_client, "/chat", "hello")
+
+    class ResetMidTurn(_Scripted):
+        def _next(self, messages):
+            _reset_elsewhere(app, gid)
+            return super()._next(messages)
+
+    monkeypatch.setattr("app.api.chat.get_provider", lambda: ResetMidTurn("It's sunny."))
+    _say(auth_client, "/chat", "what's the weather?", sid)
+
+    assert [line for line, _ in _stored_lines(app, sid)[1]] == [
+        "hello", "Hello.", "what's the weather?", "It's sunny."]
+
+
 def test_listing_chats_reads_only_each_first_turn_in_one_query(auth_client, app, gid):
     """Locked is the normal state, so this is what every chat list costs. It went up a query
     for each chat, each loading and parsing its whole transcript."""

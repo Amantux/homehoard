@@ -483,6 +483,19 @@ def seal_chat(gid, hidden) -> None:
             session.title = SEALED
 
 
+def sealed_if_reset(gid, phrase_hash, opened, *turn) -> tuple:
+    """A chat turn's lines and trace as they may be stored: overwritten, as the reset
+    overwrites, if it ran with the vault `opened` and the vault was reset while it ran.
+    Otherwise it lands after the reset with what the destroyed items said, for whoever
+    sets a new passphrase and unlocks. `phrase_hash` is the household's as the turn
+    began; it is read again past the session, which still holds the one it loaded. A
+    re-key changes it too, and that turn goes as well, as rare as the reset's."""
+    if not opened or (db.session.query(Group.vault_passphrase_hash)
+                      .filter(Group.id == gid).scalar() or "") == (phrase_hash or ""):
+        return turn
+    return (*[SEALED] * (len(turn) - 1), json.dumps([_AFTER_RESET]))
+
+
 def destroy_hidden(group, expected=None):
     """The reset: every hidden item gone for good, with what would otherwise outlive it
     and hand it back to the person the reset refused. Commits, and removes the files only

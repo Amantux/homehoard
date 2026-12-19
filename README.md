@@ -464,7 +464,8 @@ be deleted). It shows what goes before anything does:
 - in chat history, any turn where the assistant looked one up or was asked to unlock,
   and the later turns of that chat, except those run locked after the item was hidden.
   An older chat doesn't record when it was hidden, so there that is every later turn.
-  These read `[Removed when the vault was reset]` from then on. A chat that
+  These read `[Removed when the vault was reset]` from then on, as does a turn still
+  being answered with the vault open when the reset runs. A chat that
   only mentions a hidden name stays, as nothing can tell "the Will" from "it will rain".
 
 Standalone, the same thing works over HTTP with a signed-in owner's session. An API key

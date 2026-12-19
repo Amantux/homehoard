@@ -193,6 +193,7 @@ def chat():
         return jsonify({"error": str(exc)}), 503
 
     stamp = vault.turn_stamp(gid, session.messages if session else ())
+    phrase_hash = current_group().vault_passphrase_hash
     if session is None:
         session = ChatSession(title=message[:60] or "New chat", group_id=gid)
         db.session.add(session)
@@ -209,14 +210,15 @@ def chat():
         return jsonify({"error": _provider_error_message(exc)}), 502
 
     pos = _next_position(session)
-    stored = _without_phrase(result["trace"], message)
+    stored, reply, trace = vault.sealed_if_reset(
+        gid, phrase_hash, vault.is_unlocked() or stamp == vault.OPEN_VAULT_TURN,
+        _without_phrase(result["trace"], message),
+        _without_phrase(result["trace"], result["reply"]), _stored_trace(result["trace"], stamp))
     if not session_id:
         session.title = stored[:60]
     user_msg = ChatMessage(role="user", content=stored, position=pos, session_id=session.id)
-    assistant_msg = ChatMessage(
-        role="assistant", content=_without_phrase(result["trace"], result["reply"]),
-        tool_trace=_stored_trace(result["trace"], stamp),
-        position=pos + 1, session_id=session.id)
+    assistant_msg = ChatMessage(role="assistant", content=reply, tool_trace=trace,
+                                position=pos + 1, session_id=session.id)
     db.session.add_all([user_msg, assistant_msg])
     # The tool asked for the passphrase: flag the session so the next inbound
     # message is intercepted before it can reach the provider or history.
@@ -283,6 +285,7 @@ def chat_stream():
         return jsonify({"error": str(exc)}), 503
     history = _history(existing) if existing is not None else []
     stamp = vault.turn_stamp(gid, existing.messages if existing is not None else ())
+    phrase_hash = current_group().vault_passphrase_hash
 
     def generate():
         if existing is not None:
@@ -314,15 +317,16 @@ def chat_stream():
 
         try:
             pos = _next_position(session)
-            stored = _without_phrase(trace, message)
+            stored, kept, kept_trace = vault.sealed_if_reset(
+                gid, phrase_hash, vault.is_unlocked() or stamp == vault.OPEN_VAULT_TURN,
+                _without_phrase(trace, message), _without_phrase(trace, reply),
+                _stored_trace(trace, stamp))
             if existing is None:
                 session.title = stored[:60]
             user_msg = ChatMessage(role="user", content=stored, position=pos,
                                    session_id=session.id)
-            assistant_msg = ChatMessage(
-                role="assistant", content=_without_phrase(trace, reply),
-                tool_trace=_stored_trace(trace, stamp),
-                position=pos + 1, session_id=session.id)
+            assistant_msg = ChatMessage(role="assistant", content=kept, tool_trace=kept_trace,
+                                        position=pos + 1, session_id=session.id)
             db.session.add_all([user_msg, assistant_msg])
             if _trace_needs_passphrase(trace):
                 session.awaiting_vault_phrase = True
