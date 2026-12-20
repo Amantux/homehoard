@@ -37,7 +37,8 @@ class ChatMessage(IDMixin, TimestampMixin, db.Model):
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text, default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
-    # JSON summary of any tools the assistant invoked on this turn (display only).
+    # JSON summary of any tools the assistant invoked on this turn, and the stamp of
+    # what the vault kept from it (services/vault.py).
     tool_trace: Mapped[str] = mapped_column(Text, default="")
 
     session_id: Mapped[str] = mapped_column(String(36), ForeignKey("chat_sessions.id"))

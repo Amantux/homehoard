@@ -67,6 +67,7 @@ def backfill(group_id: str) -> dict:
     """
     from ..extensions import db
     from ..models import Attachment, Document
+    from . import vault  # local: vault imports this module
 
     docs = (
         db.session.query(Document)
@@ -77,6 +78,8 @@ def backfill(group_id: str) -> dict:
     )
     generated = skipped = 0
     for doc in docs:
+        if not vault.readable_attachment(doc.attachment):
+            continue
         if (not doc.path or not os.path.isfile(doc.path)
                 or os.path.isfile(thumb_path(doc.path))):
             skipped += 1

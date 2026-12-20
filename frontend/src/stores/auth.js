@@ -59,6 +59,9 @@ export const useAuth = defineStore('auth', {
       return true
     },
     logout() {
+      // Sent with the token, before it goes: the server closes this user's vault
+      // unlocks, and can't otherwise tell they left. Signing out must work regardless.
+      api.post('/users/logout', {}).catch(() => {})
       setToken(null)
       this.user = null
       location.hash = '#/login'
