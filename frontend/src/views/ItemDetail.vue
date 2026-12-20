@@ -201,6 +201,9 @@ const videoFor = ref(null)
 
 const itemVideos = computed(() =>
   (item.value?.attachments || []).filter((a) => a.type === 'video'))
+// A linked video is an attachment with no file: it has its own tab, and nothing to download.
+const itemFiles = computed(() =>
+  (item.value?.attachments || []).filter((a) => a.document))
 
 function videoHost(url) {
   try { return new URL(url).hostname.replace(/^www\./, '') } catch { return 'the web' }
@@ -338,7 +341,7 @@ async function addMaint() {
     <div class="tabs">
       <button class="tab" :class="tab==='details'&&'active'" @click="tab='details'">Details</button>
       <button class="tab" :class="tab==='attachments'&&'active'" @click="tab='attachments'">
-        Attachments <span class="badge" style="margin-left:4px">{{ item.attachments.length }}</span></button>
+        Attachments <span class="badge" style="margin-left:4px">{{ itemFiles.length }}</span></button>
       <button class="tab" :class="tab==='maintenance'&&'active'" @click="tab='maintenance'">
         Maintenance <span class="badge" style="margin-left:4px">{{ maint.entries.length }}</span></button>
       <button class="tab" :class="tab==='videos'&&'active'" @click="tab='videos'">
@@ -521,8 +524,8 @@ async function addMaint() {
 
     <!-- ATTACHMENTS -->
     <div v-show="tab==='attachments'" class="card">
-      <div v-if="item.attachments.length" class="card-grid">
-        <div v-for="a in item.attachments" :key="a.id" class="item-card" style="cursor:default">
+      <div v-if="itemFiles.length" class="card-grid">
+        <div v-for="a in itemFiles" :key="a.id" class="item-card" style="cursor:default">
           <div class="thumb">
             <img v-if="a.type==='photo'" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
             <span v-else>📄</span>

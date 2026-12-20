@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, request, jsonify, abort, current_app
 from sqlalchemy import update
@@ -7,8 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
-from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
-                      Attachment, MaintenanceEntry, CheckoutEntry)
+from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
+                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
@@ -97,7 +98,40 @@ def _require_owned(model, obj_id, gid):
     row = db.session.get(model, obj_id)
     if row is None or row.group_id != gid:
         abort(404)
+    # parentId: binding to a hidden item would confirm it exists, and the response
+    # would then name it.
+    if model is Item and not vault.readable(row):
+        abort(404)
     return obj_id
+
+
+def _refuse_parent_cycle(item) -> None:
+    """422 if the parent just set leads back to this item. Only as far up as this session
+    can read: stopping at a hidden item says nothing about it."""
+    seen, node_id = {item.id}, item.parent_id
+    while node_id:
+        if node_id in seen:
+            abort(422, description="an item can't be inside itself")
+        seen.add(node_id)
+        node = db.session.get(Item, node_id)
+        node_id = node.parent_id if vault.readable(node) else None
+
+
+def _validate_money(data: dict) -> None:
+    """422 on a NaN/Infinity price. money.to_money would quietly store it as 0,
+    which turns a client bug into silently wrong valuations; like quantity, a
+    non-finite number is refused outright. Other junk keeps to_money's lenient
+    default (unchanged behaviour)."""
+    for key in ("purchasePrice", "soldPrice"):
+        value = data.get(key)
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        try:
+            finite = Decimal(str(value)).is_finite()
+        except InvalidOperation:
+            continue
+        if not finite:
+            abort(422, description=f"{key} must be a finite number")
 
 
 def _validate_quantity(data: dict) -> None:
@@ -147,6 +181,7 @@ def _cascade_child_locations(parent, seen):
 
 
 def _apply(item: Item, data: dict):
+    _validate_money(data)
     _validate_quantity(data)  # normalises in place; _sync sees the clean value
     # Remember where the item was, so a synced move can pull its children along.
     _old_place = (item.location_id, item.bin_id)
@@ -216,6 +251,7 @@ def _apply(item: Item, data: dict):
         _cascade_child_locations(item, set())
     if "parentId" in data:
         item.parent_id = _require_owned(Item, data["parentId"], gid)
+        _refuse_parent_cycle(item)
 
     if "labelIds" in data:
         labels = (
@@ -259,11 +295,12 @@ def list_items():
     per_page = min(max(1, _int("pageSize", 50)), 1000)
     q = db.session.query(Item).filter_by(group_id=current_group().id)
     # Vault: hidden items are absent unless this session is unlocked.
-    # ?onlyHidden=true is how anything (agent or UI) lists what is in the vault,
-    # and it must work while locked — a hidden item you cannot list is one you
-    # can never get back.
+    # ?onlyHidden=true lists what is in the vault — and goes through the vault
+    # too, so while locked it is an empty list. Getting items back means
+    # unlocking first (the passphrase is the whole point); a locked vault that
+    # still lists its contents is not locked.
     if args.get("onlyHidden", "false").lower() == "true":
-        q = q.filter(Item.hidden.is_(True))
+        q = vault.visible(q.filter(Item.hidden.is_(True)))
     else:
         q = vault.visible(q)
 
@@ -363,6 +400,10 @@ def merge_items(item_id):
     if source.id == keep.id:
         return jsonify({"error": "cannot merge an item into itself"}), 422
 
+    # Its QR codes: a code printed for the duplicate should open the item it went into,
+    # and the row cascades with the source otherwise.
+    tags = db.session.query(QrTag).filter_by(item_id=source.id).all()
+
     # Snapshot the source BEFORE anything moves: the merge deletes its row, so
     # this payload is the only road back. Same shape POST /items accepts (the
     # vault/versions precedent — restore is "apply this payload", no bespoke
@@ -372,6 +413,8 @@ def merge_items(item_id):
         "keepId": keep.id,
         "source": {
             "name": source.name,
+            # Or undoing the merge of a hidden item would bring it back in plain view.
+            "hidden": source.hidden,
             "description": source.description,
             "notes": source.notes,
             "serialNumber": source.serial_number,
@@ -389,6 +432,7 @@ def merge_items(item_id):
             "attachmentIds": [a.id for a in source.attachments],
             "maintenanceIds": [m.id for m in source.maintenance_entries],
             "checkoutIds": [ce.id for ce in source.checkout_entries],
+            "qrTagIds": [t.id for t in tags],
         },
     }
 
@@ -412,6 +456,8 @@ def merge_items(item_id):
         keep.maintenance_entries.append(m_entry)
     for ce in list(source.checkout_entries):
         keep.checkout_entries.append(ce)
+    for tag in tags:
+        tag.item = keep
     # Notes/details: keep's win; fill blanks from the source so data isn't lost.
     for attr in ("description", "notes", "manufacturer", "model_number",
                  "serial_number", "barcode"):
@@ -451,13 +497,14 @@ def undo_merge():
         abort(422, description="not an undo-merge payload")
 
     keep = db.session.get(Item, str(data["keepId"]))
-    if keep is None:
+    if keep is None or (keep.group_id == current_group().id and not vault.readable(keep)):
         # The keeper itself is gone — the moved rows went with it (delete-orphan),
         # so there is nothing left to move back. Distinct from cross-group below.
+        # A hidden keeper answers the same: "this exists but is hidden" is the leak.
         return jsonify({"error": "the item this was merged into no longer "
                                  "exists — nothing to undo"}), 409
-    if keep.group_id != current_group().id or not vault.readable(keep):
-        abort(404)                             # foreign and hidden look identical
+    if keep.group_id != current_group().id:
+        abort(404)
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
@@ -468,7 +515,7 @@ def undo_merge():
     collected = {}
     for model, key in ((ItemHolding, "holdingIds"), (Attachment, "attachmentIds"),
                        (MaintenanceEntry, "maintenanceIds"),
-                       (CheckoutEntry, "checkoutIds")):
+                       (CheckoutEntry, "checkoutIds"), (QrTag, "qrTagIds")):
         rows = []
         for rid in moved.get(key) or []:
             row = db.session.get(model, str(rid))
@@ -494,6 +541,8 @@ def undo_merge():
         item.maintenance_entries.append(m_entry)
     for ce in collected["checkoutIds"]:
         item.checkout_entries.append(ce)
+    for tag in collected["qrTagIds"]:
+        tag.item = item
 
     resync_item(item)                          # quantity + primary from holdings
     resync_item(keep)                          # keeper shrinks back
@@ -584,6 +633,7 @@ def restock():
 @login_required
 def create_item():
     data = json_body()
+    _validate_money(data)
     _validate_quantity(data)
     gid = current_group().id
     bin_id = _require_owned(Bin, data.get("binId"), gid)
@@ -645,7 +695,14 @@ def patch_item(item_id):
 @bp.delete("/items/<item_id>")
 @login_required
 def delete_item(item_id):
-    db.session.delete(_get(item_id))
+    item = _get(item_id)
+    if item.hidden:
+        # A cluster's label and rationale were written about all its members. With this
+        # one gone nothing would mark them as about a hidden item.
+        for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
+            if vault.about_hidden(s, {item.id}):
+                db.session.delete(s)
+    db.session.delete(item)
     db.session.commit()
     return "", 204
 
@@ -696,8 +753,12 @@ def _popular_placements(gid, limit):
         .filter_by(group_id=gid)
         .all()
     )
-    scored = [("bin", b, len(b.items)) for b in bins if b.items]
-    scored += [("location", loc, len(loc.items)) for loc in locs if loc.items]
+    # Counted through the vault: a place whose only items are hidden must not
+    # be suggested while locked (its name and count would reveal them).
+    scored = [("bin", b, sum(1 for i in b.items if vault.readable(i))) for b in bins]
+    scored += [("location", loc, sum(1 for i in loc.items if vault.readable(i)))
+               for loc in locs]
+    scored = [t for t in scored if t[2]]
     scored.sort(key=lambda t: t[2], reverse=True)
 
     out = []
@@ -782,8 +843,8 @@ def suggest_placement():
 @login_required
 def custom_field_names():
     names = (
-        db.session.query(ItemField.name)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.name)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
         .distinct()
         .all()
@@ -796,8 +857,8 @@ def custom_field_names():
 def custom_field_values():
     field = request.args.get("field")
     q = (
-        db.session.query(ItemField.text_value)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.text_value)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
     )
     if field:
