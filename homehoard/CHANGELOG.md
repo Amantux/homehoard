@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.58
 
 - **Photo previews are made only for JPEG, PNG, WebP and GIF** (phone
   multi-picture JPEGs included), so a crafted upload can't reach the image
