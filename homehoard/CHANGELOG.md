@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.59
+
+- Maintenance release.
+
 ## 1.1.58
 
 - **Photo previews are made only for JPEG, PNG, WebP and GIF** (phone
