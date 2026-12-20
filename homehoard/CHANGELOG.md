@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.57
 
 - **The vault can now be unlocked through Home Assistant.** Behind Ingress, and
   with `disable_auth` on, the right passphrase was refused as incorrect, on the
