@@ -27,14 +27,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
-      - name: Install dependencies
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
-      - name: Run pytest
-        working-directory: backend
-        run: pytest -q
+      - name: Backend tests
+        # The repo's one full-test command (scripts/run-tests.sh, documented in
+        # docs/deployment.md) builds/reuses .venv-backend from requirements.txt
+        # and runs the suite from backend/, where backend/pytest.ini owns it.
+        run: scripts/run-tests.sh backend
 
   config:
     name: Configuration contract
@@ -525,19 +522,21 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - name: Install harness
-        # Into a dedicated venv, never the runner's interpreter: the harness pins
-        # an older dependency set (pydantic 1.x) that breaks `mcp` and stops the
-        # backend suite collecting. This job already runs on its own VM, so today
-        # the venv is belt-and-braces — it is here so that a future "merge the
-        # test jobs" change cannot silently poison the backend interpreter.
-        run: |
-          python -m venv .venv-ha
-          .venv-ha/bin/python -m pip install --upgrade pip
-          .venv-ha/bin/python -m pip install -r custom_components/homehoard/tests/${{ matrix.requirements }}
+      - name: Run integration tests
+        # scripts/run-tests.sh builds .venv-ha from this leg's pinned harness
+        # (never the runner's interpreter: the harness pins its own dependency
+        # set, which breaks `mcp` and stops the backend suite collecting) and
+        # runs the suite from the repo root. Same repo-owned command as the
+        # nightly and the backend CI job, so CI and the nightly cannot drift.
+        # HA_PYTHON=python: the matrix's interpreter, not whatever version
+        # happens to be preinstalled on the runner.
+        env:
+          HA_PYTHON: python
+        run: scripts/run-tests.sh ha custom_components/homehoard/tests/${{ matrix.requirements }}
       - name: Check minimum leg runs the declared minimum HA
         # requirements_test_min.txt is excluded from Dependabot; this catches it
         # drifting (a manual bump, or the exclusion not holding) from hacs.json.
+        # Runs against the venv the step above built.
         if: matrix.ha == 'minimum'
         run: |
           .venv-ha/bin/python - <<'EOF'
@@ -547,10 +546,6 @@ jobs:
           assert installed == declared, f"minimum leg runs HA {installed}, hacs.json declares {declared}"
           print(f"minimum leg: HA {installed} == hacs.json")
           EOF
-      - name: Run integration tests
-        # asyncio_mode=auto: the async test fns have no per-test marker. sys.path
-        # is fixed in the tests' conftest so `custom_components.homehoard` imports.
-        run: .venv-ha/bin/python -m pytest custom_components/homehoard/tests -q -o asyncio_mode=auto
 
   postgres-schema:
     # Boot-migrate against a REAL Postgres. The backend suite runs on SQLite,

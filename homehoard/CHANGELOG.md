@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`pytest` at the repo root runs the tests again.** A root `pytest.ini` names the backend suite's real paths, so a full run started at the top of the tree collects and runs it instead of stopping at pytest's exit 4 ("file or directory not found: tests") before any test starts.
+- **One repo-owned command runs both test suites, each in its own environment.** `scripts/run-tests.sh` builds/reuses a venv per suite from that suite's own requirements file, prints each suite's pytest summary line, and exits non-zero if either suite errors or fails; CI's backend and Home Assistant jobs run the same script.
+
 ## 1.1.62
 
 - Maintenance release.

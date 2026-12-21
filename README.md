@@ -712,11 +712,39 @@ see [MCP server](#mcp-server-for-assist--llms) above.
 
 ## Tests & CI
 
+Two Python suites, two environments — never install one suite's harness into the
+other's interpreter. One repo-owned command runs both, each in its own venv:
+
 ```bash
-cd backend
-pip install -r requirements.txt pytest
-pytest
+scripts/run-tests.sh            # both suites (exit non-zero if either fails)
+scripts/run-tests.sh backend    # backend suite only
+scripts/run-tests.sh ha         # Home Assistant integration suite only
 ```
+
+**Backend suite**: `backend/` — rootdir `backend/`, deps from
+`backend/requirements.txt`, run from `backend/`.
+
+**Home Assistant integration suite**: `custom_components/homehoard/tests`,
+run from the repo root in its own `.venv-ha` built from
+`custom_components/homehoard/tests/requirements_test.txt` (Python 3.14 — that
+harness requires >=3.14; `requirements_test_min.txt` is the oldest-HA leg, on
+Python 3.12). That file warns its harness must not go into the backend
+interpreter.
+
+The script creates each venv on first run and reuses it while the requirements
+file and interpreter are unchanged (`.venv-backend/`, `.venv-ha/`, both
+git-ignored), prints each suite's pytest summary line, and exits non-zero if
+either suite errors or fails — a suite that cannot be installed is a failure,
+never a skip. Its scratch space (pytest's `tmp_path` files, pip's build dirs) is
+`.test-tmp/` inside the repo, also git-ignored: the media tests write hundreds of
+megabytes, which a small host `/tmp` cannot hold.
+
+The root `pytest.ini` names the backend suite (`testpaths = backend/tests`,
+`pythonpath = backend`) so a `pytest` started at the top of the tree runs it the
+same way `backend/pytest.ini` does from `backend/`, instead of failing on paths
+that only exist under `backend/`. The HA suite is not part of that run: it needs
+Home Assistant, which `custom_components/homehoard/tests/requirements_test.txt`
+warns must not go into the backend interpreter.
 
 GitHub Actions (`.github/workflows/ci.yml`) on every push to `main`: runs the
 backend test suite + frontend build, **auto-bumps the patch version** (keeping

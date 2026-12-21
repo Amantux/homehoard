@@ -6,7 +6,7 @@ HomeHoard deploys as one immutable container image, built and released by CI.
 
 On every push to `main` (gating jobs must pass before release):
 
-1. **backend-tests** — pytest (86 tests incl. security + operability + DR round trip).
+1. **backend-tests** — `scripts/run-tests.sh backend` (86 tests incl. security + operability + DR round trip).
 2. **frontend-build** — `npm ci && npm run build`.
 3. **lint** — ruff + eslint.
 4. **validate-addon** — `config.yaml`/`manifest.json` shape + version lockstep.
@@ -19,6 +19,30 @@ On every push to `main` (gating jobs must pass before release):
 `security-scan` workflow (CodeQL, pip-audit, npm audit, Trivy, gitleaks, SBOM) is
 **advisory** — results go to the Security tab; it never blocks a release, so an
 upstream CVE can't wedge the pipeline.
+
+## Tests
+
+Two Python suites, two environments. One command in the repo runs both, each in
+its own venv:
+
+```bash
+scripts/run-tests.sh            # both suites; non-zero exit if either fails
+scripts/run-tests.sh backend    # backend suite only   (CI: backend-tests)
+scripts/run-tests.sh ha         # HA integration only  (CI: integration-tests)
+```
+
+The two suites **never share a Python environment**. The backend suite is owned
+by `backend/pytest.ini` (rootdir `backend/`, `testpaths = tests`) and runs from
+`backend/` with `backend/requirements.txt`. The Home Assistant integration suite
+under `custom_components/homehoard/tests` runs from the repo root in its own
+`.venv-ha`, built from `custom_components/homehoard/tests/requirements_test.txt`
+— that file warns its harness must not go into the backend interpreter. Each
+venv is created on first run and reused while its requirements file and
+interpreter are unchanged; both are git-ignored, as is the script's scratch
+directory `.test-tmp/` (pytest's `tmp_path` files, pip's build dirs) — the media
+tests write hundreds of megabytes, which a small host `/tmp` cannot hold. CI
+calls the same script, so a change to the suites or their environments cannot
+drift from the nightly.
 
 ## Configuration model
 
