@@ -38,6 +38,9 @@ HEADERS = [
     "HB.sold_price",
     "HB.sold_time",
     "HB.sold_notes",
+    # Not homebox's. Unlocked, an export includes hidden rows, and restoring one must not
+    # bring them back in plain view. Locked, it holds no hidden rows to mark.
+    "HB.hidden",
 ]
 
 
@@ -133,6 +136,7 @@ def export_items(group_id) -> str:
             i.sold_price,
             i.sold_date.date().isoformat() if i.sold_date else "",
             i.sold_notes,
+            i.hidden,
         ]
         field_map = {f.name: f.text_value for f in i.fields}
         row += [field_map.get(n, "") for n in field_names]
@@ -176,15 +180,34 @@ def _get_or_create_label(group_id, name, cache):
     return label
 
 
+MAX_IMPORT_ROWS = 10_000
+
+
+class CsvImportError(ValueError):
+    """The uploaded CSV can't be imported; the message is safe to show."""
+
+
 def import_items(group_id, text: str) -> int:
+    if "\x00" in text:
+        raise CsvImportError("file is not valid CSV text (contains NUL bytes)")
     # Detect delimiter (homebox historically used tab, newer uses comma).
     sample = text.split("\n", 1)[0]
     delimiter = "\t" if sample.count("\t") > sample.count(",") else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
 
+    # Parse everything first so a malformed or oversized file imports nothing.
+    rows = []
+    try:
+        for raw_row in reader:
+            if len(rows) >= MAX_IMPORT_ROWS:
+                raise CsvImportError(f"too many rows (max {MAX_IMPORT_ROWS})")
+            rows.append(raw_row)
+    except csv.Error as exc:  # csv's own messages carry no file content
+        raise CsvImportError(f"malformed CSV: {exc}") from exc
+
     loc_cache, label_cache = {}, {}
     count = 0
-    for raw_row in reader:
+    for raw_row in rows:
         # Reverse the export-side formula-injection escaping cell-by-cell so the
         # round-trip is lossless (and negatives don't crash numeric parsing).
         row = {k: _csv_unescape(v) for k, v in raw_row.items()}
@@ -213,6 +236,7 @@ def import_items(group_id, text: str) -> int:
             sold_price=money.to_money(row.get("HB.sold_price")),
             sold_date=_dt(row.get("HB.sold_time")),
             sold_notes=row.get("HB.sold_notes", ""),
+            hidden=_bool(row.get("HB.hidden")),
         )
         db.session.add(item)
         loc = _get_or_create_location(group_id, row.get("HB.location"), loc_cache)
