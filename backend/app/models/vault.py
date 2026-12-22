@@ -19,6 +19,11 @@ class VaultUnlock(IDMixin, TimestampMixin, db.Model):
     is what makes an unlock apply to ONE session: a JWT login and an API token
     are different credentials, so unlocking in chat leaves another device — and
     another household member — still seeing nothing.
+
+    A request with no Authorization header (a browser behind HA ingress or in open
+    mode) has no credential, so the fingerprint is of the user auth resolved, and
+    the unlock applies to that user: one HA user's devices, or everyone reaching
+    the port as the shared local user. See services/vault.py.
     """
     __tablename__ = "vault_unlocks"
 

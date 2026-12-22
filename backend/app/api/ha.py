@@ -117,6 +117,12 @@ def summary():
                 {
                     "id": i.id, "name": i.name, "to": i.checked_out_to,
                     "overdue": bool(i.checkout_due and i.checkout_due.date() < today),
+                    # Whole calendar days past the due date, counted against the
+                    # same local today as `overdue` — the digest prints "- Nd
+                    # overdue" and ranks by it. 0 when not overdue or never given
+                    # a due date, so consumers need no None check.
+                    "daysOverdue": (today - i.checkout_due.date()).days
+                    if i.checkout_due and i.checkout_due.date() < today else 0,
                 }
                 for i in checked_out_items
             ],
