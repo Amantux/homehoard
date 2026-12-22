@@ -6,7 +6,7 @@ from werkzeug.utils import secure_filename
 
 from ..auth import current_group, login_required
 from ._scoping import get_owned_or_404
-from ._validation import json_body
+from ._validation import abort_fields, json_body
 from ..extensions import db
 from ..services import thumbnails, videos
 from ..models import Attachment, Bin, Document, Item, MaintenanceEntry
@@ -14,6 +14,45 @@ from ..schemas.serializers import attachment_out, bin_out, item_out
 from ..services import vault
 
 bp = Blueprint("attachments", __name__)
+
+# The kinds models/attachment.py documents; the UI itself only creates "photo",
+# "attachment" and, via the videos routes, "video". Anything else is a client error,
+# not a free-form label.
+ATTACHMENT_TYPES = ("attachment", "manual", "warranty", "wifi", "photo", "receipt", "video")
+TITLE_MAX = 200
+
+
+def _clean_type(value: object) -> str:
+    if value not in ATTACHMENT_TYPES:
+        abort_fields({"type": "Type must be one of: " + ", ".join(ATTACHMENT_TYPES)},
+                     "Invalid attachment type")
+    return value
+
+
+def _clean_title(value: object) -> str:
+    if not isinstance(value, str) or len(value) > TITLE_MAX:
+        abort_fields({"title": f"Title must be text of at most {TITLE_MAX} characters"},
+                     "Invalid attachment title")
+    return value
+
+
+def _fit(name):
+    """An uploaded file's name cut to TITLE_MAX characters, keeping its extension. The
+    Items page sends the file's own name as the title, so a long one was refused, and
+    from 219 characters the stored name was more than a disk allows. Only a title typed
+    in is refused for its length."""
+    if not isinstance(name, str) or len(name) <= TITLE_MAX:
+        return name
+    stem, ext = os.path.splitext(name)
+    ext = ext[:TITLE_MAX // 4]
+    return stem[:TITLE_MAX - len(ext)] + ext
+
+
+def _send_stored(path: str, title: str):
+    """send_file for a stored attachment; a file removed out of band is a 404."""
+    if not os.path.isfile(path):
+        return jsonify({"error": "that file is no longer on disk"}), 404
+    return send_file(path, download_name=title, as_attachment=True)
 
 
 def _get_item(item_id) -> Item:
@@ -31,9 +70,9 @@ def upload(item_id):
     if not file:
         return jsonify({"error": "file required"}), 422
 
-    atype = request.form.get("type", "attachment")
-    name = request.form.get("name") or file.filename
-    stored = f"{uuid.uuid4()}-{secure_filename(file.filename)}"
+    atype = _clean_type(request.form.get("type", "attachment"))
+    name = _clean_title(_fit(request.form.get("name") or file.filename))
+    stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
     file.save(path)
     if atype == "photo":
@@ -58,10 +97,9 @@ def upload(item_id):
 def download(item_id, attachment_id):
     _get_item(item_id)
     att = db.session.get(Attachment, attachment_id)
-    if not att or att.item_id != item_id:
-        abort(404)
-    return send_file(att.document.path, download_name=att.document.title,
-                     as_attachment=True)
+    if not att or att.item_id != item_id or not att.document:
+        abort(404)  # a linked video has no file
+    return _send_stored(att.document.path, att.document.title)
 
 
 @bp.put("/items/<item_id>/attachments/<attachment_id>")
@@ -73,9 +111,9 @@ def update(item_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = data["type"]
+        att.type = _clean_type(data["type"])
     if "title" in data and att.document:
-        att.document.title = data["title"]
+        att.document.title = _clean_title(data["title"])
     if data.get("primary"):
         for other in item.attachments:
             other.primary = other.id == att.id
@@ -120,9 +158,9 @@ def bin_upload(bin_id):
     if not file:
         return jsonify({"error": "file required"}), 422
 
-    atype = request.form.get("type", "attachment")
-    name = request.form.get("name") or file.filename
-    stored = f"{uuid.uuid4()}-{secure_filename(file.filename)}"
+    atype = _clean_type(request.form.get("type", "attachment"))
+    name = _clean_title(_fit(request.form.get("name") or file.filename))
+    stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
     file.save(path)
     if atype == "photo":
@@ -147,8 +185,7 @@ def bin_download(bin_id, attachment_id):
     att = db.session.get(Attachment, attachment_id)
     if not att or att.bin_id != bin_id:
         abort(404)
-    return send_file(att.document.path, download_name=att.document.title,
-                     as_attachment=True)
+    return _send_stored(att.document.path, att.document.title)
 
 
 @bp.put("/bins/<bin_id>/attachments/<attachment_id>")
@@ -160,9 +197,9 @@ def bin_update(bin_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = data["type"]
+        att.type = _clean_type(data["type"])
     if "title" in data and att.document:
-        att.document.title = data["title"]
+        att.document.title = _clean_title(data["title"])
     if data.get("primary"):
         for other in b.attachments:
             other.primary = other.id == att.id
@@ -196,6 +233,10 @@ def bin_delete(bin_id, attachment_id):
 @login_required
 def get_document(document_id):
     doc = get_owned_or_404(Document, document_id)
+    # A file with no attachment left belonged to something deleted (a vault reset
+    # among them): nothing links to it, so nothing may read it.
+    if doc.attachment is None or not vault.readable_attachment(doc.attachment):
+        abort(404)
     if request.args.get("thumb"):
         # Serve the sibling thumbnail when one exists; pre-pipeline photos and
         # non-image files fall through to the original, so ?thumb=1 is always
@@ -204,7 +245,7 @@ def get_document(document_id):
         if os.path.isfile(tp):
             return send_file(tp, mimetype="image/jpeg",
                              download_name=doc.title)
-    return send_file(doc.path, download_name=doc.title, as_attachment=True)
+    return _send_stored(doc.path, doc.title)
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +335,7 @@ def _get_video(attachment_id: str) -> Attachment:
     # Tenancy: reach the owning item either directly or through the maintenance
     # entry, and check the group. Never trust the id alone.
     item = att.item or (att.maintenance_entry.item if att.maintenance_entry else None)
-    if item is None or item.group_id != current_group().id:
+    if item is None or item.group_id != current_group().id or not vault.readable(item):
         abort(404)
     return att
 
