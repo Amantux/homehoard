@@ -1,17 +1,17 @@
 # Test-only deps for the HomeHoard integration: the `latest` leg of the
-# integration-tests CI matrix (Python 3.14; harness 0.13.371 pins
-# homeassistant==2026.10.0 and requires >=3.14). Pinned exactly so a new HA
-# arrives as a Dependabot PR rather than silently on the next CI run. The
-# `minimum` leg (oldest supported HA) uses requirements_test_min.txt.
+# integration-tests CI matrix (Python 3.14). Pinned exactly so a new HA arrives
+# as a Dependabot PR rather than silently on the next CI run. The `minimum` leg
+# (oldest supported HA) uses requirements_test_min.txt.
+#
+# No `pycares` cap here, unlike the `minimum` leg. This leg's HA (2026.10.4)
+# pulls aiodns 4.x, which requires pycares>=5.0.0, so a `pycares<4.9` cap is
+# unsatisfiable: pip fails the install with ResolutionImpossible (and Python
+# 3.14 has no pycares wheels below 4.11 either). The `_run_safe_shutdown_loop`
+# lingering thread that cap guards against is the `minimum` leg's HA 2024.11
+# problem, which this harness version does not report.
 #
 # NEVER install this into the system Python you run the backend suite with: it
 # pins its own dependency set (historically pydantic 1.x), which can break the
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
-# Same cap as the `minimum` leg, for the same reason: pycares >=4.9 starts a
-# `_run_safe_shutdown_loop` daemon thread when a Channel is created, and the
-# harness's lingering-thread check fails whichever test first leaves it behind
-# (the session's aiodns resolver creates it), so the whole job exits 1. 4.8
-# satisfies aiodns' `pycares>=4.1` floor.
-pycares<4.9
