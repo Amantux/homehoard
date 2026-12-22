@@ -9,3 +9,9 @@
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
+# Same cap as the `minimum` leg, for the same reason: pycares >=4.9 starts a
+# `_run_safe_shutdown_loop` daemon thread when a Channel is created, and the
+# harness's lingering-thread check fails whichever test first leaves it behind
+# (the session's aiodns resolver creates it), so the whole job exits 1. 4.8
+# satisfies aiodns' `pycares>=4.1` floor.
+pycares<4.9
