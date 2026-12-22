@@ -9,6 +9,11 @@
   entry it is about. The report's item table reads its warranty badge and
   reason from that row instead of deriving its own, so the report and the
   alerts can no longer describe the same item differently.
+- **The Home Assistant integration's tests install again.** The integration test
+  harness stays on `pytest-homeassistant-custom-component` 0.13.371: 0.13.375
+  pulls pipdeptree 4.x, which pulls nab-index, which wants urllib3 2 while Home
+  Assistant caps urllib3 1.x, so the `latest` CI leg could not resolve its
+  dependencies and never ran a test.
 
 ## 1.1.62
 

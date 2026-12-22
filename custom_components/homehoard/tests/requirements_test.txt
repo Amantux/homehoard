@@ -8,4 +8,13 @@
 # pins its own dependency set (historically pydantic 1.x), which can break the
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
-pytest-homeassistant-custom-component==0.13.375
+#
+# HELD at 0.13.371, do not take the 0.13.375 bump: that harness pins
+# pipdeptree==4.2.5, and every pipdeptree 4.2.x depends on nab-index, whose
+# base requirements demand urllib3>=2.0. Home Assistant caps urllib3<2, so the
+# two cannot hold at once: `pip install` gives up with ResolutionImpossible
+# while collecting the nab family and the `latest` leg never reaches its tests.
+# 0.13.371 stays on the pipdeptree 2.x line, which asks for nothing of the
+# sort. Lift the hold once the harness's pipdeptree pin no longer pulls
+# nab-index, or when HA accepts urllib3 2.
+pytest-homeassistant-custom-component==0.13.371
