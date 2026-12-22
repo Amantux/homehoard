@@ -196,7 +196,7 @@ Where a setting differs per app, substitute the env prefix and UI location from 
 ### T-50 — Can't edit the AI provider (403 "instance admin privileges required")
 - **Symptom:** `GET/PUT /settings/ai` returns **403**; the provider card is hidden.
 - **Apps:** HomeHoard.
-- **Cause:** The AI provider config is **instance-wide** and editable only by the **founding household's owner** (the earliest-created group's owner), because it drives shared outbound calls. Edibl/myMeal store provider config **per household** instead.
+- **Cause:** The AI provider config is **instance-wide** and editable only by the **founding household's owner** (the earliest-created group with an owner someone can sign in as, so on a standalone install whoever registered first), because it drives shared outbound calls. Edibl/myMeal store provider config **per household** instead.
 - **Fix:** Sign in as the founding owner, or set the provider via the add-on options / env instead of the UI.
 - **Verify:** As the founding owner, the AI provider card appears and saves.
 

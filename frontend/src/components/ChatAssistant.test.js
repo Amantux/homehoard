@@ -123,6 +123,17 @@ describe('ChatAssistant', () => {
     w.unmount()
   })
 
+  it('a failed AI call keeps the turn, shows the reference and leaves the input usable', async () => {
+    streamEvents = [{ type: 'error', error: 'The AI service returned an error (ref abc).' }]
+    const w = await mountOpen()
+    await say(w, 'hello')
+    expect(w.findAll('.bubble').map((b) => b.text())).toEqual(
+      ['hello', 'The AI service returned an error (ref abc).'])
+    expect(w.find('.ai-tag').text()).toBe('ollama')
+    expect(w.find('.pinput').element.disabled).toBe(false)
+    w.unmount()
+  })
+
   it('a 401 from the stream shows the inline error (session-expiry is the api layer hook)', async () => {
     // The 401 hook (setUnauthorizedHook) fires inside api.js, which is mocked here;
     // the component itself has no sessionExpired path, so it renders the message.
