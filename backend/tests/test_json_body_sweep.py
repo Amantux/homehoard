@@ -49,6 +49,7 @@ ROUTES = {
     "qrtags": ("post", lambda c: f"{H}/qr-tags"),
     "tokens": ("post", lambda c: f"{H}/tokens"),
     "users": ("post", lambda c: f"{H}/users/login"),
+    "vault": ("post", lambda c: f"{H}/vault/unlock"),
 }
 
 

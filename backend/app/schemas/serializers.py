@@ -41,28 +41,31 @@ def job_out(j):
     }
 
 
-def chat_message_out(m):
+def chat_message_out(m, withheld=False):
+    trace = json.loads(m.tool_trace) if m.tool_trace and not withheld else []
     return {
         "id": m.id,
         "role": m.role,
-        "content": m.content,
-        "toolTrace": json.loads(m.tool_trace) if m.tool_trace else [],
+        "content": vault.WITHHELD if withheld else m.content,
+        "toolTrace": vault.served_trace(trace),
         "createdAt": iso(m.created_at),
     }
 
 
-def chat_session_summary(s):
+def chat_session_summary(s, withhold):
+    """``withhold`` is ``vault.locked_terms``: what this session may not read."""
     return {
         "id": s.id,
-        "title": s.title,
+        "title": vault.chat_title(s, withhold),
         "createdAt": iso(s.created_at),
         "updatedAt": iso(s.updated_at),
     }
 
 
-def chat_session_out(s):
-    data = chat_session_summary(s)
-    data["messages"] = [chat_message_out(m) for m in s.messages]
+def chat_session_out(s, withhold):
+    data = chat_session_summary(s, withhold)
+    withheld = vault.withheld_lines(s, withhold)
+    data["messages"] = [chat_message_out(m, m.id in withheld) for m in s.messages]
     return data
 
 
@@ -285,8 +288,9 @@ def item_out(i):
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,
                                 reverse=True)
             ],
-            "parent": item_summary(i.parent) if i.parent else None,
-            "children": [item_summary(c) for c in i.children],
+            # A relative is reached through a RELATIONSHIP too, so through the vault.
+            "parent": item_summary(i.parent) if vault.readable(i.parent) else None,
+            "children": [item_summary(c) for c in vault.readable_items(i.children)],
             "fields": [field_out(f) for f in i.fields],
             "attachments": [attachment_out(a) for a in i.attachments],
             # Per-placement quantities, largest first. quantity above is the total.

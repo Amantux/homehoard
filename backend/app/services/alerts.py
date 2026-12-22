@@ -9,10 +9,15 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import AttentionAck, Item, MaintenanceEntry
 from . import vault
-from ..timeutil import as_utc, to_local, utcnow
+from .report_dates import is_expiring, today_local
+from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
 WARRANTY_SOON_DAYS = 30
+
+# Checkouts due back within this window (inclusive of today and day N) are
+# "due soon": nudge the borrower or extend the date before it goes overdue.
+CHECKOUT_DUE_SOON_DAYS = 3
 
 # The alert families an ack can address — the per-kind keys of the hidden counts.
 ATTENTION_KINDS = ("checkout", "restock", "warranty", "maintenance")
@@ -31,7 +36,7 @@ def live_hidden_acks(group_id, *, today=None) -> list:
     ``today`` is the household's local calendar day (the same one the alert comparisons
     use); it defaults to now in the local zone and is injectable for testing.
     """
-    day = today if today is not None else to_local(utcnow()).date()
+    day = today if today is not None else today_local(group_id)
     live = db.session.query(AttentionAck).filter_by(group_id=group_id).all()
     return [
         ack for ack in live
@@ -47,13 +52,20 @@ def hidden_ack_pairs(group_id, *, today=None) -> set:
     }
 
 
-def hidden_attention_counts(pairs) -> dict:
-    """Per alert family, how many of the hidden pairs are live right now."""
+def hidden_attention_counts(group_id, item_ids, *, today=None) -> dict:
+    """Per alert family, how many of the live acks sit on ``item_ids`` — the count behind
+    the dashboard's "Show N acknowledged" toggle.
+
+    ``item_ids`` is the caller's own visible set, so a surface never counts a row it could
+    not show (GET /attention/hidden applies the same vault rule), and the number and the
+    rows it stands for can't drift apart.
+    """
     counts = {kind: 0 for kind in ATTENTION_KINDS}
-    for kind, _item_id in pairs:
-        if kind in counts:
-            counts[kind] += 1
+    for ack in live_hidden_acks(group_id, today=today):
+        if ack.item_id in item_ids and ack.kind in counts:
+            counts[ack.kind] += 1
     return counts
+
 
 
 def active_warranty_items(group_id):
@@ -101,24 +113,34 @@ def alert_digest(group_id, now=None):
     # Warranty/maintenance/checkout-due dates are calendar dates (stored as UTC midnight), so
     # they compare by .date() against the household's local "today" — the day
     # rolls over at local midnight, not UTC's. Never shift the stored value.
-    today = to_local(now).date()
-    # never_hidden, NOT the bare query: a notification outlives the session, and a
-    # vault-hidden lend is as invisible here as it is in the HA summary's checked-out
-    # list — the same chokepoint, the same rule, the same filtered set.
-    items = vault.never_hidden(db.session.query(Item).filter_by(group_id=group_id)).all()
+    today = today_local(group_id, now=now)
+    # never_hidden, like every other item source here: a notification outlives
+    # the session, so a hidden item's NAME must never reach one — even when the
+    # sending session happens to be vault-unlocked (see vault.never_hidden).
+    items = vault.never_hidden(db.session.query(Item)).filter_by(group_id=group_id).all()
     # Acked / snoozed rows step aside here — the same live-ack rule the HA summary
     # applies — so a nag the household already dealt with stops, and a snooze that
     # has run out puts the row back.
     hidden = hidden_ack_pairs(group_id, today=today)
+
 
     overdue_checkouts = [
         i for i in items
         if i.checked_out and i.checkout_due and i.checkout_due.date() < today
         and ("checkout", i.id) not in hidden
     ]
+    # Disjoint from overdue_checkouts by construction: overdue is strictly
+    # before today, this window starts at today (inclusive) — an item is never
+    # in both sections.
+    checkout_due_soon = [
+        i for i in items
+        if i.checked_out and i.checkout_due
+        and today <= i.checkout_due.date() <= today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
+        and ("checkout", i.id) not in hidden
+    ]
     warranty_soon = [
         i for i in active_warranty_items(group_id)
-        if today <= i.warranty_expires.date() <= today + timedelta(days=WARRANTY_SOON_DAYS)
+        if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
         and ("warranty", i.id) not in hidden
     ]
     maintenance_overdue = [
@@ -153,6 +175,13 @@ def alert_digest(group_id, now=None):
             for i in overdue_checkouts[:10])
         lines.append(f"Overdue for return ({len(overdue_checkouts)}): {names}."
                      + _link("/checkouts"))
+    if checkout_due_soon:
+        names = ", ".join(
+            f"{i.name}" + (f" (to {i.checked_out_to})" if i.checked_out_to else "")
+            for i in sorted(checkout_due_soon, key=lambda x: x.checkout_due)[:10])
+        lines.append(
+            f"Due back within {CHECKOUT_DUE_SOON_DAYS} days ({len(checkout_due_soon)}): {names}."
+            + _link("/checkouts"))
     if low:
         names = ", ".join(f"{r['name']} (buy {r['suggestedQuantity']:g})"
                           for r in low[:10])
@@ -174,6 +203,7 @@ def alert_digest(group_id, now=None):
     counts = {
         "restock": len(low),
         "overdueCheckouts": len(overdue_checkouts),
+        "checkoutDueSoon": len(checkout_due_soon),
         "warrantyExpiringSoon": len(warranty_soon),
         "maintenanceOverdue": len(maintenance_overdue),
     }
@@ -181,6 +211,13 @@ def alert_digest(group_id, now=None):
         "counts": counts,
         "overdueCheckouts": [{"id": i.id, "name": i.name,
                               "to": i.checked_out_to} for i in overdue_checkouts],
+        # Sorted by due date, capped at 10 like the text line (the sibling
+        # arrays are uncapped; this cap is intentional — the notification
+        # names at most 10 and the array mirrors it).
+        "checkoutDueSoon": [
+            {"id": i.id, "name": i.name, "to": i.checked_out_to,
+             "due": i.checkout_due.date().isoformat()}
+            for i in sorted(checkout_due_soon, key=lambda x: x.checkout_due)[:10]],
         "warrantyExpiringSoon": [
             {"id": i.id, "name": i.name,
              "expires": i.warranty_expires.date().isoformat()}
@@ -190,6 +227,9 @@ def alert_digest(group_id, now=None):
              "scheduled": m.scheduled_date.date().isoformat()}
             for m in sorted(maintenance_overdue, key=lambda x: x.scheduled_date)],
         "isEmpty": not any(counts.values()),
-        "hiddenAttention": hidden_attention_counts(hidden),
+        "hiddenAttention": hidden_attention_counts(
+            # The digest's own item set (never_hidden): a notification outlives the
+            # session, so it counts no row it could not name.
+            group_id, {i.id for i in items}, today=today),
         "text": "\n".join(lines) if lines else "No HomeHoard alerts.",
     }

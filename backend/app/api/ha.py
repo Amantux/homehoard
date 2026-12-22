@@ -50,6 +50,11 @@ def summary():
     # Acked / snoozed attention rows step aside here — the same live-ack rule the
     # digest applies — and the summary reports how many were set aside.
     hidden = hidden_ack_pairs(gid, today=today)
+    # ... and how many of them the caller may be shown: the dashboard's "Show N
+    # acknowledged" toggle reveals GET /attention/hidden (vault-scoped), so the count
+    # follows the same rule and never reports a row the caller can't see.
+    visible_ids = {i for (i,) in vault.visible(
+        db.session.query(Item.id).filter(Item.group_id == gid))}
     # Aggregates and short lists in SQL: the summary never loads every item.
     def items():
         return vault.visible(db.session.query(Item).filter(Item.group_id == gid))
@@ -130,6 +135,12 @@ def summary():
                 {
                     "id": i.id, "name": i.name, "to": i.checked_out_to,
                     "overdue": bool(i.checkout_due and i.checkout_due.date() < today),
+                    # Whole calendar days past the due date, counted against the
+                    # same local today as `overdue` — the digest prints "- Nd
+                    # overdue" and ranks by it. 0 when not overdue or never given
+                    # a due date, so consumers need no None check.
+                    "daysOverdue": (today - i.checkout_due.date()).days
+                    if i.checkout_due and i.checkout_due.date() < today else 0,
                 }
                 for i in checked_out_items
             ],
@@ -176,7 +187,7 @@ def summary():
             },
             # How many alerts the household has set aside (acked / snoozed) — the
             # dashboard shows this as "N acknowledged" without the rows nagging.
-            "hiddenAttention": hidden_attention_counts(hidden),
+            "hiddenAttention": hidden_attention_counts(gid, visible_ids, today=today),
         }
     )
 
