@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
 import { money } from '../format'
+import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import ItemCard from '../components/ItemCard.vue'
@@ -23,19 +24,26 @@ const bins = ref([])
 const labels = ref([])
 
 const q = ref(route.query.q || '')
+// Data-completeness gap filter (?missing=<gap> from the Report's completeness
+// card): narrows the list to the items lacking that key fact.
+const missing = ref(route.query.missing || '')
 const locationFilter = ref('')
 const labelFilter = ref('')
 const orderBy = ref('name')
 const includeArchived = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
+const isOwner = ref(false)
 const view = ref(localStorage.getItem(ITEM_VIEW) || 'grid')
 const page = ref(1)
 const pageSize = 24
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasFilters = computed(
-  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value),
+  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value),
 )
+// The active completeness gap (?missing= from a Report link), if any — shown
+// next to the list so the filter is never implicit.
+const missingLabel = computed(() => COMPLETENESS_LABELS[missing.value] || missing.value)
 
 // --- Bulk selection -------------------------------------------------------
 // Selection is scoped to the items currently loaded (this page). A filter
@@ -78,6 +86,7 @@ function setView(v) {
 
 function resetFilters() {
   q.value = ''
+  missing.value = ''
   locationFilter.value = ''
   labelFilter.value = ''
   includeArchived.value = false
@@ -86,6 +95,7 @@ function resetFilters() {
 async function fetchItems() {
   const params = new URLSearchParams()
   if (q.value) params.set('q', q.value)
+  if (missing.value) params.set('missing', missing.value)
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
@@ -222,8 +232,8 @@ async function setVaultPassphrase() {
   }
   try {
     await api.post('/vault/passphrase', body)
-    await loadVault()
-    ui.success(changing ? 'Vault passphrase changed.' : 'Vault passphrase set.')
+    await loadVault(); await load()
+    ui.toast(changing ? 'Vault passphrase changed. Every open unlock has closed, yours too.' : 'Vault passphrase set.')
   } catch (e) {
     // Both are 403 (a 401 would read as "signed out"); the server body tells
     // a wrong current passphrase apart from a non-owner.
@@ -231,6 +241,36 @@ async function setVaultPassphrase() {
       : e.status === 403 ? 'Only the household owner can set the vault passphrase.'
       : (e.message || 'Could not set the passphrase.'))
   }
+}
+
+// Forgot the passphrase: the way back, at the price of what's inside. The server's preview
+// says what goes, as a count: it is the one thing a preview here can't name. The confirm
+// repeats that count, so what goes is what was agreed to, and the toast says what went.
+const hiddenItems = (n) => `${n} hidden item${n === 1 ? '' : 's'}`
+async function resetVault() {
+  try {
+    const { willDestroy: n, warning } = await api.post('/vault/reset', {})
+    if (!await confirm({
+      title: n ? `Reset the vault and delete ${hiddenItems(n)}?` : 'Reset the vault?',
+      body: warning,
+      confirmLabel: n ? `Delete ${hiddenItems(n)}` : 'Reset vault',
+      danger: true,
+    })) return
+    const done = await api.post('/vault/reset', { confirm: true, willDestroy: n })
+    if (done.confirmed !== true) {
+      ui.error('The vault was not reset. Nothing was deleted.')
+    } else {
+      ui.toast(done.destroyed ? `Vault reset: ${hiddenItems(done.destroyed)} deleted.` : 'Vault reset.')
+    }
+    if (done.filesLeft) {
+      ui.error(`${done.filesLeft} of their files couldn’t be removed from the disk. Backups made here leave them out; whoever runs the server can delete them.`)
+    }
+  } catch (e) {
+    ui.error(e.status === 429 ? 'Too many tries — wait an hour, then try again.'
+      : e.status === 409 ? 'Something was hidden or unhidden while you were deciding, so nothing was deleted. Open Reset vault again to see what it would delete now.'
+      : (e.message || 'Could not reset the vault.'))
+  }
+  await loadVault(); await load()
 }
 
 async function lockVault() {
@@ -255,15 +295,18 @@ async function deleteSelected() {
 }
 
 let timer
-watch([q, locationFilter, labelFilter, orderBy, includeArchived], () => {
+watch([q, missing, locationFilter, labelFilter, orderBy, includeArchived], () => {
   clearSelection()
   page.value = 1
   clearTimeout(timer)
   timer = setTimeout(load, 250)
 })
 loadVault()
+// Hides what only an owner can do; the server enforces it either way.
+api.get('/me').then((me) => { isOwner.value = !!me.isOwner }).catch(() => {})
 watch(page, load)
 watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
+watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.value = v || '' } })
 
 </script>
 
@@ -304,15 +347,19 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
     </label>
     <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
          feature discoverable; showing what they are would defeat it. -->
-    <button v-if="vault.hiddenCount || !vault.locked || vault.configured" class="ghost sm"
+    <button v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="ghost sm"
             :title="!vault.configured ? 'Set a passphrase to start using the vault'
-              : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible in this session'"
+              : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible until you lock them, or for 12 hours'"
             @click="vault.locked ? unlockVault() : lockVault()">
       {{ !vault.configured ? '🔑 Set vault passphrase'
          : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Hidden shown — lock' }}
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
             @click="setVaultPassphrase">Change phrase</button>
+    <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
+            title="Forgot the passphrase? This deletes the hidden items."
+            @click="resetVault">Reset vault</button>
+    <span v-if="missing" class="chip" :title="`Showing items missing this key fact — clear to see all items`">{{ missingLabel }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
   </div>
 
