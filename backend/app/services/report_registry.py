@@ -23,7 +23,7 @@ from typing import Any, Callable
 from ..models import Item, MaintenanceEntry
 from ..timeutil import as_utc, utcnow
 from .report_dates import is_expiring, today_local
-from .report_row import SCHEMA_VERSION, ReportRow, ReportRowError
+from .report_row import SCHEMA_VERSION, ReportRow
 
 # Warranties within this window of the expiry date are "expiring" for report
 # purposes. (The alert digest applies its own shorter window — services/alerts.)

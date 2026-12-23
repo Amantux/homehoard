@@ -9,8 +9,11 @@ from ..auth import (
     current_user,
     hash_password,
     login_required,
+    no_api_key,
     verify_password,
 )
+from flask_limiter.util import get_remote_address
+
 from ..extensions import db, limiter
 from ..logsafe import mask_email, scrub
 from ..models import Group, GroupInvitation, User
@@ -117,7 +120,11 @@ def register():
 
 
 @bp.post("/users/login")
+# Two buckets: per account (the limiter's default key is IP+email here, so one
+# household member can't lock the others out behind ingress) AND per address,
+# so rotating emails from one source — password spraying — is still capped.
 @limiter.limit("10 per minute")
+@limiter.limit("40 per minute", key_func=get_remote_address)
 def login():
     data = json_body()
     # homebox accepts form or json; support both
@@ -145,6 +152,7 @@ def login():
 
 @bp.get("/users/refresh")
 @login_required
+@no_api_key  # or a read-only key trades itself for a session that can do anything
 def refresh():
     token = create_token(current_user())
     return jsonify({"token": f"Bearer {token}", "expiresAt": None})
@@ -162,9 +170,10 @@ def logout():
         vault.lock_all_for_user(current_user().id)
     except BackupInProgress:
         # Logout is exempt from the backup write-pause so a user can always
-        # sign out; the session is ending anyway and the unlock row expires on
-        # its own, so skipping the lock during a backup is safe.
-        pass
+        # sign out, but it can't close an unlock then. A browser discarding its token
+        # ends that session anyway; an HA or open-mode identity reads on through it
+        # until it expires, so say so.
+        return jsonify({"message": "logged out", "vaultStillOpen": True})
     return jsonify({"message": "logged out"})
 
 
@@ -176,6 +185,7 @@ def get_self():
 
 @bp.put("/users/self")
 @login_required
+@no_api_key  # with no password asked, a key could change the email the owner signs in with
 def update_self():
     data = json_body()
     user = current_user()
@@ -217,6 +227,9 @@ def delete_self():
         if other_owners == 0:
             return jsonify({"error": "you are the last owner of this household — "
                             "make someone else an owner before leaving"}), 409
+    # An unlock row keeps the user it names, and nothing else clears one.
+    from ..services import vault
+    vault.lock_all_for_user(me.id)
     db.session.delete(me)
     db.session.commit()
     return "", 204
@@ -224,6 +237,10 @@ def delete_self():
 
 @bp.put("/users/change-password")
 @login_required
+@no_api_key  # it answers with a session, which could do what keys are refused
+# A guess at the password like /users/login, and any session can mint another, so the
+# budget is the person's.
+@limiter.limit("10 per minute;60 per hour", key_func=lambda: f"user:{current_user().id}")
 def change_password():
     data = json_body()
     user = current_user()

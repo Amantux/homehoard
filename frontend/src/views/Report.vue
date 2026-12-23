@@ -85,7 +85,7 @@ const missingFields = computed(() => {
 const SEV_LABELS = { expired: 'Expired', expiring: 'Expiring soon', stale: 'Stale', incomplete: 'Incomplete' }
 const SEV_CLASS = { expired: 'sev-expired', expiring: 'sev-expiring', stale: 'sev-stale', incomplete: 'sev-incomplete' }
 const attention = computed(() => report.value?.summary?.attention || [])
-function sevLabel(s) { return WLABEL[s] || SEV_LABELS[s] || s }
+function sevLabel(s) { return SEV_LABELS[s] || s }
 function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
 
 function printPage() { window.print() }
