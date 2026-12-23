@@ -12,11 +12,12 @@ import io
 from flask import Blueprint, request, jsonify, abort, send_file
 
 from ..extensions import db
-from ..models import QrTag, Item, Bin, Location, KINDS, gen_token
+from ..models import QrTag, Item, Bin, Location, KINDS
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 from ..schemas.serializers import qrtag_out
+from ..services import vault
 
 bp = Blueprint("qrtags", __name__)
 
@@ -41,11 +42,19 @@ def _target_or_404(kind: str, target_id: str):
     obj = db.session.get(model, target_id)
     if not obj or obj.group_id != current_group().id:
         abort(404, description="target not found")
+    # Knowing a hidden item's id is not authorisation, and accepting the write
+    # would confirm the item exists (same rule as adding one to a bin).
+    if kind == "item" and not vault.readable(obj):
+        abort(404, description="target not found")
     return obj
 
 
 def _get_tag(tag_id) -> QrTag:
+    """By-id loader for get / delete / image. A tag on a hidden item is
+    indistinguishable from an absent one while the vault is locked."""
     tag = get_owned_or_404(QrTag, tag_id)
+    if not vault.readable_tag(tag):
+        abort(404)
     return tag
 
 
@@ -61,7 +70,8 @@ def list_tags():
         if col is None:
             return jsonify({"error": "invalid kind"}), 422
         q = q.filter(QrTag.kind == kind, col == target_id)
-    return jsonify([qrtag_out(t, scan_url(t.token)) for t in q.all()])
+    return jsonify([qrtag_out(t, scan_url(t.token)) for t in q.all()
+                    if vault.readable_tag(t)])
 
 
 @bp.post("/qr-tags")
@@ -88,18 +98,13 @@ def create_tag():
         value = (data.get("code") or "").strip()
         if not value:
             return jsonify({"error": "code is required for external tags"}), 422
-        existing = (
-            db.session.query(QrTag)
-            .filter_by(group_id=current_group().id, code=value)
-            .first()
-        )
-        if existing:
-            return jsonify({
-                "error": "that code is already assigned",
-                "tag": qrtag_out(existing, scan_url(existing.token)),
-            }), 409
+        # A hidden item's code reads as free while locked: a scan calls it unknown, so
+        # a refusal could only mean something hidden holds it. Its token stays generated
+        # for the same reason: tokens are unique across every household, so one that was
+        # the code would clash, or come back different, whenever anyone else holds it.
+        if vault.readable_tags(current_group().id, value):
+            return jsonify({"error": "that code is already assigned"}), 409
         tag.code = value
-        tag.token = value if len(value) <= 60 else gen_token()
         tag.code_format = data.get("codeFormat", "barcode")
     else:
         # HomeHoard-generated QR: token doubles as the code.
@@ -149,13 +154,7 @@ def resolve(value):
     code (barcode / own QR payload). If the scanned value is a full HomeHoard
     scan URL, the caller should pass just the token portion.
     """
-    gid = current_group().id
-    tag = (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == value, QrTag.code == value))
-        .first()
-    )
-    if not tag:
+    tags = vault.readable_tags(current_group().id, value)
+    if not tags:
         return jsonify({"error": "not found", "code": value}), 404
-    return jsonify(qrtag_out(tag, scan_url(tag.token)))
+    return jsonify(qrtag_out(tags[0], scan_url(tags[0].token)))

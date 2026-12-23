@@ -94,6 +94,7 @@ def test_hidden_items_stay_out_of_every_list_ha_keeps_even_unlocked(auth_client,
         assert [x["name"] for x in rows] == ["AA batteries"]
     assert [x["name"] for x in summary["maintenance"]["entries"]] == ["Service AA batteries"]
     assert summary["restock"]["count"] == 1
+    assert summary["totals"]["checkedOut"] == 1
 
 
 @pytest.mark.parametrize("gone", [{"archived": True}, {"soldDate": "2026-01-01", "soldTo": "Bob"}])
