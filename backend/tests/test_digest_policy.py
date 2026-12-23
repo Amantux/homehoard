@@ -5,8 +5,9 @@ declared policy in services/alerts.py:
 
 * hidden is NEVER named, in any section, whatever the sender's lock state
   (vault.never_hidden — a notification outlives the session);
-* sold appears ONLY in overdue-checkout: a sold-but-unreturned item is the
-  most urgent overdue case (deliberate decision, not an oversight);
+* sold appears ONLY in the checkout sections (overdue and due-soon): a
+  sold-but-unreturned item is the most urgent overdue case, and the same item
+  due back soon is still worth a nudge (deliberate decision, not an oversight);
 * archived appears ONLY in warranty-soon: a warranty still expiring on an
   archived item is still named (deliberate decision).
 
@@ -32,9 +33,10 @@ test_actionable_digest.py, which stay.
 from datetime import datetime, timedelta
 
 import pytest
+from flask import g
 
 from app.extensions import db
-from app.models import Item, MaintenanceEntry
+from app.models import Group, Item, MaintenanceEntry
 from app.services import vault
 from app.services.alerts import WARRANTY_SOON_DAYS, alert_digest
 
@@ -47,6 +49,7 @@ PHRASE = "open sesame"
 # needs an ENTRY name distinct from its ITEM name: the digest line names both.
 SECTION_ITEM_NAME = {
     "checkout": "Cordless Drill",
+    "checkout_due": "Ladder",
     "restock": "Detergent Box",
     "warranty": "Electric Kettle",
     "maintenance": "Upright Piano",
@@ -58,6 +61,7 @@ BORROWER = "Borrower X"
 # the manifest guard fails if the digest grows a section key that is not here.
 SECTION_COUNT_KEY = {
     "checkout": "overdueCheckouts",
+    "checkout_due": "checkoutDueSoon",
     "restock": "restock",
     "warranty": "warrantyExpiringSoon",
     "maintenance": "maintenanceOverdue",
@@ -69,7 +73,7 @@ MUST_APPEAR = {
     "hidden": set(),
     # Deliberate decision, not accident: sold-but-unreturned is the most
     # urgent overdue case, so sold stays visible in checkout ONLY.
-    "sold": {"checkout"},
+    "sold": {"checkout", "checkout_due"},
     # Deliberate decision, not accident: a warranty still expiring on an
     # archived item is still named, so archived stays visible in warranty ONLY.
     "archived": {"warranty"},
@@ -80,7 +84,7 @@ def _plant(app, gid, section, state):
     """Plant exactly one item qualifying for exactly one section, in `state`.
 
     States use the db.session idiom from test_actionable_digest
-    (hidden=True; sold_date=now; archived=True). The checkout fixture stays
+    (hidden=True; sold_date=now; archived=True). The checkout fixtures stay
     checked_out in the sold state — sold-but-unreturned is the cell the
     policy keeps visible ON PURPOSE.
     """
@@ -90,6 +94,12 @@ def _plant(app, gid, section, state):
             item.checked_out = True
             item.checked_out_to = BORROWER
             item.checkout_due = NOW - timedelta(days=1)
+        elif section == "checkout_due":
+            # Inside the due-soon window, strictly after today: due-soon only,
+            # never also overdue.
+            item.checked_out = True
+            item.checked_out_to = BORROWER
+            item.checkout_due = NOW + timedelta(days=1)
         elif section == "restock":
             item.min_quantity = 2
             item.quantity = 0
@@ -145,6 +155,10 @@ def _compute(app, auth_client, gid, lock_state):
     while the digest computes — and hidden items still must not appear."""
     credential = auth_client.environ_base["HTTP_AUTHORIZATION"]
     with app.test_request_context(headers={"Authorization": credential}):
+        # login_required's own step: an unlock is household-scoped, so the
+        # request must carry its group or is_unlocked() reads as locked no
+        # matter who is presenting the credential.
+        g.current_group = db.session.get(Group, gid)
         assert vault.is_unlocked() is (lock_state == "unlocked"), \
             "runtime lock state leaked into the digest's request"
         return alert_digest(gid, now=NOW)
@@ -153,7 +167,7 @@ def _compute(app, auth_client, gid, lock_state):
 @pytest.mark.parametrize("lock_state", ["locked", "unlocked"])
 @pytest.mark.parametrize("state", ["normal", "hidden", "sold", "archived"])
 @pytest.mark.parametrize(
-    "section", ["checkout", "restock", "warranty", "maintenance"])
+    "section", ["checkout", "checkout_due", "restock", "warranty", "maintenance"])
 def test_digest_visibility_matrix(auth_client, app, gid,
                                   section, state, lock_state):
     item_id, entry_id = _plant(app, gid, section, state)
@@ -170,9 +184,9 @@ def test_digest_visibility_matrix(auth_client, app, gid,
     else:
         assert name not in text, f"{state}/{section} fixture leaked into the text"
 
-    # Counts: exactly 1 for the section the policy keeps visible, 0 for the
-    # other three — a nonzero neighbour means the fixture cross-qualifies or
-    # the policy leaks.
+    # Counts: exactly 1 for the section the policy keeps visible, 0 for every
+    # other — a nonzero neighbour means the fixture cross-qualifies or the
+    # policy leaks.
     for other, key in SECTION_COUNT_KEY.items():
         expected = 1 if (other == section and should_appear) else 0
         assert digest["counts"][key] == expected, (
@@ -187,6 +201,15 @@ def test_digest_visibility_matrix(auth_client, app, gid,
         else:
             assert BORROWER not in text, "borrower leaked with the item"
             assert digest["overdueCheckouts"] == []
+    elif section == "checkout_due":
+        if should_appear:
+            assert f"(to {BORROWER})" in text
+            assert digest["checkoutDueSoon"] == [{
+                "id": item_id, "name": name, "to": BORROWER,
+                "due": (NOW + timedelta(days=1)).date().isoformat()}]
+        else:
+            assert BORROWER not in text, "borrower leaked with the item"
+            assert digest["checkoutDueSoon"] == []
     elif section == "maintenance":
         if should_appear:
             # The line names BOTH the entry and its item.
