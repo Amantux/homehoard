@@ -11,7 +11,11 @@
 pytest-homeassistant-custom-component==0.13.375
 # HA's own deps float below the harness pin, and one of them has since shipped a
 # release this suite never ran against:
-# - pycares >=4.9 starts a `_run_safe_shutdown_loop` thread that the harness's
-#   lingering-thread check reports as a test error at the end of whichever test
-#   first resolves a name (same guard, same reason, as requirements_test_min.txt).
-pycares<4.9
+# - habluetooth 10.x renamed `habluetooth.util.recover_adapter` to
+#   `recover_adapter_with_result`, and the harness patches the old name in its
+#   session-wide bluetooth fixture, so every test errored at setup. Pin what
+#   HA 2026.10.4 pins in its own package_constraints.txt. (pycares is NOT
+#   pinned here: HA 2026.10.4 needs aiodns 4.x, which requires pycares >=5, and
+#   the harness's lingering-thread check already allows pycares' shutdown
+#   thread by name.)
+habluetooth==7.1.2

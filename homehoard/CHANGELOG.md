@@ -6,10 +6,10 @@
   now recorded in `docs/fix-ledger.yaml` and validated by
   `tools/check_fix_ledger.py`, so a fix that dies twice is escalated to the
   owner instead of regenerating duplicate fix ideas.
-- **Integration CI: pin `pycares<4.9` in the `latest` test harness.** pycares
-  4.9+ starts a `_run_safe_shutdown_loop` thread that the HA test harness
-  reports as a lingering thread, turning the `latest` leg red regardless of the
-  integration code (the `minimum` leg already pins it for the same reason).
+- **Integration CI: hold the `latest` HA harness to HA's own `habluetooth`.**
+  habluetooth 10 renamed `util.recover_adapter`, which the harness patches in
+  its session-wide bluetooth fixture, so every integration test errored at
+  setup. The leg now pins the version HA 2026.10.4 pins itself (7.1.2).
 
 ## 1.1.62
 
