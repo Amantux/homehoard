@@ -97,7 +97,7 @@ function printTag(t) {
   if (!w) { ui.error('Allow pop-ups for this page to print the tag.'); return }
   w.document.write(buildPrintHtml({
     title: `QR ${t.token}`, imgSrc: images.value[t.id],
-    heading: t.description || props.kind, caption: t.token,
+    heading: t.description || props.kind, caption: t.code || t.token,
   }))
   w.document.close()
 }

@@ -22,7 +22,9 @@ Ordered so the highest-risk items are first; the whole pass is ~15 minutes.
 5. **Dashboard "Needs attention" strip** — with an overdue checkout it should
    read cleanly; with nothing due it should be entirely absent.
 6. **Vault** — Items → 🔒 chip → wrong phrase (persistent error toast), right
-   phrase, 🔓 lock again. On a *second* device: still locked.
+   phrase (*broken: "That passphrase isn't right"*), a hidden item's photo shows,
+   🔓 lock again. As a *second HA user*: still locked. A second device on the same
+   HA user shares the unlock.
 
 ## Desktop
 

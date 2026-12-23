@@ -128,6 +128,7 @@ def test_digest_is_not_silent_when_only_maintenance_is_due_soon(auth_client, app
         digest = alert_digest(gid, now=NOW)
     assert digest["isEmpty"] is False
     assert digest["counts"] == {"restock": 0, "overdueCheckouts": 0,
+                                "checkoutDueSoon": 0,
                                 "warrantyExpiringSoon": 0, "maintenanceOverdue": 0,
                                 "maintenanceDueSoon": 1}
     assert "Descale [Kettle]" in digest["text"]
@@ -154,6 +155,7 @@ def test_existing_sections_keep_their_shape_with_the_new_one(auth_client, app, g
                "overdue": overdue_entry.id, "soon": soon_entry.id}
 
     assert digest["counts"] == {"restock": 1, "overdueCheckouts": 1,
+                                "checkoutDueSoon": 0,
                                 "warrantyExpiringSoon": 1, "maintenanceOverdue": 1,
                                 "maintenanceDueSoon": 1}
     assert digest["overdueCheckouts"] == [
