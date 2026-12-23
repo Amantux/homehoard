@@ -6,6 +6,10 @@
   now recorded in `docs/fix-ledger.yaml` and validated by
   `tools/check_fix_ledger.py`, so a fix that dies twice is escalated to the
   owner instead of regenerating duplicate fix ideas.
+- **Integration CI: pin `pycares<4.9` in the `latest` test harness.** pycares
+  4.9+ starts a `_run_safe_shutdown_loop` thread that the HA test harness
+  reports as a lingering thread, turning the `latest` leg red regardless of the
+  integration code (the `minimum` leg already pins it for the same reason).
 
 ## 1.1.62
 

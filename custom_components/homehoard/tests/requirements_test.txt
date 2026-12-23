@@ -9,3 +9,9 @@
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
+# HA's own deps float below the harness pin, and one of them has since shipped a
+# release this suite never ran against:
+# - pycares >=4.9 starts a `_run_safe_shutdown_loop` thread that the harness's
+#   lingering-thread check reports as a test error at the end of whichever test
+#   first resolves a name (same guard, same reason, as requirements_test_min.txt).
+pycares<4.9
