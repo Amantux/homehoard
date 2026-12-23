@@ -9,3 +9,9 @@
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
+# HA's aiodns requirement floats pycares, and pycares >=4.9 starts a
+# `_run_safe_shutdown_loop` thread that the harness's lingering-thread check
+# reports as a test error (`test_blueprint_imports_by_its_url` imports a
+# blueprint over HTTP, which creates the resolver). Same cap as the minimum
+# leg; aiodns only asks for >=4.1, so this resolves.
+pycares<4.9
