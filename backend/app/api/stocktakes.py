@@ -5,6 +5,8 @@ invariants (one open session per group, the vault-aware expected set, the
 guarded apply) live in the service; a StocktakeConflict it raises IS its 409
 (the central error handler renders it), so there is no try/except here.
 """
+import re
+
 from flask import Blueprint, Response, abort, jsonify
 
 from ..auth import current_group, login_required
@@ -14,10 +16,18 @@ from ..schemas.serializers import iso
 from ..services import stocktakes
 from ._scoping import get_owned_or_404
 from ._validation import json_body, list_limit
-from .items import _BARCODE_RE, _require_owned, _validate_quantity
+from .items import _require_owned, _validate_quantity
 from .lookup import item_for_code
 
 bp = Blueprint("stocktakes", __name__)
+
+# A scanned value is a product barcode (items.py's grammar) or a HomeHoard QR
+# token, which ``QrTag.token`` draws from the URL-safe base64 alphabet — "_" is
+# legal there and not in a barcode. So the gate admits both; anything else is
+# refused without a lookup, with the same error a malformed barcode gets.
+# (An empty code is refused here rather than falling through to
+# item_for_code: every item without a barcode stores "", so it would resolve.)
+_SCAN_RE = re.compile(r"[0-9A-Za-z_-]{1,64}")
 
 
 def _session(stocktake_id):
@@ -87,14 +97,18 @@ def record_entry(stocktake_id):
     The code resolves through the same paths as /barcode/<code> — a registered
     item tag (the qrtags.resolve token/code match), else a product barcode
     carried by an item (lookup.item_for_code) — and must name an item in this
-    session's expected set; anything else gets the same error items.py gives a
-    malformed barcode. A hidden item is outside the expected set while the
-    vault is locked, so it can never be recorded here."""
+    session's expected set. The value gate is a barcode OR a QR-token shape: a
+    generated tag's token is URL-safe base64 (it may contain ``_``, which the
+    barcode grammar items.py enforces does not), so the barcode grammar alone
+    would refuse a validly printed tag. Anything that is malformed or resolves
+    to no in-scope item gets the same error items.py gives a malformed barcode.
+    A hidden item is outside the expected set while the vault is locked, so it
+    can never be recorded here."""
     session = _session(stocktake_id)
     stocktakes.require_open(session)
     data = json_body()
     code = str(data.get("code") or "").strip()
-    if not _BARCODE_RE.fullmatch(code):
+    if not _SCAN_RE.fullmatch(code):
         return jsonify({"error": "invalid barcode"}), 400
     outcome = data.get("outcome")
     if outcome not in stocktakes.OUTCOMES:

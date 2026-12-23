@@ -11,7 +11,7 @@ import csv
 import io
 
 from app.extensions import db
-from app.models import Item
+from app.models import Item, QrTag
 from app.services import stocktakes
 
 
@@ -227,6 +227,28 @@ def test_entry_resolves_a_registered_tag_via_the_scan_url_flow(auth_client):
 
     sid = _start(auth_client, locationId=loc["id"]).get_json()["id"]
     r = _record(auth_client, sid, tag["token"], outcome="found")
+    assert r.status_code == 200
+    assert r.get_json()["counts"]["found"] == 1
+
+
+def test_generated_token_with_an_underscore_still_scans(app, auth_client, gid):
+    """token_urlsafe draws from the URL-safe base64 alphabet, so about one
+    token in six contains "_" — which items.py's barcode grammar excludes. A
+    printed tag must scan regardless, so the entry gate admits the token shape
+    and not only the barcode shape (pinned deterministically here rather than
+    waiting for gen_token to roll an underscore)."""
+    loc = _loc(auth_client, "Garage")
+    item = _item(auth_client, name="Drill", quantity=1, locationId=loc["id"])
+    with app.app_context():
+        # What qrtags.create_tag stores for a generated tag: code == token.
+        value = "abc" + "_" + "def-123"  # a token_urlsafe shape with an "_"
+        tag = QrTag(kind="item", item_id=item["id"], group_id=gid,
+                    token=value, code=value)
+        db.session.add(tag)
+        db.session.commit()
+        token = tag.token
+    sid = _start(auth_client, locationId=loc["id"]).get_json()["id"]
+    r = _record(auth_client, sid, token)
     assert r.status_code == 200
     assert r.get_json()["counts"]["found"] == 1
 
