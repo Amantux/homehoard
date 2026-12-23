@@ -8,4 +8,13 @@
 # pins its own dependency set (historically pydantic 1.x), which can break the
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
+
+# habluetooth 10.0.0 renamed the `recover_adapter` import in `habluetooth.util`
+# (to `recover_adapter_with_result`), and the harness's mock_bluetooth_adapters
+# fixture still patches the old name — unpatched, every `hass` fixture errors at
+# setup and no test runs. Nothing here constrains habluetooth, so pip had picked
+# 10.0.1. HA 2026.10.4 itself pins this exact version (package_constraints.txt),
+# so match it; drop the pin when the harness fixture no longer patches
+# `habluetooth.util.recover_adapter`.
+habluetooth==7.1.2
 pytest-homeassistant-custom-component==0.13.375
