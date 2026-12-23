@@ -7,7 +7,7 @@ from flask import Blueprint, request, jsonify
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import Item, Bin, Location, QrTag, Label
+from ..models import Item, Bin, Location, Label
 from ..auth import login_required, current_group
 from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
 from ..services import resolve
@@ -38,13 +38,12 @@ def item_where(item) -> str:
 
 def find_tag(gid, code):
     """The group's QR/asset tag carrying this scanned value (token or raw
-    code) — the resolution qrtags.resolve's scan_url flow performs."""
-    return (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == code, QrTag.code == code))
-        .first()
-    )
+    code), or None — the resolution qrtags.resolve's scan_url flow performs.
+
+    Goes through ``vault.readable_tags`` like every other code lookup: a tag on
+    a hidden item must read as if it weren't there while the vault is locked, so
+    a scan can never name what the household has hidden."""
+    return next(iter(vault.readable_tags(gid, code)), None)
 
 
 def find_item_by_barcode(gid, code):
@@ -80,6 +79,7 @@ def barcode_lookup(code):
     if not tag or tag.target is None:
         # An item already carrying this product barcode? (Duplicates are allowed —
         # two identical items share a UPC — so resolve deterministically: oldest first.)
+        # A tag on a hidden item lands here too: it reads as unregistered while locked.
         item = find_item_by_barcode(gid, code)
         if item:
             return jsonify({"status": "item", "targetId": item.id,
@@ -210,7 +210,7 @@ def _search_bins(gid, q, limit):
             "id": b.id,
             "name": b.name,
             "where": location_path_str(b.location) if b.location else "",
-            "count": len(b.items),
+            "count": len(vault.readable_items(b.items)),
             "description": b.description or "",
         }
         for b in query.order_by(Bin.name.asc()).limit(_RANK_POOL).all()
@@ -228,7 +228,7 @@ def _search_locations(gid, q, limit):
             "id": loc.id,
             "name": loc.name,
             "where": location_path_str(loc.parent) if loc.parent else "",
-            "count": len(loc.items),
+            "count": len(vault.readable_items(loc.items)),
             "description": loc.description or "",
         }
         for loc in query.order_by(Location.name.asc()).limit(_RANK_POOL).all()

@@ -73,5 +73,5 @@ class StocktakeEntry(IDMixin, db.Model):
         String(36), ForeignKey("stocktake_session.id"), index=True)
     session = relationship("StocktakeSession", back_populates="entries")
     item_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("items.id"), index=True)
+        String(36), ForeignKey("items.id", ondelete="CASCADE"), index=True)
     item = relationship("Item")

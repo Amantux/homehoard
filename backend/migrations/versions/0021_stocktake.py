@@ -54,7 +54,7 @@ def upgrade() -> None:
             sa.Column("session_id", sa.String(36),
                       sa.ForeignKey("stocktake_session.id"), nullable=False),
             sa.Column("item_id", sa.String(36),
-                      sa.ForeignKey("items.id"), nullable=False),
+                      sa.ForeignKey("items.id", ondelete="CASCADE"), nullable=False),
         )
         op.create_index("ix_stocktake_entry_session_id", "stocktake_entry",
                         ["session_id"])

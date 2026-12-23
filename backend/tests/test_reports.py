@@ -1,4 +1,5 @@
 """Home-inventory valuation/insurance report."""
+import csv
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -6,6 +7,7 @@ import pytest
 
 from app.extensions import db
 from app.models import Attachment, Document, Group, Item, Label, Location, utcnow
+from app.timeutil import to_local
 
 
 # The report reads `utcnow()` for its warranty / urgency thresholds; freeze it so
@@ -15,7 +17,7 @@ NOW = datetime(2026, 3, 1, 13, 0, tzinfo=timezone.utc)
 
 @pytest.fixture()
 def frozen_now(monkeypatch):
-    import app.api.reports as reports_module
+    import app.api.reports_registry as reports_module
     monkeypatch.setattr(reports_module, "utcnow", lambda: NOW)
     return NOW
 
@@ -324,3 +326,181 @@ def test_inventory_report_completeness(app, auth_client, gid):
     assert comp["label"]["count"] == 1 and comp["label"]["items"] == [no_label_id]
     assert comp["warrantyDate"]["count"] == 1 and comp["warrantyDate"]["items"] == [no_warranty_id]
     assert comp["purchaseDate"]["count"] == 1 and comp["purchaseDate"]["items"] == [no_purchase_date_id]
+
+
+def test_reports_index_lists_registered_reports(auth_client):
+    from app.api.reports_registry import REPORTS
+
+    r = auth_client.get("/api/v1/reports")
+    assert r.status_code == 200
+    data = r.get_json()
+    assert isinstance(data, list)
+    # The index mirrors the registry exactly: id + title per registered report.
+    assert data == [{"id": s.id, "title": s.title} for s in REPORTS]
+
+
+def test_reports_index_requires_auth(client):
+    assert client.get("/api/v1/reports").status_code == 401
+
+
+def test_report_unknown_id_returns_404(auth_client):
+    assert auth_client.get("/api/v1/reports/nope").status_code == 404
+
+
+def test_attention_digest_report_reuses_alert_logic(auth_client, app, gid):
+    with app.app_context():
+        db.session.add(Item(name="AA batteries", quantity=1, min_quantity=4,
+                            target_quantity=12, group_id=gid))
+        db.session.add(Item(name="Drill", purchase_price=100, quantity=1, group_id=gid,
+                            warranty_expires=utcnow() + timedelta(days=10)))
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/attention").get_json()
+
+    assert r["isEmpty"] is False
+    assert r["currency"] == "usd"
+    assert r["counts"]["restock"] == 1
+    assert r["counts"]["warrantyExpiringSoon"] == 1
+    assert {e["name"] for e in r["warrantyExpiringSoon"]} == {"Drill"}
+
+
+def test_completeness_report_flags_missing_facts(auth_client, app, gid):
+    with app.app_context():
+        db.session.add(Item(name="Drill", group_id=gid, quantity=1))
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/completeness").get_json()
+
+    assert r["summary"]["totalItems"] == 1
+    # A bare item is missing its value, photo, location, label, warranty and date.
+    assert r["summary"]["missing"]["hasValue"] == 1
+    assert r["summary"]["missing"]["hasWarranty"] == 1
+    assert r["items"][0]["missingFields"] == [
+        "hasValue", "hasPhoto", "hasLocation", "hasLabel", "hasWarranty", "hasPurchaseDate",
+    ]
+
+
+def test_stale_report_lists_expired_warranty(auth_client, app, gid):
+    with app.app_context():
+        db.session.add(Item(name="Old Drill", purchase_price=50, group_id=gid,
+                            warranty_expires=utcnow() - timedelta(days=10)))
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/stale").get_json()
+
+    assert r["summary"]["staleCount"] == 1
+    assert r["summary"]["warranty"]["expired"] == 1
+    assert r["items"][0]["warrantyStatus"] == "expired"
+
+
+def test_registry_every_report_builds_and_exports(auth_client):
+    """Registry-wide sweep: every registered report builds a payload, and any
+    report that declares CSV columns exports exactly those columns."""
+    from app.api.reports_registry import REPORTS
+
+    for spec in REPORTS:
+        # Iterate the registry: each registered report resolves and builds.
+        r = auth_client.get(f"/api/v1/reports/{spec.id}")
+        assert r.status_code == 200, f"registered report {spec.id!r} failed to build"
+        payload = r.get_json()
+        assert isinstance(payload, dict)
+        assert payload.get("generatedAt")
+        assert payload.get("currency")
+
+        if spec.csv_columns is None:
+            # No export declared yet for this report — nothing to export.
+            continue
+        assert spec.csv_columns, f"report {spec.id!r} declares no CSV columns"
+        cr = auth_client.get(f"/api/v1/reports/{spec.id}.csv")
+        assert cr.status_code == 200
+        assert "text/csv" in cr.content_type
+        rows = list(csv.reader([cr.get_data(as_text=True)]))
+        assert rows and list(rows[0]) == list(spec.csv_columns)
+
+
+def test_registry_failing_builder_surfaces_and_stays_listed(auth_client, app, monkeypatch):
+    """A failing builder must surface as a 500 — and stay a registered report."""
+    from app.api.reports_registry import REPORTS
+
+    spec = next(s for s in REPORTS if s.id == "inventory")
+
+    def _boom(db, group_id):
+        raise RuntimeError("report builder exploded")
+
+    monkeypatch.setattr(spec, "build", _boom)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+
+    idx = auth_client.get("/api/v1/reports")
+    assert idx.status_code == 200
+    assert any(e["id"] == "inventory" for e in idx.get_json())
+
+    r = auth_client.get("/api/v1/reports/inventory")
+    assert r.status_code == 500
+
+
+def test_inventory_report_expiring_buckets(app, auth_client, gid):
+    """Warranties and checkout dues bucket against the household's local today;
+    lifetime warranties, items not actually lent out, far-future dates and
+    other groups' items stay out of the section entirely."""
+    today = to_local(utcnow()).date()
+
+    def on(day):
+        # Calendar dates are stored at UTC midnight, the way the UI's date
+        # input saves them — the bucket compares .date(), never a shifted value.
+        return datetime(day.year, day.month, day.day)
+
+    with app.app_context():
+        other = Group(name="Other", currency="usd")
+        db.session.add(other)
+        db.session.flush()
+        fixtures = [
+            Item(name="Expired warranty", group_id=gid,
+                 warranty_expires=on(today - timedelta(days=1))),
+            Item(name="Week warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=3))),
+            Item(name="Month warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=20))),
+            Item(name="Far warranty", group_id=gid,
+                 warranty_expires=on(today + timedelta(days=400))),
+            Item(name="Lifetime", group_id=gid, lifetime_warranty=True,
+                 warranty_expires=on(today - timedelta(days=1))),
+            Item(name="Overdue loan", group_id=gid, checked_out=True,
+                 checkout_due=on(today - timedelta(days=1))),
+            Item(name="Not lent", group_id=gid,
+                 checkout_due=on(today + timedelta(days=3))),
+            Item(name="Secret", group_id=other.id, checked_out=True,
+                 checkout_due=on(today - timedelta(days=1))),
+        ]
+        db.session.add_all(fixtures)
+        db.session.commit()
+        ids = {i.name: i.id for i in fixtures}
+
+    r = auth_client.get("/api/v1/reports/inventory").get_json()
+    exp = r["expiring"]
+
+    assert exp["counts"] == {"expired": 2, "thisWeek": 1, "thisMonth": 1}
+
+    by_name = {e["name"]: e for e in exp["items"]}
+    assert by_name["Expired warranty"] == {
+        "id": ids["Expired warranty"], "name": "Expired warranty",
+        "kind": "warranty", "due": (today - timedelta(days=1)).isoformat(),
+        "bucket": "expired"}
+    assert by_name["Week warranty"] == {
+        "id": ids["Week warranty"], "name": "Week warranty",
+        "kind": "warranty", "due": (today + timedelta(days=3)).isoformat(),
+        "bucket": "thisWeek"}
+    assert by_name["Month warranty"] == {
+        "id": ids["Month warranty"], "name": "Month warranty",
+        "kind": "warranty", "due": (today + timedelta(days=20)).isoformat(),
+        "bucket": "thisMonth"}
+    assert by_name["Overdue loan"] == {
+        "id": ids["Overdue loan"], "name": "Overdue loan",
+        "kind": "checkoutDue", "due": (today - timedelta(days=1)).isoformat(),
+        "bucket": "expired"}
+
+    # Far-future, lifetime-warranty, not-checked-out and other-group items
+    # never appear; items come back sorted by due ascending.
+    assert set(by_name) == {"Expired warranty", "Week warranty",
+                            "Month warranty", "Overdue loan"}
+    dues = [e["due"] for e in exp["items"]]
+    assert dues == sorted(dues)

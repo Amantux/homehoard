@@ -161,8 +161,8 @@ def test_expected_set_is_the_groups_placed_items(auth_client):
 
 def test_hidden_items_are_absent_while_the_vault_is_locked(auth_client, app):
     loc = _loc(auth_client, "Garage")
-    seen = _item(auth_client, name="Seen", quantity=1, locationId=loc["id"],
-                 barcode="111")
+    _item(auth_client, name="Seen", quantity=1, locationId=loc["id"],
+          barcode="111")
     secret = _item(auth_client, name="Secret", quantity=1,
                    locationId=loc["id"], barcode="222")
     # A tag printed while the item was visible: tag resolution is NOT the

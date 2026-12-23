@@ -7,11 +7,12 @@ is enabled (the add-on runs auth-disabled and needs none).
 """
 from datetime import date, datetime, time
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, g, jsonify, request
 
 from ..extensions import db
 from ..models import ApiToken, TOKEN_SCOPES, TOKEN_ACCESS, generate_raw_token, hash_token
-from ..auth import owner_required, current_user, current_group
+from ..models.api_token import TOKEN_PREFIX
+from ..auth import _bearer_token, owner_required, current_user, current_group
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body
 from ..schemas.serializers import iso
@@ -61,6 +62,15 @@ def _expires_at(value):
     return parsed
 
 
+def _acting_key():
+    """The API key this request came in on, relayed or not. None for a person signed in."""
+    token = _bearer_token(request.headers.get("Authorization", ""))
+    if not token or not token.startswith(TOKEN_PREFIX):
+        return None
+    digest = g.get("vault_credential") or hash_token(token)
+    return db.session.query(ApiToken).filter_by(token_hash=digest).first()
+
+
 @bp.get("/tokens")
 @owner_required
 def list_tokens():
@@ -81,6 +91,11 @@ def create_token_endpoint():
     scope = (data.get("scope") or "full").strip().lower()
     if scope not in TOKEN_SCOPES:
         return jsonify({"error": f"scope must be one of {', '.join(TOKEN_SCOPES)}"}), 400
+    # A key can't make one that reaches further or lasts longer than it does, or a leaked
+    # or expiring one would just replace itself.
+    parent = _acting_key()
+    if parent is not None and (parent.scope or "full") not in ("full", scope):
+        return jsonify({"error": "an API key can't make one that reaches further than it does"}), 403
     if scope == "debug":
         # owner_required only proves ownership of the caller's OWN group, and a
         # debug key reads the whole INSTANCE's logs — every household's request
@@ -95,6 +110,9 @@ def create_token_endpoint():
     if access not in TOKEN_ACCESS:
         return jsonify({"error": f"access must be one of {', '.join(TOKEN_ACCESS)}"}), 400
     expires_at = _expires_at(data.get("expiresAt"))
+    if parent is not None and parent.expires_at is not None:
+        limit = as_utc(parent.expires_at)
+        expires_at = limit if expires_at is None else min(expires_at, limit)
     raw = generate_raw_token()
     token = ApiToken(
         name=name,

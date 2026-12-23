@@ -49,6 +49,7 @@ ROUTES = {
     "stocktakes": ("post", lambda c: f"{H}/stocktakes"),
     "tokens": ("post", lambda c: f"{H}/tokens"),
     "users": ("post", lambda c: f"{H}/users/login"),
+    "vault": ("post", lambda c: f"{H}/vault/unlock"),
 }
 
 
