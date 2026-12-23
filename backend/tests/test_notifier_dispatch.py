@@ -32,6 +32,7 @@ def test_alert_digest_collects_the_three_alert_kinds(auth_client, app):
         db.session.commit()
         digest = alert_digest(gid, now=now)
     assert digest["counts"] == {"overdueCheckouts": 1,
+                                "checkoutDueSoon": 0,
                                 "warrantyExpiringSoon": 1,
                                 "maintenanceOverdue": 1,
                                 "restock": 0}

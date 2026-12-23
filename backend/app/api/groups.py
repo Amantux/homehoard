@@ -108,7 +108,7 @@ def label_stats():
                 "id": lbl.id,
                 "name": lbl.name,
                 "total": money.out(money.total(
-                    (i.purchase_price, i.quantity) for i in lbl.items)),
+                    (i.purchase_price, i.quantity) for i in vault.readable_items(lbl.items))),
             }
             for lbl in labels
         ]
@@ -126,7 +126,7 @@ def location_stats():
                 "id": loc.id,
                 "name": loc.name,
                 "total": money.out(money.total(
-                    (i.purchase_price, i.quantity) for i in loc.items)),
+                    (i.purchase_price, i.quantity) for i in vault.readable_items(loc.items))),
             }
             for loc in locs
         ]
