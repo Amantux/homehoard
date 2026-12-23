@@ -26,11 +26,18 @@ from ..services import money
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
+from ..services.report_dates import is_expiring, today_local
 from ..timeutil import as_utc, utcnow
 
 _EXPIRING_SOON_DAYS = 60
 # Sentinel sorting after any real (aware-UTC) due date.
 _FAR_FUTURE = datetime.max.replace(tzinfo=timezone.utc)
+
+# Calendar windows for the inventory report's "expiring" section, in days from
+# the household's local today: thisWeek is today..today+7, thisMonth the rest of
+# the 30-day window, anything later is not due soon enough to list.
+_EXPIRING_WEEK_DAYS = 7
+_EXPIRING_MONTH_DAYS = 30
 
 # Attention tiers, most urgent first.
 _SEVERITY_ORDER = {"expired": 0, "expiring": 1, "stale": 2, "incomplete": 3}
@@ -50,7 +57,7 @@ def _value(i) -> float:
     return money.out(money.line_total(i.purchase_price, i.quantity))
 
 
-def _warranty_status(i, now) -> str:
+def _warranty_status(i, group, now) -> str:
     """One of: lifetime, active, expiring, expired, none."""
     if i.lifetime_warranty:
         return "lifetime"
@@ -58,7 +65,12 @@ def _warranty_status(i, now) -> str:
         return "none"
     if as_utc(i.warranty_expires) < now:
         return "expired"
-    if as_utc(i.warranty_expires) < now + timedelta(days=_EXPIRING_SOON_DAYS):
+    # Warranty dates are calendar days (stored as UTC midnight), so the
+    # "expiring soon" window compares the stored day against the household's
+    # local today — the day that rolls over at local midnight, never UTC's.
+    # Same rule the alert digest uses; the stored value is never shifted.
+    today = today_local(group, now=now)
+    if is_expiring(i.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
         return "expiring"
     return "active"
 
@@ -74,7 +86,7 @@ def _items(gid):
             .all())
 
 
-def _row(i, now):
+def _row(i, group, now):
     r = {
         "id": i.id,
         "name": i.name,
@@ -87,7 +99,7 @@ def _row(i, now):
         "quantity": num(i.quantity) or 1,
         "lineValue": _value(i),
         "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, now),
+        "warrantyStatus": _warranty_status(i, group, now),
         "imageId": next((a.document_id for a in i.attachments if a.primary), None),
     }
     # Data-completeness: which key facts this item actually has. Derived from the
@@ -111,14 +123,14 @@ def _by(attr_name, items):
     return sorted(agg.values(), key=lambda b: b["value"], reverse=True)
 
 
-def _attention(i, now):
+def _attention(i, group, now):
     """Every reason this item warrants attention, deduplicated, worst first.
 
     One item can carry more than one reason at once (a lapsed warranty *and* missing
     purchase facts); they come back merged, so the caller emits a single row.
     """
     reasons = []
-    status = _warranty_status(i, now)
+    status = _warranty_status(i, group, now)
     if status == "expired":
         exp = as_utc(i.warranty_expires)
         reasons.append({"reason": "warranty_expired", "severity": "expired",
@@ -154,11 +166,11 @@ def _attention(i, now):
     return out
 
 
-def _attention_rows(items, now):
+def _attention_rows(items, group, now):
     """One row per item needing attention, severity-ordered then due-date-ordered."""
     rows = []
     for i in items:
-        reasons = _attention(i, now)
+        reasons = _attention(i, group, now)
         if not reasons:
             continue
         top = reasons[0]
@@ -179,12 +191,57 @@ def _attention_rows(items, now):
     return rows
 
 
+def _due_bucket(due, today):
+    """Calendar bucket for a due date against the household's local today.
+
+    `due` is a stored datetime (a calendar date at UTC midnight); compare its
+    `.date()`, never the stored value shifted through a zone — the same
+    convention alerts.py uses. expired is strictly before today, thisWeek runs
+    through today+7, thisMonth through today+30; anything later is not due soon
+    enough to report (None).
+    """
+    day = due.date()
+    if day < today:
+        return "expired"
+    if day <= today + timedelta(days=_EXPIRING_WEEK_DAYS):
+        return "thisWeek"
+    if day <= today + timedelta(days=_EXPIRING_MONTH_DAYS):
+        return "thisMonth"
+    return None
+
+
+def _expiring_section(items, today):
+    """The needs-attention list: warranties about to lapse and checkouts about
+    to fall due, bucketed by urgency. Built from the items already loaded for
+    the rows, so group scoping, archived exclusion and vault visibility carry
+    over untouched. Lifetime warranties and items not actually checked out have
+    no due date to bucket."""
+    entries = []
+    for i in items:
+        dues = []
+        if i.warranty_expires and not i.lifetime_warranty:
+            dues.append(("warranty", i.warranty_expires))
+        if i.checked_out and i.checkout_due:
+            dues.append(("checkoutDue", i.checkout_due))
+        for kind, due in dues:
+            bucket = _due_bucket(due, today)
+            if bucket is None:
+                continue
+            entries.append({"id": i.id, "name": i.name, "kind": kind,
+                            "due": due.date().isoformat(), "bucket": bucket})
+    entries.sort(key=lambda e: e["due"])
+    counts = {"expired": 0, "thisWeek": 0, "thisMonth": 0}
+    for e in entries:
+        counts[e["bucket"]] += 1
+    return {"counts": counts, "items": entries}
+
+
 def inventory_payload(db, group_id) -> dict:
     """Build the inventory report payload (summary + breakdowns + items) for one group."""
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, now) for i in items]
+    rows = [_row(i, group, now) for i in items]
 
     total_value = round(sum(r["lineValue"] for r in rows), 2)
     insured_value = round(sum(r["lineValue"] for r in rows if r["insured"]), 2)
@@ -204,7 +261,7 @@ def inventory_payload(db, group_id) -> dict:
             "gap": r["gap"],
             "due": iso(r["due"]),
         }
-        for r in _attention_rows(items, now)
+        for r in _attention_rows(items, group, now)
     ]
 
     # Data-completeness gaps for the summary: per key fact, how many items lack
@@ -216,6 +273,11 @@ def inventory_payload(db, group_id) -> dict:
             if not r["completeness"][f]:
                 missing[f]["count"] += 1
                 missing[f]["items"].append(r["id"])
+
+    # The needs-attention list: warranties and checkouts falling due, bucketed by
+    # calendar urgency against the household's local today. Built from the same
+    # items the valuation above covers, so scoping can never disagree.
+    expiring = _expiring_section(items, today_local(group, now=now))
 
     return {
         "generatedAt": iso(now),
@@ -232,6 +294,7 @@ def inventory_payload(db, group_id) -> dict:
         },
         "byLocation": _by("location", items),
         "byLabel": _by("labels", items),
+        "expiring": expiring,
         "items": sorted(rows, key=lambda r: r["lineValue"], reverse=True),
     }
 
@@ -290,7 +353,7 @@ def completeness_payload(db, group_id) -> dict:
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, now) for i in items]
+    rows = [_row(i, group, now) for i in items]
 
     flags = {i.id: _completeness(i) for i in items}
     missing_by_field: dict = {key: [] for key, _label in _COMPLETENESS_FIELDS}
@@ -333,17 +396,17 @@ def stale_payload(db, group_id) -> dict:
     group = db.session.get(Group, group_id)
     now = utcnow()
     items = _items(group_id)
-    rows = [_row(i, now) for i in items]
+    rows = [_row(i, group, now) for i in items]
 
     stale = []
     for i in items:
-        status = _warranty_status(i, now)
+        status = _warranty_status(i, group, now)
         if status not in ("expired", "expiring"):
             continue
         due = as_utc(i.warranty_expires) if i.warranty_expires else as_utc(now)
         stale.append((0 if status == "expired" else 1, due, i))
     stale.sort(key=lambda t: (t[0], t[1]))
-    stale_rows = [_row(i, now) for _rank, _due, i in stale]
+    stale_rows = [_row(i, group, now) for _rank, _due, i in stale]
 
     warranty = {"lifetime": 0, "active": 0, "expiring": 0, "expired": 0, "none": 0}
     for r in rows:
