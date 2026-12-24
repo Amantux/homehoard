@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.63
 
 - Maintenance: the Home Assistant integration tests pin `habluetooth`, whose
   version 10 stopped every one of them before it started. Nothing in the app
