@@ -110,7 +110,9 @@ def test_list_checkouts_hides_vaulted_items(auth_client, app, gid):
 
 # ---- merge -----------------------------------------------------------------
 
-def test_merge_by_id_sums_quantities_and_deletes_source(auth_client, app, gid):
+def test_merge_by_id_previews_and_leaves_both(auth_client, app, gid):
+    """The chat tool never merges (HH-04): even confirm=True only previews; the user's
+    button runs the REST merge (tests/test_agent_merge_confirm.py)."""
     loc = auth_client.post("/api/v1/locations", json={"name": "Garage"}).get_json()
     keep = _item(auth_client, "AA batteries", quantity=6)
     dupe = _item(auth_client, "AA batteries", quantity=4, locationId=loc["id"])
@@ -121,11 +123,9 @@ def test_merge_by_id_sums_quantities_and_deletes_source(auth_client, app, gid):
                     confirm=True)
         db.session.commit()
 
-    assert out["ok"] is True and out["kept"] == "AA batteries"
-    got = auth_client.get(f"/api/v1/items/{keep['id']}").get_json()
-    assert got["quantity"] == 10, "quantities did not sum"
-    assert got["placementCount"] == 2, "the source's placement was lost"
-    assert auth_client.get(f"/api/v1/items/{dupe['id']}").status_code == 404
+    assert out["needsConfirmation"] is True and out["willCombine"]["quantities"] == "6 + 4"
+    assert auth_client.get(f"/api/v1/items/{keep['id']}").get_json()["quantity"] == 6
+    assert auth_client.get(f"/api/v1/items/{dupe['id']}").status_code == 200
 
 
 def test_merge_refuses_ambiguous_name_and_changes_nothing(auth_client, app, gid):
