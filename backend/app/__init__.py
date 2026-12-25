@@ -90,6 +90,13 @@ def create_app(config_object=Config):
     # side-effect free, so the mkdir lives here.
     app.config["attachments_dir"] = lambda: _ensure_dir(settings.attachments_dir)
     app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_bytes
+    # Running as a Home Assistant add-on: the Supervisor injects this token and
+    # nothing else does. Read once here; auth narrows open-mode trust on it.
+    app.config["UNDER_SUPERVISOR"] = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    # HA ingress exists only under the Supervisor, so its identity headers are
+    # trusted only there (auth._request_from_ingress). Its own key so a test can
+    # model ingress without also narrowing open mode.
+    app.config["INGRESS_TRUSTED"] = app.config["UNDER_SUPERVISOR"]
     for warning in settings.warnings:
         _LOGGER.warning("Configuration: %s", warning)
     _db_uri = app.config["SQLALCHEMY_DATABASE_URI"]
@@ -144,6 +151,7 @@ def create_app(config_object=Config):
     _init_schema(app)
 
     _register_request_context(app)
+    _register_browser_origin_guards(app)
     from .auth import enforce_read_only
     app.before_request(enforce_read_only)  # after request-id: a 403 still gets an id
     from . import backup_guard
@@ -194,6 +202,93 @@ def _register_request_context(app):
                             scrub(request.method), scrub(request.path),
                             resp.status_code, elapsed_ms)
         return resp
+
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _open_mode_hosts(app) -> frozenset:
+    """Host names an uncredentialed open-mode request may name: loopback, the
+    configured public URL, the discovery override and this container's own name.
+    An IP literal is always fine (see _host_is_known)."""
+    from urllib.parse import urlsplit
+    import socket
+
+    names = {"localhost"}
+    public = (app.config.get("PUBLIC_URL") or "").strip()
+    if public:
+        host = urlsplit(public if "//" in public else "//" + public).hostname
+        if host:
+            names.add(host.lower())
+    for extra in ((app.config.get("DISCOVERY_HOST") or "").strip(), socket.gethostname()):
+        if extra:
+            names.add(extra.lower())
+    return frozenset(names)
+
+
+def _host_is_known(host_header: str, known: frozenset) -> bool:
+    """True for an IP literal or a recognised name. DNS rebinding needs a name the
+    attacker controls that resolves to this box, so an IP literal (the page was
+    loaded from this very address) can't be one."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit("//" + host_header).hostname or ""
+    except ValueError:
+        return False
+    host = host.rstrip(".").lower()
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return host in known or host.endswith(".localhost")
+
+
+def _register_browser_origin_guards(app):
+    """Browser-origin defences for the API (HH-07).
+
+    1. A mutating /api/v1 request the browser labels ``Sec-Fetch-Site: cross-site``
+       is refused, unless its Origin is on the explicit CORS allowlist. HA ingress and
+       the SPA are same-origin; machine clients don't send the header.
+    2. In open mode (DISABLE_AUTH) an uncredentialed /api request must name a known
+       Host, so a DNS-rebinding page can't read the API as the owner. Exempt: any
+       request with an Authorization header (the HA integration calling by container
+       hostname, API keys) and the HA ingress peer, whose Host is HA's own."""
+    from .auth import _request_from_ingress
+
+    known_hosts = _open_mode_hosts(app)
+    cors_origins = frozenset(app.config.get("CORS_ORIGINS") or ())
+
+    @app.before_request
+    def _refuse_cross_site_writes():
+        if request.method in _SAFE_METHODS or not request.path.startswith("/api/v1/"):
+            return None
+        if (request.headers.get("Sec-Fetch-Site") or "").strip().lower() != "cross-site":
+            return None
+        if (request.headers.get("Origin") or "") in cors_origins:
+            return None
+        return jsonify({"error": "cross-site requests can't change anything here: "
+                                 "open HomeHoard itself and try again",
+                        "requestId": request_id_var.get()}), 403
+
+    @app.before_request
+    def _check_open_mode_host():
+        if not app.config["DISABLE_AUTH"] or not request.path.startswith("/api/"):
+            return None
+        if request.headers.get("Authorization", "").strip() or _request_from_ingress():
+            return None
+        if _host_is_known(request.host or "", known_hosts):
+            return None
+        _LOGGER.warning("open mode: refused a request for unknown host %s",
+                        scrub(request.host or ""))
+        return jsonify({"error": "HomeHoard doesn't recognise the address this request "
+                                 "was sent to. Set public_url (HBOX_PUBLIC_URL) to the "
+                                 "address you open it at, or enable authentication.",
+                        "requestId": request_id_var.get()}), 421
 
 
 def _register_security_headers(app):

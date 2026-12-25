@@ -302,7 +302,9 @@ FIELDS: tuple[Field, ...] = (
           "authenticating proxy such as Home Assistant ingress.",
           ha_option="disable_auth"),
     Field("ALLOW_REGISTRATION", parse_bool, True,
-          "Allow anyone who can reach the app to create an account.",
+          "Allow anyone who can reach the app to create an account. Left at the "
+          "default, registration closes by itself once the first account exists "
+          "(invitations keep working); set it to true explicitly to keep it open.",
           # True standalone: /users/register has no first-user exception, so a
           # fresh install with auth on could never create its first account.
           # False as an add-on, matching config.yaml and the deleted shell line

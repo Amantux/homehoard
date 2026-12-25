@@ -659,6 +659,7 @@ _TABLES_WITHOUT_ITEMS = {
     "group_invitations": "credentials",
     "notifiers": "where a digest goes, and a digest never names a hidden item",
     "vault_unlocks": "which credentials are open",
+    "vault_attempts": "failed-guess counters, keyed by user or household id",
 }.keys()
 
 
@@ -1020,7 +1021,7 @@ def _write_rule_args(w):
 
 # Name a row that isn't a hidden item's, or isn't a row.
 _WRITE_ARGS_WITHOUT_HANDLES = {"bin_id", "location_id", "label_id", "notifier_id", "token_id",
-                               "kind", "session_id"}
+                               "kind", "session_id", "inv_id", "user_id"}
 # Open or not, these answer only for the bin's own attachment, never an item's.
 _WRITES_NEVER_ON_A_HIDDEN_ROW = {"/api/v1/bins/<bin_id>/attachments/<attachment_id>"}
 
@@ -1127,6 +1128,9 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /chat/stream
     PUT             /groups
     POST            /groups/invitations
+    DELETE          /groups/invitations/<inv_id>
+    DELETE          /groups/members/<user_id>
+    PUT             /groups/members/<user_id>/owner
     DELETE,PUT      /holdings/<holding_id>
     POST            /holdings/<holding_id>/move
     DELETE          /items/<item_id>
@@ -3003,18 +3007,18 @@ def test_first_passphrase_can_be_set_and_then_unlocks(auth_client, app):
 def test_changing_it_requires_the_current_one(auth_client):
     """Otherwise anyone with an open session could silently re-key the vault
     and lock the owner out of their own items."""
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first phrase"})
 
-    bare = auth_client.post("/api/v1/vault/passphrase", json={"phrase": "second"})
+    bare = auth_client.post("/api/v1/vault/passphrase", json={"phrase": "second phrase"})
     wrong = auth_client.post("/api/v1/vault/passphrase",
-                             json={"phrase": "second", "currentPhrase": "nope"})
+                             json={"phrase": "second phrase", "currentPhrase": "nope"})
     right = auth_client.post("/api/v1/vault/passphrase",
-                             json={"phrase": "second", "currentPhrase": "first"})
+                             json={"phrase": "second phrase", "currentPhrase": "first phrase"})
 
     assert bare.status_code == 403 and wrong.status_code == 403
     assert right.status_code == 200
     assert auth_client.post("/api/v1/vault/unlock",
-                            json={"phrase": "second"}).status_code == 200
+                            json={"phrase": "second phrase"}).status_code == 200
 
 
 def test_changing_the_passphrase_closes_every_open_unlock(auth_client, app):
@@ -3098,12 +3102,12 @@ def test_an_empty_passphrase_is_refused(auth_client):
 
 @pytest.mark.parametrize("phrase", [["x"], 5, {"a": 1}, True])
 def test_a_phrase_that_is_not_text_is_just_a_wrong_phrase(phrase, auth_client):
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first phrase"})
 
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": phrase}).status_code == 403
     assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": phrase}).status_code == 422
     assert auth_client.post("/api/v1/vault/passphrase", json={
-        "phrase": "second", "currentPhrase": phrase}).status_code == 403
+        "phrase": "second phrase", "currentPhrase": phrase}).status_code == 403
 
 
 def test_a_phrase_bcrypt_refuses_is_refused_not_a_crash(auth_client):
@@ -3134,7 +3138,7 @@ def test_status_tells_the_ui_whether_a_vault_exists_yet(auth_client):
     """The UI needs this to offer 'set a passphrase' rather than dead-ending on
     an unlock prompt that can never succeed."""
     before = auth_client.get("/api/v1/vault/status").get_json()
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "x y z"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "x y z w v"})
     after = auth_client.get("/api/v1/vault/status").get_json()
 
     assert before["configured"] is False and after["configured"] is True

@@ -15,8 +15,14 @@ def app(tmp_path):
         RATELIMIT_ENABLED = False
         PROXY_HOPS = 0
         WORKER_ENABLED = False  # tests drive job functions directly, no poller thread
+        # Set explicitly, so registration stays open past the first account (left
+        # at the default it closes itself: see test_registration_lifecycle.py).
+        ALLOW_REGISTRATION = True
 
     app = create_app(TestConfig)
+    # Model the add-on: honour HA ingress identity from 172.30.32.2 (outside the
+    # Supervisor it is ignored — see test_auth_hardening_minor.py).
+    app.config["INGRESS_TRUSTED"] = True
     yield app
     with app.app_context():
         db.session.remove()
@@ -53,6 +59,7 @@ def noauth_app(tmp_path):
         WORKER_ENABLED = False  # a live poller would outlive the drop_all below
 
     app = create_app(NoAuthConfig)
+    app.config["INGRESS_TRUSTED"] = True  # as for `app` above
     yield app
     with app.app_context():
         db.session.remove()
