@@ -3,7 +3,8 @@
 When running as a Home Assistant add-on, the Supervisor injects
 ``SUPERVISOR_TOKEN``. Posting to ``/discovery`` makes Home Assistant fire the
 HomeHoard integration's ``async_step_hassio`` config flow, so the companion HACS
-integration is offered for one-click setup ("New device found").
+integration is offered for one-click setup ("New device found"). When the MCP server needs no key, a second
+message offers it to Home Assistant's own Model Context Protocol integration.
 
 Safe to run outside HA — it no-ops when the token is absent.
 """
@@ -107,6 +108,82 @@ def build_payload(host: str) -> dict:
             "config": {"host": host, "port": PORT, "token": _integration_token()}}
 
 
+# The first Home Assistant release checked to accept an "mcp" discovery message.
+# Older ones may lack the step (or the integration) and would log an error at
+# every add-on start, so they keep the documented manual setup.
+MCP_DISCOVERY_MIN_HA = (2026, 11)
+
+
+def _ha_version() -> tuple[int, int] | None:
+    """(year, month) of the running Home Assistant Core, or None if unknown."""
+    req = urllib.request.Request(f"{SUPERVISOR_API}/core/info",
+                                 headers={"Authorization": f"Bearer {TOKEN}"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            version = str(json.loads(resp.read() or b"{}").get("data", {}).get("version") or "")
+        year, month = version.split(".")[:2]
+        return int(year), int(month)
+    except Exception as exc:  # noqa: BLE001 - best effort; caller skips the offer
+        print(f"HomeHoard: could not read the Home Assistant version ({type(exc).__name__}).")
+        return None
+
+
+def _mcp_probe() -> None:
+    """Raise unless the MCP sidecar is listening (it may have refused to start)."""
+    with socket.create_connection(("127.0.0.1", _SETTINGS.MCP_PORT), timeout=3):
+        return None
+
+
+def build_mcp_payload(host: str) -> dict | None:
+    """The message that offers our MCP server to Home Assistant's MCP client, or
+    None when it should not be offered. That client can only sign in with OAuth,
+    so a server that wants an API key would just produce a setup that fails."""
+    if not _SETTINGS.MCP_ENABLED:
+        return None
+    if _SETTINGS.mcp_key_required or _SETTINGS.MCP_EXPOSE_EXTERNAL or _SETTINGS.MCP_SERVER_TOKEN:
+        return None
+    return {"service": "mcp",
+            "config": {"url": f"http://{host}:{_SETTINGS.MCP_PORT}/sse"}}
+
+
+def _offer_mcp(host: str) -> None:
+    """Offer one-click MCP setup. Never raises: it is a convenience on top of
+    the integration's own discovery."""
+    message = build_mcp_payload(host)
+    if message is None:
+        return
+    version = _ha_version()
+    if version is None or version < MCP_DISCOVERY_MIN_HA:
+        print("HomeHoard: this Home Assistant has no one-click MCP setup; add the "
+              f"Model Context Protocol integration with {message['config']['url']}")
+        return
+    try:
+        _retry(_mcp_probe, "MCP readiness wait", attempts=5)
+        _register(message, "MCP discovery registration")
+        print("HomeHoard: offered the MCP server to Home Assistant.")
+    except Exception as exc:  # noqa: BLE001 - best effort, never block startup
+        print(f"HomeHoard: MCP not offered to Home Assistant (non-fatal): {exc}")
+
+
+def _register(message: dict, what: str) -> dict:
+    """POST one discovery message to the Supervisor, with retries."""
+    req = urllib.request.Request(
+        f"{SUPERVISOR_API}/discovery",
+        data=json.dumps(message).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+        },
+    )
+
+    def _post():
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read() or b"{}")
+
+    return _retry(_post, what)
+
+
 def _ready_probe() -> None:
     """Raise unless the local app answers /api/v1/ready with 2xx.
 
@@ -140,29 +217,17 @@ def main() -> int:
     message = build_payload(host)
     print(f"HomeHoard: advertising host {host!r} (source: {source}), "
           f"token {'set' if message['config']['token'] else 'absent'}.")
-    payload = json.dumps(message).encode()
-
-    req = urllib.request.Request(
-        f"{SUPERVISOR_API}/discovery",
-        data=payload,
-        method="POST",
-        headers={
-            "Authorization": f"Bearer {TOKEN}",
-            "Content-Type": "application/json",
-        },
-    )
-
-    def _post():
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read() or b"{}")
 
     try:
-        body = _retry(_post, "discovery registration")
+        body = _register(message, "discovery registration")
         print("HomeHoard discovery registered:", body.get("data", {}).get("uuid"))
-        return 0
     except Exception as exc:  # noqa: BLE001 - best effort, never block startup
         print(f"Discovery registration failed (non-fatal): {exc}")
         return 0
+    if source != "supervisor":
+        return 0  # the MCP URL needs the name HA Core resolves
+    _offer_mcp(host)
+    return 0
 
 
 if __name__ == "__main__":
