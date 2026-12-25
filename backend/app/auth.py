@@ -187,6 +187,12 @@ def _group_race_probe():
     households from being created. No-op in production."""
 
 
+def _owner_race_probe():
+    """Test seam only, like _group_race_probe: called in _ingress_user between
+    the owner count and the insert, inside _group_bootstrap_lock(). No-op in
+    production."""
+
+
 def _resolve_bootstrap_group() -> Group:
     """The household a synthetic/service account (the shared local user, or an
     anonymous ingress/HA account) should join. Joining "the earliest-created
@@ -331,35 +337,40 @@ def _ingress_user():
                 db.session.rollback()
         return user
 
+    # The lock spans the owner count AND the insert's commit: two HA users'
+    # first-ever requests on different workers would otherwise both count zero
+    # owners and both become owner.
+    password_hash = hash_password(secrets.token_urlsafe(32))  # slow: outside the lock
     with _group_bootstrap_lock():
         group = _resolve_bootstrap_group()
-    # Count owners among REAL HA users only, so a legacy synthetic local user
-    # (ha_user_id NULL, is_owner True) doesn't lock the first real HA user out.
-    has_owner = db.session.query(User).filter(
-        User.group_id == group.id,
-        User.is_owner.is_(True),
-        User.ha_user_id.isnot(None),
-    ).count() > 0
-    user = User(name=real_name or "Home Assistant user",
-                email=f"ha:{ha_id}",
-                # Random, discarded — this account authenticates only via the
-                # trusted ingress header, never via /users/login.
-                password_hash=hash_password(secrets.token_urlsafe(32)),
-                is_owner=not has_owner, ha_user_id=ha_id, group_id=group.id)
-    db.session.add(user)
-    # Race-safe: parallel first-load requests from one HA user can collide on the
-    # ha_user_id/email unique index — let one win, re-read for the rest.
-    try:
-        db.session.commit()
-        return user
-    except IntegrityError:
-        db.session.rollback()
-        return db.session.query(User).filter_by(ha_user_id=ha_id).first()
-    except BackupInProgress:
-        # A brand-new HA user's first load during a backup (seconds long) can't
-        # be provisioned read-only: roll back and let the curated 503 answer.
-        db.session.rollback()
-        raise
+        # Count owners among REAL HA users only, so a legacy synthetic local user
+        # (ha_user_id NULL, is_owner True) doesn't lock the first real HA user out.
+        has_owner = db.session.query(User).filter(
+            User.group_id == group.id,
+            User.is_owner.is_(True),
+            User.ha_user_id.isnot(None),
+        ).count() > 0
+        _owner_race_probe()
+        user = User(name=real_name or "Home Assistant user",
+                    email=f"ha:{ha_id}",
+                    # Random, discarded — this account authenticates only via the
+                    # trusted ingress header, never via /users/login.
+                    password_hash=password_hash,
+                    is_owner=not has_owner, ha_user_id=ha_id, group_id=group.id)
+        db.session.add(user)
+        # Race-safe: parallel first-load requests from one HA user can collide on the
+        # ha_user_id/email unique index — let one win, re-read for the rest.
+        try:
+            db.session.commit()
+            return user
+        except IntegrityError:
+            db.session.rollback()
+            return db.session.query(User).filter_by(ha_user_id=ha_id).first()
+        except BackupInProgress:
+            # A brand-new HA user's first load during a backup (seconds long) can't
+            # be provisioned read-only: roll back and let the curated 503 answer.
+            db.session.rollback()
+            raise
 
 
 def load_current_user():
