@@ -1,5 +1,98 @@
 # Changelog
 
+## Unreleased
+
+Security release: fixes from a full security audit. A few defaults change;
+those are marked **Changed**.
+
+**Changed — check these before updating**
+
+- **Standalone and Docker installs with sign-in on: the MCP server now needs an
+  API key.** Mint one in the app (API tokens, scope MCP) and give it to your MCP
+  clients. Set `HBOX_MCP_KEY_REQUIRED=false` to go back to keyless MCP; a server
+  listening beyond localhost then refuses to start unless
+  `HBOX_MCP_SERVER_TOKEN` is set. Add-on users keep what their
+  `mcp_require_key` option says.
+- **Add-on: publishing MCP port 7766 without protection now stops the MCP
+  server** instead of opening your inventory to the network. Clear the port
+  mapping, or turn on `mcp_expose_external` (or `mcp_require_key`) and mint an
+  MCP key.
+- **Add-on with `disable_auth` on: only Home Assistant itself gets in without a
+  key.** Other add-ons and devices reaching the port directly are refused. The
+  HomeHoard panel, the built-in MCP server and the discovered integration work
+  as before; an integration entry you typed in by hand without a token now
+  needs one.
+- **Standalone with sign-in off: HomeHoard only answers requests addressed to
+  localhost, an IP address, or the host in `public_url`.** If you open it by a
+  name such as `http://nas.local:7745`, set `HBOX_PUBLIC_URL` to that address
+  or turn sign-in on.
+- **Standalone: sign-up closes by itself once the first account exists**,
+  unless you set `HBOX_ALLOW_REGISTRATION=true` yourself. Invitations keep
+  working. Register your own account right after the first start.
+- **Assistant chats are private to the person who started them.** Chats from
+  before this update have no recorded author, so only household owners still
+  see them.
+- **Changing the AI server address needs that server's key in the same save.**
+  A saved key is only ever sent to the server it was set for, and a background
+  job pointed at its own server no longer borrows the chat key.
+- **Signing out ends every session for your account**, sessions can be renewed
+  for at most 30 days, and changing your sign-in email asks for your password.
+- **Passwords and vault passphrases longer than 72 bytes are refused** rather
+  than silently cut short, and a new vault passphrase needs at least 8
+  characters. Existing ones keep working.
+- **The add-on no longer asks for access to `/share`.** HomeHoard never used it.
+
+**Fixed**
+
+- An MCP request carrying two `Authorization` headers is refused. Another
+  household's API key could previously act as the main household this way.
+- The assistant can no longer merge items on its own: it shows a Merge button
+  and nothing changes until you press it, with Undo afterwards. Over MCP, a
+  merge previews first, needs a one-time confirmation, and can be undone with
+  the new `undo_merge` tool.
+- Merging a vault-hidden item into a visible one is refused, and while the
+  vault is unlocked the assistant will not copy hidden details onto visible
+  items.
+- Very large images (over 40 megapixels) no longer exhaust the add-on's memory;
+  they are stored without a thumbnail.
+- With sign-in off, other websites can no longer make changes through your
+  browser.
+- Deleting an item or bin also deletes its uploaded files. A new owner-only
+  action (`POST /actions/sweep-orphan-files`) clears files left by earlier
+  deletes.
+- Too many wrong vault passphrases lock unlocking for a growing time, and the
+  count survives restarts. The household-wide lock is capped at 15 minutes.
+- Two people checking out the same item, or moving the same stock, at the same
+  moment can no longer both succeed. Two Home Assistant users opening HomeHoard
+  for the first time together can no longer both become owner.
+- The add-on's program files can no longer be modified by the app's own
+  unprivileged user.
+- Home Assistant re-discovery only follows the add-on it was set up with, and
+  only to an address that answers. Shared PostgreSQL setup only talks to the
+  Shared PostgreSQL add-on.
+- Notifier addresses are checked more strictly, and testing a notifier says
+  plainly when nothing can send.
+- The SQLite-to-Postgres migration, MCP tool errors and database error logs no
+  longer reveal connection details, internal addresses or row contents.
+- A file can no longer be retyped as a video to be played inline; videos with
+  non-Latin file names play correctly.
+- Negative prices are refused, CSV import follows the same limits as the app,
+  control characters in attachment titles are removed, and chat messages are
+  limited to 4,000 characters.
+- The Lovelace card escapes every value it shows.
+
+**New**
+
+- Household owners can list and revoke invitations, remove a member (their API
+  keys and vault access go with them), and grant or remove owner status. API
+  only for now. Invitations are limited to 50 uses and 30 days.
+
+**Maintenance**
+
+- The image installs hash-locked Python dependencies and releases carry build
+  provenance. CI scanners are pinned and no longer skip silently. Publishing a
+  release can be gated behind an owner approval (`docs/release-gate.md`).
+
 ## 1.1.64
 
 - Maintenance release.
