@@ -102,7 +102,7 @@ class HomeHoardCard extends HTMLElement {
       });
       return res?.response?.speech || "Done.";
     } catch (err) {
-      return "Error: " + (err?.message || err?.error || "the action did not work. Try again.");
+      return "Error: " + (err?.message || err?.error || "The action did not work. Try again.");
     }
   }
 

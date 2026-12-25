@@ -316,7 +316,7 @@ function printSheet() {
   </template>
   <div v-else class="card no-print">
     <EmptyState icon="🖨️" title="No printable QR codes"
-      hint="First create a HomeHoard QR code for an item, bin or location. You cannot print the codes that you linked yourself." />
+      hint="First create a HomeHoard QR code for an item, bin or location. Codes that you linked yourself are not on this sheet, because they are already printed." />
   </div>
 </template>
 
