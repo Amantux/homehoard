@@ -113,6 +113,7 @@ const nav = [
         </router-link>
         <div class="section-label">Utilities</div>
         <a href="#" class="nav-link" @click.prevent="showScanner = true"><span class="ico">📷</span> Scan QR</a>
+        <router-link to="/stocktakes" class="nav-link"><span class="ico">📋</span> Stocktake</router-link>
         <router-link to="/home-assistant" class="nav-link"><span class="ico">🔌</span> Home Assistant</router-link>
         <router-link to="/tools" class="nav-link"><span class="ico">🛠️</span> Tools</router-link>
         <router-link to="/review" class="nav-link"><span class="ico">🗂️</span> Review</router-link>
