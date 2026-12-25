@@ -16,4 +16,4 @@ pytest-homeassistant-custom-component==0.13.375
 # fixture patches, so EVERY integration test errors in setup before it runs.
 # HA 2026.10.4 ships this version in its own package_constraints.txt; pin it
 # until the harness release for a newer HA moves.
-habluetooth==7.1.2
+habluetooth==10.0.1
