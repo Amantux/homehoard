@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.65
 
 Security release: fixes from a full security audit. A few defaults change;
 those are marked **Changed**.
