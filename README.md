@@ -70,9 +70,13 @@ Three steps:
    `POST /users/register`). With the bundled `docker-compose.yml`, sign-up is open only until the
    first account exists and then closes by itself, so register right after the
    first start (set `HBOX_ALLOW_REGISTRATION=true` in your `.env` to keep it
-   open). Running behind the Home Assistant add-on, or with
+   open). The first account becomes the owner, so it needs a one-time **setup
+   code**: HomeHoard prints it in the container log at startup while no account
+   exists (`docker compose logs homehoard | grep "setup code"`) and keeps it in
+   `.setup_code` in the data directory (`/data/.setup_code` in the container);
+   it is deleted once used (API: send it as `setupCode`). Running behind the Home Assistant add-on, or with
    `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
-   this step is done for you.
+   this step is done for you (and there is no setup code).
 2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
    the **Items** page (API: `POST /items`).
 3. **Open the inventory report** — **Report** under Utilities in the sidebar: a
@@ -609,6 +613,9 @@ pip install -r requirements.txt
 python seed.py          # optional demo data
 python run.py           # serves http://localhost:7745
 ```
+
+With sign-in on, registering the first account asks for a setup code: it is
+logged when you first try, and saved in `<HBOX_DATA_DIR>/.setup_code`.
 
 **Dependencies:** `backend/requirements.txt` is the human-edited input (and what
 Dependabot bumps); the image installs the hash-locked `backend/requirements.lock`.
