@@ -49,7 +49,8 @@ def downgrade() -> None:
         is_sqlite = op.get_bind().dialect.name == "sqlite"
         if is_sqlite:
             with op.get_context().autocommit_block():
-                op.execute(f'DROP TABLE IF EXISTS "_alembic_tmp_{table}"')
+                op.execute("DROP TABLE IF EXISTS " + op.get_bind().dialect
+                           .identifier_preparer.quote_identifier(f"_alembic_tmp_{table}"))
                 op.execute("PRAGMA foreign_keys=OFF")
         try:
             with op.batch_alter_table(table) as batch:

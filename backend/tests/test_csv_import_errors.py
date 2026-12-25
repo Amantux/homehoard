@@ -56,3 +56,37 @@ def test_valid_csv_still_imports(auth_client):
     r = _upload(auth_client, b"HB.name\nHammer\n")
     assert r.status_code == 201
     assert _count(auth_client) == 1
+
+
+# --- HH-24: CSV import follows the API's rules --------------------------------
+def _csv(c, text):
+    return _upload(c, text.encode())
+
+
+def test_csv_hidden_refused_without_vault_passphrase(auth_client):
+    r = _csv(auth_client, "HB.name,HB.hidden\nSecret,true\n")
+    assert r.status_code == 422, r.get_data(as_text=True)
+    assert "passphrase" in r.get_json()["error"]
+    assert _count(auth_client) == 0  # nothing imported
+
+
+def test_csv_negative_price_refused(auth_client):
+    r = _csv(auth_client, "HB.name,HB.purchase_price\nDrill,-5\n")
+    assert r.status_code == 422
+    assert _count(auth_client) == 0
+
+
+def test_csv_long_cells_are_capped_to_the_column(auth_client, app):
+    from app.extensions import db
+    from app.models import Item
+    r = _csv(auth_client, f"HB.name,HB.manufacturer,HB.import_ref\n{'n' * 400},{'m' * 400},{'r' * 400}\n")
+    assert r.status_code == 201, r.get_data(as_text=True)
+    with app.app_context():
+        it = db.session.query(Item).one()
+        assert (len(it.name), len(it.manufacturer), len(it.import_ref)) == (255, 255, 100)
+
+
+def test_csv_hidden_allowed_once_a_vault_passphrase_exists(auth_client):
+    assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": "correct horse"}
+                            ).status_code in (200, 201, 204)
+    assert _csv(auth_client, "HB.name,HB.hidden\nSecret,true\n").status_code == 201

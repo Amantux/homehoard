@@ -82,7 +82,9 @@ def create_app(config_object=Config):
     app.config["SQLALCHEMY_DATABASE_URI"] = settings.sqlalchemy_uri
     # pool_pre_ping recycles connections a remote Postgres dropped (idle timeout,
     # restart). Harmless for SQLite. Enables the optional Postgres backend.
-    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True,
+                                                # a failed statement must not log row values
+                                                "hide_parameters": True}
     # Stays a CALLABLE that creates the directory: three call sites invoke it as
     # `app.config["attachments_dir"]()`, and settings resolution is deliberately
     # side-effect free, so the mkdir lives here.

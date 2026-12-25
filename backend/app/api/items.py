@@ -17,7 +17,7 @@ from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
 from .lookup import location_path_str
-from ..services import money
+from ..services import money, thumbnails
 from ..services import vault
 
 bp = Blueprint("items", __name__)
@@ -132,6 +132,8 @@ def _validate_money(data: dict) -> None:
             continue
         if not finite:
             abort(422, description=f"{key} must be a finite number")
+        if money.is_negative(value):
+            abort(422, description=f"{key} must not be negative")
 
 
 def _validate_quantity(data: dict) -> None:
@@ -497,14 +499,14 @@ def undo_merge():
         abort(422, description="not an undo-merge payload")
 
     keep = db.session.get(Item, str(data["keepId"]))
-    if keep is None or (keep.group_id == current_group().id and not vault.readable(keep)):
+    if (keep is None or keep.group_id != current_group().id
+            or not vault.readable(keep)):
         # The keeper itself is gone — the moved rows went with it (delete-orphan),
-        # so there is nothing left to move back. Distinct from cross-group below.
-        # A hidden keeper answers the same: "this exists but is hidden" is the leak.
+        # so there is nothing left to move back. Another household's id, a hidden
+        # keeper and a missing one all answer identically: a different status would
+        # say which ids exist.
         return jsonify({"error": "the item this was merged into no longer "
-                                 "exists — nothing to undo"}), 409
-    if keep.group_id != current_group().id:
-        abort(404)
+                                 "exists — nothing to undo"}), 404
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
@@ -702,8 +704,16 @@ def delete_item(item_id):
         for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
             if vault.about_hidden(s, {item.id}):
                 db.session.delete(s)
-    db.session.delete(item)
+    # The files go with the item, but only once the delete has held (as in
+    # vault.destroy_hidden); a Document outlives its attachment, so it goes too.
+    docs = thumbnails.documents_of(item)
+    paths = [d.path for d in docs]
+    with db.session.no_autoflush:
+        for d in docs:
+            db.session.delete(d)
+        db.session.delete(item)
     db.session.commit()
+    thumbnails.unlink_files(paths)
     return "", 204
 
 

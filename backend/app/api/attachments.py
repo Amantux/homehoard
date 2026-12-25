@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 
 from flask import Blueprint, abort, current_app, jsonify, request, send_file
@@ -20,6 +21,7 @@ bp = Blueprint("attachments", __name__)
 # not a free-form label.
 ATTACHMENT_TYPES = ("attachment", "manual", "warranty", "wifi", "photo", "receipt", "video")
 TITLE_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _clean_type(value: object) -> str:
@@ -29,11 +31,23 @@ def _clean_type(value: object) -> str:
     return value
 
 
+def _retype(att, value: object) -> str:
+    """The new type for an attachment edited through the generic PUT. "video" is
+    what lets a file be played inline, and only the video routes vet that, so the
+    generic edit can neither make a file a video nor turn a video into something else."""
+    new = _clean_type(value)
+    if new != att.type and "video" in (new, att.type):
+        abort_fields({"type": "A video can't be changed to or from another type"},
+                     "Invalid attachment type")
+    return new
+
+
 def _clean_title(value: object) -> str:
     if not isinstance(value, str) or len(value) > TITLE_MAX:
         abort_fields({"title": f"Title must be text of at most {TITLE_MAX} characters"},
                      "Invalid attachment title")
-    return value
+    # CR/LF and other control characters made the file undownloadable (500).
+    return _CONTROL.sub("", value)
 
 
 def _fit(name):
@@ -111,7 +125,7 @@ def update(item_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = _clean_type(data["type"])
+        att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
     if data.get("primary"):
@@ -197,7 +211,7 @@ def bin_update(bin_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = _clean_type(data["type"])
+        att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
     if data.get("primary"):
@@ -353,7 +367,7 @@ def stream_video(attachment_id):
     att = _get_video(attachment_id)
     if not att.document:
         abort(404)  # a link has nothing to stream
-    mime = videos.video_mime(att.document.title) or videos.video_mime(att.document.path)
+    mime = videos.video_mime(att.document.path)  # the stored extension, never the editable title
     if not mime or not os.path.isfile(att.document.path):
         abort(404)
     return send_file(att.document.path, mimetype=mime, conditional=True)
