@@ -1,4 +1,5 @@
-"""HH-24: seed.py prints a random demo password rather than creating a fixed login."""
+"""HH-24: seed.py creates a random demo password, kept in a private file, not printed."""
+import os
 import importlib
 import re
 import sys
@@ -17,11 +18,14 @@ def _run_seed(monkeypatch, tmp_path, capsys):
     return capsys.readouterr().out
 
 
-def test_seed_prints_a_random_password_and_it_works(monkeypatch, tmp_path, capsys):
+def test_seed_writes_a_random_password_to_a_private_file_and_it_works(monkeypatch, tmp_path, capsys):
     out = _run_seed(monkeypatch, tmp_path, capsys)
-    m = re.search(r"demo@homehoard\.local / (\S+)\)", out)
-    assert m, out
-    assert m.group(1) != "demodemo" and len(m.group(1)) >= 12
+    path = tmp_path / ".demo_password"
+    password = path.read_text().strip()
+    assert password != "demodemo" and len(password) >= 12
+    assert password not in out, out  # never printed
+    assert os.stat(path).st_mode & 0o777 == 0o600
+    m = re.match(r"(.+)", password)
     from app import create_app
     from app.config import Config
 
