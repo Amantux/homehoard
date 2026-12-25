@@ -19,8 +19,10 @@ the Shared PostgreSQL add-on is app-neutral and creates one database + role per 
 """
 import json
 import os
+import re
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 DSN_FILENAME = ".database_url"
 API_PORT = 8087
@@ -30,6 +32,12 @@ APP_NAME = "homehoard"
 # SQLite rather than persist something we can't load.
 DSN_PREFIX = "postgresql+psycopg://"
 _SUPERVISOR_TIMEOUT = 5
+# The Shared PostgreSQL add-on, by EXACT slug: installed from its repository the
+# Supervisor prefixes an 8-hex repository hash; installed locally it is
+# `local_`-prefixed. A substring match on "postgres" would hand the provisioning
+# bearer token to any add-on a user installs with that word in its name.
+_SHARED_POSTGRES_SLUG_RE = re.compile(r"^(?:[0-9a-f]{8}|local)_shared_postgres$|^shared_postgres$")
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,251}[A-Za-z0-9])?$")
 
 
 def _log(message: str) -> None:
@@ -70,10 +78,48 @@ def _discovery_config():
     return None
 
 
+def _is_shared_postgres_slug(slug) -> bool:
+    return isinstance(slug, str) and bool(_SHARED_POSTGRES_SLUG_RE.match(slug))
+
+
+def _shared_postgres_hosts() -> list:
+    """Hostnames of the Shared PostgreSQL add-on(s), taken from the Supervisor's
+    own add-on info (never from a discovery message)."""
+    hosts = []
+    for addon in _supervisor_addons():
+        slug = addon.get("slug", "") if isinstance(addon, dict) else ""
+        if not _is_shared_postgres_slug(slug):
+            continue
+        info = _supervisor_get(f"/addons/{slug}/info") or {}
+        host = str(info.get("hostname") or addon.get("hostname") or slug.replace("_", "-"))
+        if _HOSTNAME_RE.match(host) and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def _discovered_url_is_trusted(url, hosts) -> bool:
+    """A discovery-supplied provision URL is only usable if it is plain http, has
+    no credentials, and points at a host the Supervisor itself reports for the
+    Shared PostgreSQL add-on. Anything else would receive our bearer token."""
+    try:
+        parts = urlsplit(str(url))
+        _ = parts.port  # raises ValueError on a malformed port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "http"
+        and parts.username is None
+        and parts.password is None
+        and (parts.hostname or "").lower() in {h.lower() for h in hosts}
+    )
+
+
 def _candidate_provision_urls(cfg):
     """Provisioning-API URLs to try, most-specific first: the discovered
-    provision_url, then hostnames from the Supervisor add-on list, then fixed
-    internal-DNS fallbacks."""
+    provision_url (only if it passes ``_discovered_url_is_trusted``), then one
+    per Shared PostgreSQL add-on host reported by the Supervisor. Every URL is
+    ``http://`` with a Supervisor-reported host."""
+    hosts = _shared_postgres_hosts()
     urls, seen = [], set()
 
     def add(url):
@@ -82,16 +128,12 @@ def _candidate_provision_urls(cfg):
             urls.append(url)
 
     if cfg and cfg.get("provision_url"):
-        add(cfg["provision_url"])
-    for addon in _supervisor_addons():
-        slug, name = str(addon.get("slug", "")), str(addon.get("name", ""))
-        if "postgres" not in f"{name} {slug}".lower():
-            continue
-        info = _supervisor_get(f"/addons/{slug}/info") or {}
-        host = info.get("hostname") or addon.get("hostname")
-        if host:
-            add(f"http://{host}:{API_PORT}/provision")
-    for host in ("local-shared-postgres", "local-shared_postgres", "shared-postgres"):
+        if _discovered_url_is_trusted(cfg["provision_url"], hosts):
+            add(cfg["provision_url"])
+        else:
+            _log("ignoring discovered provision_url: not http:// to a Supervisor-reported "
+                 "Shared PostgreSQL host")
+    for host in hosts:
         add(f"http://{host}:{API_PORT}/provision")
     return urls
 
@@ -110,6 +152,10 @@ def _existing_sqlite_has_data() -> bool:
 
 
 def _provision(url: str, token: str):
+    # Defence in depth at the point of use: the bearer token only ever goes out
+    # over plain http:// to the add-on network; any other scheme is rejected.
+    if urlsplit(url).scheme != "http":
+        raise ValueError("provision URL must use http://")
     payload = json.dumps({"app": APP_NAME}).encode()
     req = urllib.request.Request(
         url, data=payload, method="POST",
@@ -169,10 +215,10 @@ def main() -> int:
              "Staying on SQLite")
         return 0
 
-    # Candidates are ordered most-trusted first (discovery message, then
-    # Supervisor-/addons-identified hosts, then fixed add-on DNS names). HA
-    # add-ons share a semi-trusted internal network; the DSN-scheme check below
-    # is the backstop against a bad/foreign response being persisted.
+    # Candidates are http:// URLs on hosts the Supervisor reported for the exact
+    # Shared PostgreSQL slug. HA add-ons share a semi-trusted internal network;
+    # the DSN-scheme check below is the backstop against a bad/foreign response
+    # being persisted.
     for url in _candidate_provision_urls(cfg):
         try:
             dsn = _provision(url, token)

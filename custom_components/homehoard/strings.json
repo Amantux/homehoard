@@ -21,7 +21,9 @@
     },
     "abort": {
       "already_configured": "HomeHoard is already configured.",
-      "cannot_connect": "Could not reach HomeHoard. Start it and try again from Settings → Devices & Services."
+      "cannot_connect": "Could not reach HomeHoard. Start it and try again from Settings → Devices & Services.",
+      "addon_mismatch": "Ignored a HomeHoard announcement from a different add-on than the one this entry was set up with.",
+      "host_changed": "The HomeHoard add-on announced a different address. Remove and re-add the integration to change it."
     }
   },
   "options": {
