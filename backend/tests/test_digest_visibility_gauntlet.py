@@ -32,6 +32,7 @@ TRAPS = {
     "restock": (["Secret Refill"], "AA Batteries"),
     "warrantyExpiringSoon": (["Hidden Warranty Widget"], "Visible Warranty Widget"),
     "maintenanceOverdue": (["Hidden Boiler", "Secret Service Call"], "Visible Service Call"),
+    "expiringSoon": (["Vault Truffle Oil"], "Visible Pantry Milk"),
 }
 
 
@@ -59,6 +60,9 @@ def _plant(app, gid):
         for hidden, name in ((True, "Hidden Warranty Widget"),
                              (False, "Visible Warranty Widget")):
             add(name, hidden, warranty_expires=_midnight(TODAY + timedelta(days=10)))
+        for hidden, name in ((True, "Vault Truffle Oil"),
+                             (False, "Visible Pantry Milk")):
+            add(name, hidden, expires_on=_midnight(TODAY + timedelta(days=5)))
         boiler = add("Hidden Boiler", True)
         furnace = add("Visible Furnace", False)
         db.session.flush()
@@ -126,7 +130,8 @@ def test_surfaces_built_on_the_digest_never_name_a_hidden_item(app, auth_client,
     for label, blob in (("ha summary", summary), ("attention report", attention)):
         _assert_no_trap(label, blob)
         for twin in ("Visible Garden Hose", "Visible Hedge Trimmer", "AA Batteries",
-                     "Visible Warranty Widget", "Visible Service Call"):
+                     "Visible Warranty Widget", "Visible Service Call",
+                     "Visible Pantry Milk"):
             assert twin in blob, f"{label} lost its visible twin {twin!r}"
 
 
