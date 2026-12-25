@@ -199,7 +199,7 @@ def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
     """What the classification of the remaining owner_required routes rests on: tokens, the
     household's name and invitations, its passphrase and reset, and background jobs."""
     item = auth_client.post("/api/v1/items", json={"name": "Operator's Secret"}).get_json()
-    assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": "theirs"}).status_code == 200
+    assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": "theirs too"}).status_code == 200
     assert auth_client.patch(f"/api/v1/items/{item['id']}", json={"hidden": True}).status_code == 200
     key = auth_client.post("/api/v1/tokens", json={"name": "key"}).get_json()
     stranger = _register(app, "s@s.com")
@@ -218,11 +218,11 @@ def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
         users = {u.email: u.group_id for u in db.session.query(User)}
     assert users["j@j.com"] == users["s@s.com"] != users["t@t.com"]
 
-    assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine"}).status_code == 200
+    assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine only"}).status_code == 200
     assert stranger.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 0}).get_json()["destroyed"] == 0
     with app.app_context():
         assert db.session.get(Item, item["id"]) is not None, "a reset destroyed another household's"
-    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "theirs"}).status_code == 200
+    assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "theirs too"}).status_code == 200
 
     assert stranger.post("/api/v1/jobs/categorize", json={}).status_code == 202
     assert [j["kind"] for j in stranger.get("/api/v1/jobs").get_json()["items"]] == ["categorize"]

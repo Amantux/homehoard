@@ -97,6 +97,45 @@ def test_check_in_when_not_out_is_an_error(auth_client, app, gid):
             "not checked out"
 
 
+def _committed_elsewhere(monkeypatch, sql):
+    """Let another request commit `sql` between the tool finding the item and acting
+    on it: the tool's own copy is then stale, and only the lock's re-read sees it."""
+    from sqlalchemy import text
+
+    from app.services.ai import agent
+
+    real = agent._find_item
+
+    def find_then_race(gid, ref):
+        it = real(gid, ref)
+        it.checked_out  # loaded into the tool's session before the other write
+        with db.engine.begin() as other:
+            other.execute(text(sql), {"id": it.id})
+        return it
+    monkeypatch.setattr(agent, "_find_item", find_then_race)
+
+
+def test_check_out_takes_the_item_lock_and_rereads(auth_client, app, gid, monkeypatch):
+    _item(auth_client, "Ladder")
+    _committed_elsewhere(monkeypatch, "UPDATE items SET checked_out = 1, "
+                                      "checked_out_to = 'Sam' WHERE id = :id")
+    with app.app_context():
+        out = _tool(gid, "check_out_item", name_or_id="Ladder")
+        db.session.commit()
+    assert out["error"] == "already checked out" and out["checkedOutTo"] == "Sam"
+
+
+def test_check_in_takes_the_item_lock_and_rereads(auth_client, app, gid, monkeypatch):
+    item = _item(auth_client, "Ladder")
+    assert auth_client.post(f"/api/v1/items/{item['id']}/checkout",
+                            json={"person": "Sam"}).status_code == 200
+    _committed_elsewhere(monkeypatch, "UPDATE items SET checked_out = 0 WHERE id = :id")
+    with app.app_context():
+        out = _tool(gid, "check_in_item", name_or_id="Ladder")
+        db.session.commit()
+    assert out == {"id": item["id"], "error": "not checked out"}
+
+
 def test_list_checkouts_hides_vaulted_items(auth_client, app, gid):
     secret = _item(auth_client, "Secret camera")
     with app.app_context():
@@ -110,7 +149,9 @@ def test_list_checkouts_hides_vaulted_items(auth_client, app, gid):
 
 # ---- merge -----------------------------------------------------------------
 
-def test_merge_by_id_sums_quantities_and_deletes_source(auth_client, app, gid):
+def test_merge_by_id_previews_and_leaves_both(auth_client, app, gid):
+    """The chat tool never merges (HH-04): even confirm=True only previews; the user's
+    button runs the REST merge (tests/test_agent_merge_confirm.py)."""
     loc = auth_client.post("/api/v1/locations", json={"name": "Garage"}).get_json()
     keep = _item(auth_client, "AA batteries", quantity=6)
     dupe = _item(auth_client, "AA batteries", quantity=4, locationId=loc["id"])
@@ -121,11 +162,9 @@ def test_merge_by_id_sums_quantities_and_deletes_source(auth_client, app, gid):
                     confirm=True)
         db.session.commit()
 
-    assert out["ok"] is True and out["kept"] == "AA batteries"
-    got = auth_client.get(f"/api/v1/items/{keep['id']}").get_json()
-    assert got["quantity"] == 10, "quantities did not sum"
-    assert got["placementCount"] == 2, "the source's placement was lost"
-    assert auth_client.get(f"/api/v1/items/{dupe['id']}").status_code == 404
+    assert out["needsConfirmation"] is True and out["willCombine"]["quantities"] == "6 + 4"
+    assert auth_client.get(f"/api/v1/items/{keep['id']}").get_json()["quantity"] == 6
+    assert auth_client.get(f"/api/v1/items/{dupe['id']}").status_code == 200
 
 
 def test_merge_refuses_ambiguous_name_and_changes_nothing(auth_client, app, gid):

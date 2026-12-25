@@ -30,8 +30,10 @@ jobs:
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.lock
+          pip install "pytest==9.2.0"
       - name: Run pytest
         working-directory: backend
         run: pytest -q
@@ -47,8 +49,10 @@ jobs:
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.lock
+          pip install "pytest==9.2.0"
       - name: Settings + precedence tests
         working-directory: backend
         run: pytest tests/test_config_contract.py -q
@@ -141,7 +145,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate config.yaml / manifest.json / repository.yaml
         run: |
-          pip install pyyaml
+          pip install "pyyaml==6.0.5"
           python3 - <<'PY'
           import json, yaml, sys
           cfg = yaml.safe_load(open("homehoard/config.yaml"))
@@ -383,7 +387,28 @@ jobs:
           test -n "$servers"           # something must be running
           test "$servers" = "1000"     # sort -u collapses to exactly one value
           # MCP server must be listening on 7766 inside the container.
-          docker exec hh-ci python3 -c "import socket;s=socket.socket();s.settimeout(3);s.connect(('127.0.0.1',7766));print('mcp listening')"
+          # The sidecar starts after gunicorn, so /ready can answer first: retry
+          # for up to 30s instead of probing once.
+          docker exec hh-ci python3 -c "
+          import socket, sys, time
+          for _ in range(30):
+              try:
+                  socket.create_connection(('127.0.0.1', 7766), timeout=3).close()
+                  print('mcp listening'); sys.exit(0)
+              except OSError:
+                  time.sleep(1)
+          sys.exit('mcp never listened on 7766')"
+      - name: /app is read-only to the app user (root-run code cannot be rewritten)
+        run: |
+          set -euo pipefail
+          # HH-06: backup_hook.py runs as root from the Supervisor and the
+          # entrypoint runs as root at every start. If uid 1000 could write
+          # either, code execution in the server would become container root.
+          docker exec hh-ci gosu app sh -c '
+            for f in /app/backend/backup_hook.py /app/docker-entrypoint.sh /app/backend /app; do
+              if [ -w "$f" ]; then echo "::error::$f is writable by the app user"; exit 1; fi
+            done
+            echo "/app is not writable by the app user"'
       - name: Upgrade path (pre-upgrade snapshot, alembic at head, data intact)
         run: |
           set -euo pipefail
@@ -533,7 +558,7 @@ jobs:
         # test jobs" change cannot silently poison the backend interpreter.
         run: |
           python -m venv .venv-ha
-          .venv-ha/bin/python -m pip install --upgrade pip
+          .venv-ha/bin/python -m pip install "pip==26.2.1"
           .venv-ha/bin/python -m pip install -r custom_components/homehoard/tests/${{ matrix.requirements }}
       - name: Check minimum leg runs the declared minimum HA
         # requirements_test_min.txt is excluded from Dependabot; this catches it
@@ -587,8 +612,10 @@ jobs:
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.lock
+          pip install "pytest==9.2.0"
       - name: Create second database
         run: python -c "import psycopg; psycopg.connect('postgresql://homehoard:homehoard@localhost:5432/homehoard', autocommit=True).execute('CREATE DATABASE hh_roundtrip')"
       - name: Run Postgres boot-migrate tests
@@ -720,7 +747,9 @@ jobs:
   merge-manifest:
     permissions:
       contents: read
-      packages: write   # pushes the multi-arch manifest to GHCR
+      packages: write       # pushes the multi-arch manifest to GHCR
+      id-token: write       # keyless signing identity for the provenance attestation
+      attestations: write   # stores the attestation
     name: Merge multi-arch manifest
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -744,6 +773,28 @@ jobs:
             ghcr.io/amantux/homehoard:${V}-amd64 \
             ghcr.io/amantux/homehoard:${V}-arm64
           echo "Published ghcr.io/amantux/homehoard:${V} (amd64 + arm64)"
+      - name: Resolve the published manifest digest
+        id: digest
+        # Provenance is an extra, never a gate: if either step fails the image
+        # is already published and the release still goes out.
+        continue-on-error: true
+        run: |
+          V=${{ needs.bump-version.outputs.new_version }}
+          d=$(docker buildx imagetools inspect "ghcr.io/amantux/homehoard:${V}" --format '{{json .Manifest}}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          case "$d" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "::error::bad digest '$d'"; exit 1;; esac
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance for the multi-arch manifest
+        # Signed provenance bound to the manifest digest, so consumers can
+        # `gh attestation verify oci://ghcr.io/amantux/homehoard:<tag> --owner Amantux`
+        # instead of trusting a mutable tag (HH-20).
+        if: steps.digest.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/amantux/homehoard
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
 
   # Cut a GitHub Release/tag per version so HACS surfaces clean update prompts.
   # Tags the bump commit (whose manifest.json already holds the new version) and

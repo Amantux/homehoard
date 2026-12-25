@@ -263,6 +263,14 @@ def put_ai_job_settings():
                 ok, err = llm_url_ok(url)
                 if not ok:
                     return jsonify({"error": f"{area}: {err}"}), 422
+            # The stored key was set for the stored server, and is never sent to
+            # another (HH-10): a new address brings its own key, or clears it.
+            stored = get_overrides()
+            if (url.rstrip("/") != (stored.get(f"{area}_base_url") or "").strip().rstrip("/")
+                    and stored.get(f"{area}_api_key")
+                    and not blk.get("apiKey") and not blk.get("clearApiKey")):
+                return jsonify({"error": f"{area}: a new server address needs its API key "
+                                         "in the same save, or clear the saved key"}), 422
             pairs[f"{area}_base_url"] = url
         # Blank means "leave the stored key alone" — the form never receives it
         # back, so treating blank as a clear would wipe it on every save.
@@ -343,6 +351,15 @@ def put_ai_settings():
         ok, err = llm_url_ok(str(base_url))
         if not ok:
             return jsonify({"error": err}), 422
+        # A key set for one server is never sent to another (HH-10): moving the URL
+        # needs the new server's key in the same save.
+        if not data.get("apiKey") and provider_config.new_endpoint_needs_key(
+                str(provider) if provider is not None else None, str(base_url),
+                clear_api_key=bool(data.get("clearApiKey"))):
+            return jsonify({"error": "A new server address needs its API key in the same "
+                                     "save: the key already set is only ever sent to the "
+                                     "server it was set for. Enter the key for this "
+                                     "server, or clear the saved key if it needs none."}), 422
     provider_config.set_overrides(
         provider=str(provider) if provider is not None else None,
         base_url=str(base_url) if base_url is not None else None,
@@ -544,6 +561,22 @@ def generate_thumbnails():
     return jsonify(thumbnails.backfill(current_group().id))
 
 
+@bp.post("/actions/sweep-orphan-files")
+@owner_required
+@no_api_key
+def sweep_orphan_files():
+    """Remove uploaded files no Document row points at (left behind by item/bin
+    deletes before those removed their files). Instance admin only: the attachments
+    folder is shared by every household. Idempotent; a file that has a row is never
+    touched."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
+    from ..services import thumbnails
+
+    return jsonify(thumbnails.sweep_orphans(current_app.config["attachments_dir"]()))
+
+
 # --- Assets --------------------------------------------------------------
 @bp.get("/assets/<asset_id>")
 @login_required
@@ -620,11 +653,16 @@ def migrate_postgres():
         return jsonify({"error": str(e)}), 409
     except DbCopyError as e:
         return jsonify({"error": str(e)}), 400
-    except Exception as e:  # noqa: BLE001 — surface connection/other failures to the user
-        # Sanitize: a psycopg connection error echoes the DSN back, which carries
-        # the target Postgres PASSWORD. Redact before it reaches the response.
+    except Exception as e:  # noqa: BLE001 — never hand driver text to the client
+        # A connection error names the host and port it tried (an internal port probe
+        # for anyone who can call this) and echoes the DSN. Log it redacted, answer fixed.
+        from ..logging_setup import request_id_var
         from ..services.ai.base import safe_upstream_detail
-        return jsonify({"error": f"Migration failed: {safe_upstream_detail(e)}"}), 400
+        current_app.logger.warning("migrate/postgres failed: %s", safe_upstream_detail(e))
+        return jsonify({"error": "Migration failed: could not connect to or write to the "
+                                 "target database. Check the URL and credentials; details "
+                                 "are in the HomeHoard log.",
+                        "requestId": request_id_var.get()}), 400
     report["next"] = ("Data copied. Set HBOX_DATABASE_URL to this Postgres URL and "
                       "restart HomeHoard to run on it.")
     return jsonify(report)

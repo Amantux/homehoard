@@ -1,14 +1,15 @@
 """Conversational HomeHoard-assistant endpoints.
 
 A chat surface over the same inventory the app already exposes: the model looks
-things up with tools and answers. Sessions + messages are group-scoped and
-persisted so a conversation survives a reload.
+things up with tools and answers. Sessions + messages are persisted so a
+conversation survives a reload, and each session is its starter's alone.
 """
 import json
 import logging
 import re
 
-from flask import Blueprint, jsonify, Response, stream_with_context
+from flask import Blueprint, abort, jsonify, Response, stream_with_context
+from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
@@ -30,6 +31,10 @@ bp = Blueprint("chat", __name__)
 
 _LOGGER = logging.getLogger("homehoard.chat")
 
+# One chat message (HH-24): a question, not a document — and every later turn re-sends
+# it to the provider as history.
+MAX_MESSAGE_CHARS = 4000
+
 
 def _provider_error_message(exc: ProviderError) -> str:
     """Curated text for a failed provider call: the upstream detail goes to the
@@ -40,16 +45,31 @@ def _provider_error_message(exc: ProviderError) -> str:
     return f"The AI service returned an error (ref {rid})."
 
 
+def _may_open(session) -> bool:
+    """A chat is its starter's alone (HH-09): another member reading, deleting or
+    posting into it would put words in their mouth that the model replays. A session
+    from before chats had an owner (user_id NULL) is the household owners'."""
+    me = current_user()
+    return session.user_id == me.id or (session.user_id is None and bool(me.is_owner))
+
+
 def _get_session(session_id) -> ChatSession:
-    return get_owned_or_404(ChatSession, session_id)
+    session = get_owned_or_404(ChatSession, session_id)
+    if not _may_open(session):
+        abort(404)  # like a foreign id: someone else's chat is indistinguishable from none
+    return session
 
 
 @bp.get("/chat/sessions")
 @login_required
 def list_sessions():
+    me = current_user()
+    mine = ChatSession.user_id == me.id
+    if me.is_owner:
+        mine = or_(mine, ChatSession.user_id.is_(None))
     sessions = (
         db.session.query(ChatSession)
-        .filter_by(group_id=current_group().id)
+        .filter(ChatSession.group_id == current_group().id, mine)
         # A title depends on the first turn alone, so that is all a listing loads.
         .options(selectinload(ChatSession.messages.and_(ChatMessage.position < 2)))
         .order_by(ChatSession.updated_at.desc())
@@ -164,6 +184,9 @@ def chat():
     message = str(data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "message is required"}), 422
+    if len(message) > MAX_MESSAGE_CHARS:
+        return jsonify({"error": f"message is too long: keep it under "
+                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")
@@ -195,7 +218,8 @@ def chat():
     stamp = vault.turn_stamp(gid, session.messages if session else ())
     phrase_hash = current_group().vault_passphrase_hash
     if session is None:
-        session = ChatSession(title=message[:60] or "New chat", group_id=gid)
+        session = ChatSession(title=message[:60] or "New chat", group_id=gid,
+                              user_id=current_user().id)
         db.session.add(session)
         db.session.flush()
 
@@ -250,6 +274,9 @@ def chat_stream():
     message = str(data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "message is required"}), 422
+    if len(message) > MAX_MESSAGE_CHARS:
+        return jsonify({"error": f"message is too long: keep it under "
+                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")
@@ -286,6 +313,7 @@ def chat_stream():
     history = _history(existing) if existing is not None else []
     stamp = vault.turn_stamp(gid, existing.messages if existing is not None else ())
     phrase_hash = current_group().vault_passphrase_hash
+    uid = current_user().id
 
     def generate():
         if existing is not None:
@@ -293,7 +321,8 @@ def chat_stream():
             # loaded `existing` went with it: a write to that copy would be lost.
             session = db.session.get(ChatSession, existing.id)
         else:
-            session = ChatSession(title=message[:60] or "New chat", group_id=gid)
+            session = ChatSession(title=message[:60] or "New chat", group_id=gid,
+                                  user_id=uid)
             db.session.add(session)
             db.session.flush()
 

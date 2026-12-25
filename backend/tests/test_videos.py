@@ -1,5 +1,6 @@
 """How-to videos on items and maintenance tasks: links, uploads, boundaries."""
 import io
+import os
 
 import pytest
 
@@ -111,6 +112,58 @@ def test_an_upload_is_stored_and_streamable(auth_client):
     played = auth_client.get(created["streamUrl"].replace("/api/v1", "/api/v1"))
     assert played.status_code == 200
     assert played.headers["Content-Type"].startswith("video/mp4")
+
+
+def test_a_non_ascii_named_upload_is_streamable(auth_client):
+    """secure_filename("видео.mp4") is "mp4", no dot: the stored name lost its
+    extension, so the upload was accepted (201) and then 404'd on play."""
+    rid = _item(auth_client)
+
+    r = auth_client.post(f"/api/v1/items/{rid}/videos", data=_mp4("видео.MP4"),
+                         content_type="multipart/form-data")
+
+    assert r.status_code == 201, r.get_data(as_text=True)
+    played = auth_client.get(r.get_json()["streamUrl"])
+    assert played.status_code == 200
+    assert played.headers["Content-Type"].startswith("video/mp4")
+
+
+def _legacy_video(app, auth_client, stored, title):
+    """A video row as an install saved it before the extension was kept explicitly."""
+    from app.extensions import db
+    from app.models import Attachment, Document, Item
+
+    rid = _item(auth_client)
+    with app.app_context():
+        path = os.path.join(app.config["attachments_dir"](), stored)
+        with open(path, "wb") as fh:
+            fh.write(b"\x00\x00\x00\x20ftypisom fake")
+        item = db.session.get(Item, rid)
+        doc = Document(title=title, path=path, group_id=item.group_id)
+        db.session.add(doc)
+        db.session.flush()
+        att = Attachment(type="video", title=title, item_id=rid, document_id=doc.id)
+        db.session.add(att)
+        db.session.commit()
+        return att.id
+
+
+def test_a_legacy_video_without_a_stored_extension_still_plays(app, auth_client):
+    aid = _legacy_video(app, auth_client, "0a0a0a0a-mp4", "видео.mp4")
+    played = auth_client.get(f"/api/v1/videos/{aid}/stream")
+    assert played.status_code == 200
+    assert played.headers["Content-Type"].startswith("video/mp4")
+
+
+def test_a_legacy_fallback_still_uses_the_allowlist(app, auth_client):
+    aid = _legacy_video(app, auth_client, "0b0b0b0b-html", "страница.html")
+    assert auth_client.get(f"/api/v1/videos/{aid}/stream").status_code == 404
+
+
+def test_a_stored_extension_beats_the_title(app, auth_client):
+    """An .html file titled "a.mp4" must not stream: the title is editable."""
+    aid = _legacy_video(app, auth_client, "0c0c0c0c-evil.html", "a.mp4")
+    assert auth_client.get(f"/api/v1/videos/{aid}/stream").status_code == 404
 
 
 def test_a_non_video_upload_is_refused(auth_client):

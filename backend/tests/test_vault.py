@@ -659,6 +659,7 @@ _TABLES_WITHOUT_ITEMS = {
     "group_invitations": "credentials",
     "notifiers": "where a digest goes, and a digest never names a hidden item",
     "vault_unlocks": "which credentials are open",
+    "vault_attempts": "failed-guess counters, keyed by user or household id",
 }.keys()
 
 
@@ -1020,7 +1021,7 @@ def _write_rule_args(w):
 
 # Name a row that isn't a hidden item's, or isn't a row.
 _WRITE_ARGS_WITHOUT_HANDLES = {"bin_id", "location_id", "label_id", "notifier_id", "token_id",
-                               "kind", "session_id"}
+                               "kind", "session_id", "inv_id", "user_id"}
 # Open or not, these answer only for the bin's own attachment, never an item's.
 _WRITES_NEVER_ON_A_HIDDEN_ROW = {"/api/v1/bins/<bin_id>/attachments/<attachment_id>"}
 
@@ -1115,6 +1116,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /actions/ensure-import-refs
     POST            /actions/generate-thumbnails
     POST            /actions/set-primary-photos
+    POST            /actions/sweep-orphan-files
     POST            /actions/zero-item-time-fields
     POST            /bins
     DELETE,PUT      /bins/<bin_id>
@@ -1126,6 +1128,9 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /chat/stream
     PUT             /groups
     POST            /groups/invitations
+    DELETE          /groups/invitations/<inv_id>
+    DELETE          /groups/members/<user_id>
+    PUT             /groups/members/<user_id>/owner
     DELETE,PUT      /holdings/<holding_id>
     POST            /holdings/<holding_id>/move
     DELETE          /items/<item_id>
@@ -1334,9 +1339,11 @@ def test_a_file_whose_item_is_gone_cannot_be_fetched(auth_client, app):
     doc = _upload(auth_client, f"/api/v1/items/{item['id']}/attachments", "secret.png", _png(),
                   type="photo")["attachments"][-1]["document"]["id"]
 
-    assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
-
     with app.app_context():
+        # Deleting an item now removes its Documents too; keep one as an older version's
+        # delete or reset left it: a row with no attachment.
+        db.session.delete(db.session.get(Document, doc).attachment)
+        db.session.commit()
         assert db.session.get(Document, doc) is not None, "nothing left to test"
     assert auth_client.get(f"/api/v1/documents/{doc}").status_code == 404
 
@@ -1593,7 +1600,7 @@ def test_undoing_a_merge_into_a_hidden_item_answers_as_if_it_had_gone(auth_clien
     absent = auth_client.post("/api/v1/items/undo-merge", json={"keepId": "no-such-id", **payload})
 
     assert (hidden.status_code, hidden.get_json()) == (absent.status_code, absent.get_json())
-    assert hidden.status_code == 409
+    assert hidden.status_code == 404
     assert "Copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
 
 
@@ -1611,6 +1618,36 @@ def test_undoing_a_merge_keeps_a_hidden_item_hidden(auth_client, app):
 
     auth_client.post("/api/v1/vault/lock")
     assert "Secret Telescope copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
+
+
+def test_a_hidden_item_cannot_be_merged_into_a_visible_one(auth_client, app):
+    """The visible keeper would carry the hidden item's notes and history into plain
+    view for every locked session. Refused like the chat preview; nothing moves."""
+    keep = _item(auth_client, "Telescope")
+    source = _secret(auth_client, app, "Telescope", notes="the combination is 1234")
+    _unlock(auth_client)
+
+    r = auth_client.post(f"/api/v1/items/{keep['id']}/merge", json={"sourceId": source["id"]})
+
+    assert r.status_code == 409
+    assert "hide the item to keep first" in r.get_json()["error"]
+    with app.app_context():
+        assert db.session.get(Item, source["id"]) is not None
+        kept = db.session.get(Item, keep["id"])
+        assert kept.hidden is False and not kept.notes
+
+
+def test_a_visible_item_can_still_be_merged_into_a_hidden_one(auth_client, app):
+    keep = _secret(auth_client, app, "Telescope")
+    source = _item(auth_client, "Telescope")
+    _unlock(auth_client)
+    r = auth_client.post(f"/api/v1/items/{keep['id']}/merge", json={"sourceId": source["id"]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    undone = auth_client.post("/api/v1/items/undo-merge", json=r.get_json()["undo"])
+    assert undone.status_code == 201
+    with app.app_context():  # each side keeps its own state
+        assert db.session.get(Item, keep["id"]).hidden is True
+        assert db.session.get(Item, undone.get_json()["id"]).hidden is False
 
 
 def test_background_enrichment_never_sends_a_hidden_item_out(auth_client, app, gid, monkeypatch):
@@ -1784,8 +1821,9 @@ def _say(c, path, message, session_id=None):
 
 
 def _member(auth_client, app):
-    """A second person in the household, locked, with no passphrase. Any member can open
-    any of the household's chats."""
+    """A second person in the household, locked, with no passphrase. They can't open
+    another member's chat (HH-09): for a locked reader of the SAME chat, see
+    `_elsewhere`."""
     invite = auth_client.post("/api/v1/groups/invitations", json={"uses": 1}).get_json()["token"]
     c = app.test_client()
     r = c.post("/api/v1/users/register", json={"email": "m@m.com", "password": "password",
@@ -1793,6 +1831,24 @@ def _member(auth_client, app):
     assert r.status_code == 201, r.get_data(as_text=True)
     c.environ_base["HTTP_AUTHORIZATION"] = c.post(
         "/api/v1/users/login", json={"username": "m@m.com", "password": "password"}).get_json()["token"]
+    return c
+
+
+def _elsewhere(auth_client, app):
+    """The same person signed in on another device: a separate credential, so locked
+    while the first is open (an unlock is per credential). Since chats became their
+    starter's alone (HH-09), this is the locked reader a chat can have — the tests below
+    used a second member for that until then."""
+    import time
+    c = app.test_client()
+    for _ in range(20):  # a JWT minted in the same second as the first one is that one
+        token = c.post("/api/v1/users/login",
+                       json={"username": "t@t.com", "password": "password"}).get_json()["token"]
+        if token != auth_client.environ_base["HTTP_AUTHORIZATION"]:
+            break
+        time.sleep(0.1)
+    assert token != auth_client.environ_base["HTTP_AUTHORIZATION"]
+    c.environ_base["HTTP_AUTHORIZATION"] = token
     return c
 
 
@@ -2054,7 +2110,7 @@ def test_a_passphrase_in_a_chats_first_message_is_not_readable_by_a_member(
     the phrase would hand over the vault."""
     secret = _secret(auth_client, app)
     _set_phrase(auth_client, "open sesame")
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted(("unhide_items", {"phrase": "open sesame"}), "Unlocked.", "Hi.", "Hi.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, path, "unhide it, the phrase is open sesame")
@@ -2122,7 +2178,7 @@ def test_a_title_with_no_line_behind_it_stays_withheld_once_someone_posts(auth_c
     """Earlier versions left these behind, and they may hold a passphrase. Posting gives the
     chat a first line, which must not be taken to vouch for a title it doesn't match."""
     _secret(auth_client, app)
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted("Hi."))
     with app.app_context():
         session = ChatSession(title="unhide it, the phrase is open sesame", group_id=gid)
@@ -2173,7 +2229,7 @@ def test_a_turn_about_an_item_hides_along_with_what_followed_it(auth_client, app
     hide goes; turns from after it can't, and stay."""
     secret = _item(auth_client, "Secret Telescope", serialNumber="SN-777", purchasePrice="999.00")
     _set_phrase(auth_client, "open sesame")
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted("Hello.", ("get_item", {"name_or_id": "Secret Telescope"}), "In the attic.",
                        "Its serial is SN-777 and it cost 999 dollars.", "I can't see that.", "Sure.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
@@ -2451,7 +2507,7 @@ def test_a_chat_that_hides_an_item_is_about_it_from_then_on(path, auth_client, a
     answer names it, and so does its title, for a member who posts into it too."""
     _item(auth_client, "Secret Telescope")
     _set_phrase(auth_client)
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted(("hide_item", {"name_or_id": "Secret Telescope"}), "Done, it's hidden.", "Hi.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, path, "hide the Secret Telescope")
@@ -2981,18 +3037,18 @@ def test_first_passphrase_can_be_set_and_then_unlocks(auth_client, app):
 def test_changing_it_requires_the_current_one(auth_client):
     """Otherwise anyone with an open session could silently re-key the vault
     and lock the owner out of their own items."""
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first phrase"})
 
-    bare = auth_client.post("/api/v1/vault/passphrase", json={"phrase": "second"})
+    bare = auth_client.post("/api/v1/vault/passphrase", json={"phrase": "second phrase"})
     wrong = auth_client.post("/api/v1/vault/passphrase",
-                             json={"phrase": "second", "currentPhrase": "nope"})
+                             json={"phrase": "second phrase", "currentPhrase": "nope"})
     right = auth_client.post("/api/v1/vault/passphrase",
-                             json={"phrase": "second", "currentPhrase": "first"})
+                             json={"phrase": "second phrase", "currentPhrase": "first phrase"})
 
     assert bare.status_code == 403 and wrong.status_code == 403
     assert right.status_code == 200
     assert auth_client.post("/api/v1/vault/unlock",
-                            json={"phrase": "second"}).status_code == 200
+                            json={"phrase": "second phrase"}).status_code == 200
 
 
 def test_changing_the_passphrase_closes_every_open_unlock(auth_client, app):
@@ -3076,12 +3132,12 @@ def test_an_empty_passphrase_is_refused(auth_client):
 
 @pytest.mark.parametrize("phrase", [["x"], 5, {"a": 1}, True])
 def test_a_phrase_that_is_not_text_is_just_a_wrong_phrase(phrase, auth_client):
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "first phrase"})
 
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": phrase}).status_code == 403
     assert auth_client.post("/api/v1/vault/passphrase", json={"phrase": phrase}).status_code == 422
     assert auth_client.post("/api/v1/vault/passphrase", json={
-        "phrase": "second", "currentPhrase": phrase}).status_code == 403
+        "phrase": "second phrase", "currentPhrase": phrase}).status_code == 403
 
 
 def test_a_phrase_bcrypt_refuses_is_refused_not_a_crash(auth_client):
@@ -3112,7 +3168,7 @@ def test_status_tells_the_ui_whether_a_vault_exists_yet(auth_client):
     """The UI needs this to offer 'set a passphrase' rather than dead-ending on
     an unlock prompt that can never succeed."""
     before = auth_client.get("/api/v1/vault/status").get_json()
-    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "x y z"})
+    auth_client.post("/api/v1/vault/passphrase", json={"phrase": "x y z w v"})
     after = auth_client.get("/api/v1/vault/status").get_json()
 
     assert before["configured"] is False and after["configured"] is True
@@ -3337,6 +3393,12 @@ def test_reset_leaves_no_document_row_or_file_behind_that_nothing_points_at(auth
                            _png(), type="photo", name=f"{MARK}-item.png")["attachments"][-1]["document"]["id"]
     with app.app_context():
         path = db.session.get(Document, left_on_disk).path
+    with app.app_context():
+        # An older version's item delete left the Document (and file) with no attachment.
+        d = db.session.get(Document, left_on_disk)
+        att = d.attachment
+        db.session.delete(att)
+        db.session.commit()
     assert auth_client.delete(f"/api/v1/items/{gone['id']}").status_code == 204
     assert os.path.exists(path)
     _secret(auth_client, app)

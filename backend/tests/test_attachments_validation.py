@@ -92,3 +92,39 @@ def test_downloading_a_link_is_a_404_not_a_crash(auth_client):
                              json={"url": "https://youtu.be/dQw4w9WgXcQ"}).get_json()
 
     assert auth_client.get(f"/api/v1/items/{item['id']}/attachments/{video['id']}").status_code == 404
+
+
+def test_generic_update_cannot_retype_a_file_as_video(auth_client):
+    """HH-23: only the video routes vet a video, so the generic PUT can't make one."""
+    item = _item(auth_client)
+    a = _att(auth_client, item)
+    url = f"/api/v1/items/{item['id']}/attachments/{a['id']}"
+    assert auth_client.put(url, json={"type": "video"}).status_code == 422
+
+
+def test_generic_update_cannot_retype_a_video(auth_client):
+    item = _item(auth_client)
+    r = auth_client.post(f"/api/v1/items/{item['id']}/videos",
+                         data={"file": (io.BytesIO(b"\x00\x00"), "c.mp4"), "title": "c"},
+                         content_type="multipart/form-data")
+    assert r.status_code == 201, r.get_data(as_text=True)
+    vid = r.get_json()
+    url = f"/api/v1/items/{item['id']}/attachments/{vid['id']}"
+    assert auth_client.put(url, json={"type": "photo"}).status_code == 422
+    assert auth_client.put(url, json={"type": "video"}).status_code == 200  # unchanged is fine
+
+
+@pytest.mark.parametrize("route", ["items", "bins"])
+def test_the_generic_upload_cannot_create_a_video(auth_client, route):
+    """Only the videos routes vet a file as playable (HH-23), so an .html sent to
+    the generic upload typed "video" is refused rather than stored as a video."""
+    if route == "items":
+        base = f"/api/v1/items/{_item(auth_client)['id']}"
+    else:
+        base = f"/api/v1/bins/{auth_client.post('/api/v1/bins', json={'name': 'B'}).get_json()['id']}"
+    r = auth_client.post(
+        f"{base}/attachments",
+        data={"file": (io.BytesIO(b"<script>1</script>"), "evil.html"), "type": "video"},
+        content_type="multipart/form-data")
+    assert r.status_code == 422
+    assert "type" in r.get_json()["fields"]

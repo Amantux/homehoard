@@ -53,3 +53,68 @@ def test_card_announces_status_via_polite_live_region() -> None:
     # The update path fills the region with the spoken status, once it changes.
     assert "live.textContent = statusLine" in src
     assert "live.textContent !== statusLine" in src
+
+
+def _bare_interpolations(code: str) -> list[str]:
+    """Return every ``${...}`` in template literals of ``code`` that is not an
+    escaped value, recursing into templates nested in other interpolations."""
+    bare: list[str] = []
+
+    def skip_template(text: str, i: int, record: bool = True) -> int:
+        """``text[i]`` is an opening backtick; scan it, return index after it."""
+        i += 1
+        while i < len(text):
+            ch = text[i]
+            if ch == "\\":
+                i += 2
+            elif ch == "`":
+                return i + 1
+            elif text.startswith("${", i):
+                depth, j = 1, i + 2
+                while j < len(text) and depth:
+                    if text[j] == "`":
+                        j = skip_template(text, j, record=False)
+                        continue
+                    depth += {"{": 1, "}": -1}.get(text[j], 0)
+                    j += 1
+                expr = text[i + 2: j - 1].strip()
+                if not record:
+                    pass
+                elif "`" in expr:
+                    # Conditional / map-join wrapper: judge the templates inside.
+                    bare.extend(_bare_interpolations(expr))
+                elif not expr.startswith(("this._esc(", "severityLabel(")):
+                    bare.append(expr)
+                i = j
+            else:
+                i += 1
+        return i
+
+    i = 0
+    while i < len(code):
+        i = skip_template(code, i) if code[i] == "`" else i + 1
+    return bare
+
+
+def test_bare_interpolation_scanner_recurses_into_nested_templates() -> None:
+    """Mutation check: an unescaped value inside a conditional template is found."""
+    ok = '`<li>${i.to ? `<span>${this._esc(i.to)}</span>` : ""}</li>`'
+    bad = '`<li>${i.to ? `<span>${i.to}</span>` : ""}</li>`'
+    deep = '`${a ? `${b ? `${c}` : ""}` : ""}`'
+    assert _bare_interpolations(ok) == []
+    assert _bare_interpolations(bad) == ["i.to"]
+    assert _bare_interpolations(deep) == ["c"]
+
+
+def test_card_escapes_every_value_interpolated_into_inner_html() -> None:
+    """HH-22: values written via innerHTML (tiles, counts) go through ``_esc``.
+
+    Every ``${...}`` inside the ``_update`` rendering, including those nested in
+    conditional templates, must be an escaped value or a constant label from
+    ``severityLabel`` -- never a bare variable such as ``${v}`` or ``${i.to}``.
+    """
+    src = _card_source()
+    body = src[src.index("  _update() {"): src.index("  _fmtValue(")]
+    bare = _bare_interpolations(body)
+    assert bare == [], f"unescaped interpolations in innerHTML: {bare}"
+    assert "'\\''" not in src and "&#39;" in src  # quote escaping for attribute safety
