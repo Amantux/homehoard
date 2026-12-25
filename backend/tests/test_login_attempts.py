@@ -229,3 +229,20 @@ def test_rows_hold_no_email_or_address(client):
     with client.application.app_context():
         keys = [r.scope_key for r in db.session.query(VaultAttempt).all()]
     assert keys and not any("secret" in k or "192.0.2.44" in k for k in keys)
+
+
+def test_a_broken_counter_does_not_drop_a_name_change(client, monkeypatch):
+    """The fail-open path rolls the session back: a change made before the lock
+    check would vanish while the request still answers 200."""
+    tok = _login(client, password="password").get_json()["token"]
+
+    def boom(*_a, **_k):
+        raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(login_attempts, "is_locked", boom)
+    r = client.put("/api/v1/users/self",
+                   json={"name": "Renamed", "email": "n@o.com", "currentPassword": "password"},
+                   headers={"Authorization": tok})
+    assert r.status_code == 200
+    assert r.get_json()["item"]["name"] == "Renamed"
+    assert r.get_json()["item"]["email"] == "n@o.com"

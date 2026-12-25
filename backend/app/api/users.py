@@ -311,8 +311,6 @@ def update_self():
     data = json_body()
     user = current_user()
     reauthed = False
-    if "name" in data:
-        user.name = clean_name(data["name"])
     raw_email = data.get("email")
     # Echoing back the current email is a no-op, even for the synthetic
     # (``ha:<id>`` / local) users whose address clean_email would refuse.
@@ -346,6 +344,10 @@ def update_self():
             if taken:
                 return jsonify({"error": "email already in use"}), 409
             user.email = new_email
+    # After the email check: its lock check can roll the session back (fail open),
+    # which would silently drop a name set before it.
+    if "name" in data:
+        user.name = clean_name(data["name"])
     db.session.commit()
     if reauthed:
         login_attempts.reauth_succeeded(user.id)
