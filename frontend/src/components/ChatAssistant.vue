@@ -263,7 +263,7 @@ async function send(text) {
 .fab.open { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
 
 .panel {
-  position: fixed; right: 24px; bottom: 92px;
+  position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom));
   width: 360px; max-width: calc(100vw - 32px);
   height: 520px; max-height: calc(100vh - 128px);
   display: flex; flex-direction: column;
