@@ -9,13 +9,14 @@
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
-# HA's own deps float below the harness pin, and one of them has since shipped a
-# release this suite never ran against:
-# - habluetooth 10.x renamed `habluetooth.util.recover_adapter` to
-#   `recover_adapter_with_result`, and the harness patches the old name in its
-#   session-wide bluetooth fixture, so every test errored at setup. Pin what
-#   HA 2026.10.4 pins in its own package_constraints.txt. (pycares is NOT
-#   pinned here: HA 2026.10.4 needs aiodns 4.x, which requires pycares >=5, and
-#   the harness's lingering-thread check already allows pycares' shutdown
-#   thread by name.)
+# HA's own deps float the same way the `minimum` leg's do (see
+# requirements_test_min.txt): home-assistant-bluetooth==2.0.0 asks for
+# `habluetooth>=4.0`, so pip takes the newest, and habluetooth 10 dropped
+# `habluetooth.util.recover_adapter` — which the harness's autouse bluetooth
+# fixture patches, so EVERY integration test errors in setup before it runs.
+# HA 2026.10.4 ships this version in its own package_constraints.txt; pin it
+# until the harness release for a newer HA moves. (pycares is NOT pinned
+# here: HA 2026.10.4 needs aiodns 4.x, which requires pycares >=5, and the
+# harness's lingering-thread check already allows pycares' shutdown thread
+# by name.)
 habluetooth==7.1.2

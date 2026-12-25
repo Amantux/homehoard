@@ -6,10 +6,16 @@
   now recorded in `docs/fix-ledger.yaml` and validated by
   `tools/check_fix_ledger.py`, so a fix that dies twice is escalated to the
   owner instead of regenerating duplicate fix ideas.
-- **Integration CI: hold the `latest` HA harness to HA's own `habluetooth`.**
-  habluetooth 10 renamed `util.recover_adapter`, which the harness patches in
-  its session-wide bluetooth fixture, so every integration test errored at
-  setup. The leg now pins the version HA 2026.10.4 pins itself (7.1.2).
+
+## 1.1.64
+
+- Maintenance release.
+
+## 1.1.63
+
+- Maintenance: the Home Assistant integration tests pin `habluetooth`, whose
+  version 10 stopped every one of them before it started. Nothing in the app
+  changes.
 
 ## 1.1.62
 
@@ -224,6 +230,12 @@
   could start or end its warning a day early or late. Both now follow one
   local-day rule: a warranty turns "expiring" and then "expired" on the day
   you actually see it, and the Report page and the digest always agree.
+- **Screen readers now hear the status, and every status has words.** Colored
+  chips, dots and badges on the dashboard, the inventory report and the Home
+  Assistant card always sit beside a visible plain-language label, and each of
+  those surfaces carries a polite live region that announces its summary as soon
+  as it loads — the Home Assistant card now speaks its online/offline status too.
+  Color stays the secondary signal.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
