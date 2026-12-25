@@ -76,7 +76,9 @@ def _read() -> str:
 def ensure() -> str:
     """The current code, generating and persisting it the first time. Race-safe
     across processes: written to a private temp file, then hard-linked into
-    place, which fails if another process got there first (whose code wins)."""
+    place, which fails if another process got there first (whose code wins).
+    A data dir without hard links (some SMB or exFAT mounts) creates the file
+    exclusively instead: still one winner, though for an instant it is empty."""
     existing = _read()
     if existing:
         return existing
@@ -93,8 +95,20 @@ def ensure() -> str:
             os.link(tmp, target)
         except FileExistsError:
             return _read()
+        except OSError:
+            return _create(target, code)
     finally:
         os.unlink(tmp)
+    return code
+
+
+def _create(target: str, code: str) -> str:
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return _read()
+    with os.fdopen(fd, "w") as fh:
+        fh.write(_formatted(code) + "\n")
     return code
 
 

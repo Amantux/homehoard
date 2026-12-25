@@ -165,6 +165,23 @@ def test_a_bogus_invitation_token_does_not_skip_the_code(make_app, token):
     assert _code(app) == code
 
 
+def test_a_data_dir_without_hard_links_still_gets_a_code(make_app, monkeypatch):
+    """Some SMB/exFAT mounts refuse link(): the code must still be written, or the
+    first registration answers 403 for ever."""
+    def no_links(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(setup_code.os, "link", no_links)
+    app = make_app(ALLOW_REGISTRATION=True)
+    _announce(app)
+    code = _code(app)
+    assert stat.S_IMODE(os.stat(_code_file(app)).st_mode) == 0o600
+    assert not [f for f in os.listdir(app.config["DATA_DIR"]) if f.endswith(".tmp")]
+    with app.app_context():
+        assert setup_code.ensure().replace("-", "") == code.replace("-", "")
+    assert app.test_client().post(_REG, json=_body(setupCode=code)).status_code == 201
+
+
 def test_two_racing_first_registrations_cannot_both_use_it(make_app):
     app = make_app()
     with app.app_context():
