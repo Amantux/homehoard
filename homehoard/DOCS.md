@@ -308,7 +308,10 @@ both, in this order:
    the REST API, so they only grant MCP access, and you can revoke one client without
    touching the others. Set **Access = Read only** to give a client that can query
    inventory but cannot move/check-out/edit anything (read-only keys are also limited
-   to GET on the REST API); leave it **Read & write** for a full client.
+   to GET on the REST API); leave it **Read & write** for a full client. Read-only
+   only restricts a client while keys are required (`mcp_expose_external` or
+   `mcp_require_key` on): on an open endpoint the same client can simply drop the
+   key and be treated as read & write.
 2. **Turn on `mcp_expose_external`** in the add-on **Configuration**. With this on,
    every MCP request must carry a valid MCP (or Full) key, and the MCP server
    **refuses to start** until at least one MCP or Full key exists — so it can never
@@ -405,7 +408,11 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
   machine, log out and clear the site's data.
 - **MCP on the Home Assistant network.** With `enable_mcp` on, the MCP server
   accepts requests from the HA network without a key unless `mcp_require_key`
-  is on. Anything that can reach port `7766` inside that network can use it.
+  is on. Anything that can reach port `7766` inside that network can use it,
+  and a read-only key means nothing there (drop the key and the call is
+  read & write). If port `7766` is published in the **Network** tab while
+  `mcp_expose_external` and `mcp_require_key` are off, the MCP server refuses
+  to start rather than open itself to your LAN.
   With `disable_auth` on, every MCP client acts as the one shared local user, so
   one client's vault unlock opens the vault for the others until someone locks it
   or 12 hours pass.

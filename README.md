@@ -282,6 +282,11 @@ integration — so an **LLM-powered** Assist can call them directly. Everything
   non-LLM agent, use the voice sentences above instead.
 - Standalone (outside HA): `python backend/mcp_server.py`
   (`HBOX_MCP_API` points it at the app's API; defaults to `http://127.0.0.1:7745/api/v1`).
+  With authentication on (`HBOX_DISABLE_AUTH=false`), every MCP request needs an
+  MCP- or Full-scoped API key unless you set `HBOX_MCP_KEY_REQUIRED=false`; a
+  keyless server bound to a non-loopback address then refuses to start unless
+  `HBOX_MCP_SERVER_TOKEN` is set. A read-only key only restricts a client while
+  keys are required — on an open endpoint the client can drop the key.
 
 Example automation:
 
