@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 
 from flask import Blueprint, abort, current_app, jsonify, request, send_file
@@ -20,6 +21,7 @@ bp = Blueprint("attachments", __name__)
 # not a free-form label.
 ATTACHMENT_TYPES = ("attachment", "manual", "warranty", "wifi", "photo", "receipt", "video")
 TITLE_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _clean_type(value: object) -> str:
@@ -44,7 +46,8 @@ def _clean_title(value: object) -> str:
     if not isinstance(value, str) or len(value) > TITLE_MAX:
         abort_fields({"title": f"Title must be text of at most {TITLE_MAX} characters"},
                      "Invalid attachment title")
-    return value
+    # CR/LF and other control characters made the file undownloadable (500).
+    return _CONTROL.sub("", value)
 
 
 def _fit(name):

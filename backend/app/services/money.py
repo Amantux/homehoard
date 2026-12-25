@@ -52,6 +52,18 @@ def to_money(value, default=ZERO) -> Decimal:
     return result if result.is_finite() else default
 
 
+def is_negative(value) -> bool:
+    """True for a finite number below zero. Junk and non-finite values are not
+    "negative"; to_money's lenient default (or the finite check) handles those."""
+    if value is None or value == "" or isinstance(value, bool):
+        return False
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        return False
+    return number.is_finite() and number < 0
+
+
 def out(value):
     """A money value as it goes on the wire: a JSON *number*, or None.
 

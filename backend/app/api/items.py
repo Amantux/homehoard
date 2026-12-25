@@ -132,6 +132,8 @@ def _validate_money(data: dict) -> None:
             continue
         if not finite:
             abort(422, description=f"{key} must be a finite number")
+        if money.is_negative(value):
+            abort(422, description=f"{key} must not be negative")
 
 
 def _validate_quantity(data: dict) -> None:
@@ -497,14 +499,14 @@ def undo_merge():
         abort(422, description="not an undo-merge payload")
 
     keep = db.session.get(Item, str(data["keepId"]))
-    if keep is None or (keep.group_id == current_group().id and not vault.readable(keep)):
+    if (keep is None or keep.group_id != current_group().id
+            or not vault.readable(keep)):
         # The keeper itself is gone — the moved rows went with it (delete-orphan),
-        # so there is nothing left to move back. Distinct from cross-group below.
-        # A hidden keeper answers the same: "this exists but is hidden" is the leak.
+        # so there is nothing left to move back. Another household's id, a hidden
+        # keeper and a missing one all answer identically: a different status would
+        # say which ids exist.
         return jsonify({"error": "the item this was merged into no longer "
-                                 "exists — nothing to undo"}), 409
-    if keep.group_id != current_group().id:
-        abort(404)
+                                 "exists — nothing to undo"}), 404
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
