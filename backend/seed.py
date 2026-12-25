@@ -2,6 +2,7 @@
 
 Usage: ``python seed.py``  (respects HBOX_* env vars)
 """
+import os
 import secrets
 from datetime import datetime, timedelta
 
@@ -136,7 +137,13 @@ def run():
         )
         db.session.commit()
         if demo_password:
-            print(f"Seeded demo data (login: demo@homehoard.local / {demo_password})")
+            # Written to a private file, not printed: a password in terminal
+            # scrollback or a CI log outlives the demo.
+            path = os.path.join(app.config["DATA_DIR"], ".demo_password")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(demo_password + "\n")
+            print(f"Seeded demo data (login: demo@homehoard.local; password in {path})")
         else:
             print("Seeded demo data")
 

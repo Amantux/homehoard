@@ -387,7 +387,17 @@ jobs:
           test -n "$servers"           # something must be running
           test "$servers" = "1000"     # sort -u collapses to exactly one value
           # MCP server must be listening on 7766 inside the container.
-          docker exec hh-ci python3 -c "import socket;s=socket.socket();s.settimeout(3);s.connect(('127.0.0.1',7766));print('mcp listening')"
+          # The sidecar starts after gunicorn, so /ready can answer first: retry
+          # for up to 30s instead of probing once.
+          docker exec hh-ci python3 -c "
+          import socket, sys, time
+          for _ in range(30):
+              try:
+                  socket.create_connection(('127.0.0.1', 7766), timeout=3).close()
+                  print('mcp listening'); sys.exit(0)
+              except OSError:
+                  time.sleep(1)
+          sys.exit('mcp never listened on 7766')"
       - name: /app is read-only to the app user (root-run code cannot be rewritten)
         run: |
           set -euo pipefail
