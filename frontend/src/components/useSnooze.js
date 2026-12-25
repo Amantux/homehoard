@@ -25,7 +25,7 @@ export function useSnooze({ url, apply, onGone = () => {}, field = 'snoozedUntil
         ui.error(`“${row.name}” is no longer available.`)
         onGone()
       } else {
-        ui.error(e.message || `Could not change the snooze for “${row.name}”.`)
+        ui.error(e.message || `Cannot change the snooze for “${row.name}”.`)
       }
     } finally {
       delete snoozing.value[row.id]
@@ -38,7 +38,7 @@ export function useSnooze({ url, apply, onGone = () => {}, field = 'snoozedUntil
 
   function snooze(row, day) {
     return write(row, 'post', { until: day }, (res) => ui.toast(
-      `“${row.name}” is snoozed — back ${shortDate(res[field])}`, 'success',
+      `“${row.name}” is snoozed until ${shortDate(res[field])}`, 'success',
       { action: { label: 'Undo', run: () => clear(row) } }))
   }
 

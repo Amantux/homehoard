@@ -31,7 +31,7 @@ function pick(d) {
 
 <template>
   <span v-if="isSnoozed(props.snoozedUntil)" class="snooze">
-    <span class="snooze-state">Snoozed · back {{ shortDate(props.snoozedUntil) }}</span>
+    <span class="snooze-state">Snoozed until {{ shortDate(props.snoozedUntil) }}</span>
     <button type="button" class="ghost sm" :disabled="busy"
             :aria-label="`Clear snooze for ${item}`" @click="emit('clear')">Clear</button>
   </span>
@@ -41,7 +41,7 @@ function pick(d) {
     <span v-if="open" class="snooze-panel">
       <button type="button" class="secondary sm" :disabled="busy"
               @click="pick(addDays(localToday(), 7))">1 week</button>
-      <label class="snooze-day">Back on
+      <label class="snooze-day">Until
         <input v-model="day" type="date" :min="tomorrow" :max="latest" :disabled="busy">
       </label>
       <button type="button" class="secondary sm" :disabled="busy || !day || day < tomorrow || day > latest"

@@ -40,11 +40,11 @@ function submit() {
       </div>
     </div>
     <p role="status" class="said" :class="{ bad: message && !message.ok }">
-      {{ message ? message.text : 'Point at a barcode or QR code.' }}
+      {{ message ? message.text : 'Point the camera at a barcode or QR code.' }}
     </p>
     <slot />
     <form class="row" @submit.prevent="submit">
-      <input v-model="manual" aria-label="Code" placeholder="…or type a code" />
+      <input v-model="manual" aria-label="Code" placeholder="…or enter a code" />
       <button class="secondary" :disabled="!manual.trim()">Find</button>
     </form>
   </div>

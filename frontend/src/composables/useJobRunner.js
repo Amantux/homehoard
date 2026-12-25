@@ -31,7 +31,7 @@ export function useJobRunner(kind, { onDone } = {}) {
       fails = 0
       if (['done', 'error'].includes(job.value.status)) { onDone?.(job.value); return }
     } catch (e) {
-      if (++fails >= 5) { job.value = null; onDone?.({ status: 'error', error: 'Lost track of the job.' }); return }
+      if (++fails >= 5) { job.value = null; onDone?.({ status: 'error', error: 'Cannot read the status of the job. It can still be in progress.' }); return }
     }
     timer = setTimeout(poll, 1500)
   }

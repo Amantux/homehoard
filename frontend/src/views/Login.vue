@@ -76,11 +76,11 @@ async function submit() {
         <label class="field"><span>Password</span><input v-model="password" type="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" /></label>
         <label v-if="mode === 'register' && setupCodeRequired" class="field"><span>Setup code</span>
           <input v-model="setupCode" autocomplete="one-time-code" spellcheck="false" required />
-          <small class="muted txt-sm" style="display:block;margin-top:4px">This first account becomes the owner. Find the setup code in the container log (<code>docker compose logs homehoard</code>) or in the file <code>.setup_code</code> in the data directory (<code>/data/.setup_code</code> in the Docker image).</small>
+          <small class="muted txt-sm" style="display:block;margin-top:4px">The first account is the owner. Find the setup code in the container log (<code>docker compose logs homehoard</code>) or in the file <code>.setup_code</code> in the data directory (<code>/data/.setup_code</code> in the Docker image).</small>
         </label>
         <label v-if="mode === 'register' && !setupCodeRequired" class="field"><span>Invitation code</span>
           <input v-model="invite" autocomplete="off" spellcheck="false" />
-          <small class="muted txt-sm" style="display:block;margin-top:4px">Got a code from a household owner? Enter it to join their household. Leave it blank to start your own.</small>
+          <small class="muted txt-sm" style="display:block;margin-top:4px">If a household owner gave you a code, enter it to join that household. If not, leave this blank to start your own.</small>
         </label>
         <p v-if="error" role="alert" style="color:var(--danger);font-size:0.9rem">{{ error }}</p>
         <button type="submit" style="width:100%;justify-content:center" :disabled="busy">
@@ -89,7 +89,7 @@ async function submit() {
       </form>
       <p class="muted" style="text-align:center;margin-top:16px">
         <a href="#" @click.prevent="toggleMode">
-          {{ mode === 'login' ? 'Need an account? Register' : 'Have an account? Sign in' }}</a>
+          {{ mode === 'login' ? 'No account? Create one' : 'Have an account? Sign in' }}</a>
       </p>
     </div>
   </div>

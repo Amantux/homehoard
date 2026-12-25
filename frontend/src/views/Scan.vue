@@ -34,7 +34,7 @@ function searchItems(term) {
       const next = res.items
       itemMatches.value = picked && !next.some((i) => i.id === picked.id) ? [picked, ...next] : next
     } catch (e) {
-      if (seq === searchSeq) ui.error(e.message || 'Item search failed')
+      if (seq === searchSeq) ui.error(e.message || 'Cannot search for items. Try again.')
     }
   }, 200)
 }
@@ -156,7 +156,7 @@ onMounted(resolve)
     <div class="card" style="width:460px;max-width:100%">
       <h1 class="visually-hidden">Scan result</h1>
       <template v-if="state === 'resolving'">
-        <p class="muted" style="text-align:center">Checking inventory…</p>
+        <p class="muted" style="text-align:center">Looking for the code…</p>
       </template>
 
       <!-- Scan-to-checkout: act on the item right here. -->
@@ -192,7 +192,7 @@ onMounted(resolve)
             {{ i.name }}<span v-if="i.checkedOut" class="badge danger" style="margin-left:6px">out</span>
           </li>
         </ul>
-        <p v-else class="muted">It's empty.</p>
+        <p v-else class="muted">There are no items here.</p>
 
         <div v-if="containerKind === 'location' && (container.bins || []).length" class="muted" style="font-size:0.85rem;margin-bottom:12px">
           Bins: <span v-for="(b, idx) in container.bins" :key="b.id">{{ b.name }} ({{ b.itemCount }}){{ idx < container.bins.length - 1 ? ', ' : '' }}</span>
@@ -215,7 +215,7 @@ onMounted(resolve)
       <template v-else>
         <h2>Not in inventory</h2>
         <p class="muted" style="margin-top:0">
-          <code style="font-family:monospace">{{ code }}</code> isn't linked to anything yet.
+          <code style="font-family:monospace">{{ code }}</code> is not linked to an item, bin or location.
         </p>
 
         <label class="field"><span>Create a new item &amp; link this code</span>
@@ -226,7 +226,7 @@ onMounted(resolve)
 
         <div class="divider"></div>
 
-        <p class="muted" style="font-size:0.85rem">Or link this code to an existing record:</p>
+        <p class="muted" style="font-size:0.85rem">Or link this code to something in the inventory:</p>
         <div class="row">
           <select aria-label="Record type" v-model="kind" @change="targetId=''" style="width:auto">
             <option value="item">Item</option>

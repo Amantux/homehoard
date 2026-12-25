@@ -163,7 +163,7 @@ async function linkCode(kindName, targetId) {
       code: code.value.trim(), codeFormat: 'barcode',
     })
   } catch (e) {
-    ui.error('Created, but the barcode link failed: ' + e.message)
+    ui.error('HomeHoard created the record, but cannot link the code: ' + e.message)
   }
 }
 
@@ -228,7 +228,7 @@ async function submit(stay = false) {
         form.append('type', 'photo')
         await api.upload(`/${kind.value === 'item' ? 'items' : 'bins'}/${created.id}/attachments`, form)
       } catch (e) {
-        ui.error('Created, but the photo upload failed: ' + e.message)
+        ui.error('HomeHoard created the record, but cannot upload the photo: ' + e.message)
       }
     }
     sessionCount.value += 1
@@ -237,7 +237,7 @@ async function submit(stay = false) {
       // Passive, post-create: never a gate on the common path.
       const created_name = name.value
       findDuplicates(created_name).then((dupes) => {
-        if (dupes.length > 1) ui.toast(`“${created_name}” now exists ${dupes.length} times — see Duplicates to merge`, 'info')
+        if (dupes.length > 1) ui.toast(`“${created_name}” is the name of ${dupes.length} items. To merge them, open Duplicates.`, 'info')
       })
     }
     emit('created')
@@ -281,8 +281,8 @@ async function submit(stay = false) {
           <input v-model="smart" placeholder="e.g. 3 AA batteries in the kitchen drawer"
                  aria-label="Quick add" @input="applySmart" @keyup.enter="submit(true)" /></label>
         <p v-if="parsedPlace" class="muted" style="margin:-8px 0 12px;font-size:0.85rem">
-          No place called “{{ parsedPlace }}” yet —
-          <a href="#" @click.prevent="createParsedPlace">create location “{{ parsedPlace }}”</a>
+          There is no place with the name “{{ parsedPlace }}”.
+          <a href="#" @click.prevent="createParsedPlace">Create this location</a>
         </p>
       </template>
 
@@ -302,17 +302,17 @@ async function submit(stay = false) {
            it just shares the row so the two date/number fields sit together. -->
       <label v-if="kind === 'item'" class="row" style="gap:6px;align-items:center;font-size:0.9rem">
         <input type="checkbox" v-model="trackConsumable" />
-        Track as consumable (restock reminder)
+        Tell me when to restock this item
       </label>
       <div v-if="kind === 'item'" class="row wrap" style="gap:10px">
         <label v-if="trackConsumable" class="field" style="max-width:150px">
-          <span>Restock at (min)</span>
+          <span>Minimum (restock at)</span>
           <input type="number" min="0" v-model.number="minQuantity" /></label>
         <label v-if="trackConsumable" class="field" style="max-width:150px">
-          <span>Top up to (target)</span>
+          <span>Target (restock to)</span>
           <input type="number" min="0" v-model.number="targetQuantity" /></label>
         <label class="field" style="max-width:170px"
-               title="When this item expires — it gets an “expires in Nd” badge and joins the expiring-soon digest.">
+               title="The date when this item expires. HomeHoard warns you in the last 30 days.">
           <span>Expires on</span>
           <input type="date" v-model="expiresOn" /></label>
       </div>
@@ -366,7 +366,7 @@ async function submit(stay = false) {
 
       <!-- Barcode / QR — attach a code you can scan later -->
       <label v-if="kind !== 'label'" class="field"><span>Barcode / QR code (optional)</span>
-        <input v-model="code" placeholder="Scan or type a code to attach"
+        <input v-model="code" placeholder="Scan or enter a code"
                @keyup.enter="submit(true)" /></label>
 
       <!-- Photo — items & bins support attachments; capture uploads after create -->

@@ -22,7 +22,7 @@ import { useLoader } from '../components/useLoader'
 const LAYOUTS = {
   'address-3up': {
     name: 'Address labels, 3-up',
-    description: 'standard address labels',
+    description: 'for standard address labels',
     printCols: 3,
     cellWidth: 63.5,
     cellHeight: 38.1,
@@ -32,7 +32,7 @@ const LAYOUTS = {
   },
   'small-4up': {
     name: 'Small labels, 4-up',
-    description: 'dense small-bin/jar size',
+    description: 'for small bins and jars',
     printCols: 4,
     cellWidth: 50.8,
     cellHeight: 25.4,
@@ -43,7 +43,7 @@ const LAYOUTS = {
   },
   'large-2up': {
     name: 'Large labels, 2-up',
-    description: 'bigger size for bins/totes; items also print their asset id',
+    description: 'for large bins; items also show their asset ID',
     printCols: 2,
     cellWidth: 101.6,
     cellHeight: 50.8,
@@ -174,7 +174,7 @@ async function loadImage(t) {
     images[t.id] = URL.createObjectURL(await res.blob())
   } catch {
     failed[t.id] = true
-    ui.error(`Could not load the QR image for "${tagName(t)}".`)
+    ui.error(`Cannot load the QR image for “${tagName(t)}”.`)
   } finally {
     pendingImages.value--
   }
@@ -240,16 +240,16 @@ function printSheet() {
   <template v-else-if="tags.length">
     <div v-if="failedTags.length" class="card load-failed no-print" role="alert">
       <span class="fill">
-        <strong>{{ failedTags.length === 1 ? '1 QR image' : `${failedTags.length} QR images` }} could not be loaded.</strong>
-        Printing is paused so no label comes out without its code. Try again, or deselect the
-        codes marked in the preview.
+        <strong>Cannot load {{ failedTags.length === 1 ? '1 QR image' : `${failedTags.length} QR images` }}.</strong>
+        You cannot print the sheet until every label has its code. Try again, or clear the codes
+        that have an error in the preview.
       </span>
       <button class="secondary sm" @click="retryFailed">Try again</button>
     </div>
 
     <div class="card no-print">
       <p class="muted" style="margin-top:0;font-size:0.9rem">
-        Pick the HomeHoard QR codes to put on the sheet.
+        Select the HomeHoard QR codes to print.
       </p>
 
       <!-- Layout selector -->
@@ -275,16 +275,16 @@ function printSheet() {
       </fieldset>
 
       <p class="layout-summary muted" style="font-size:0.9rem">
-        The grid prints at {{ layout.cellWidth }}&times;{{ layout.cellHeight }}&nbsp;mm per label,
-        {{ layout.printCols }} across, starting at the top-left corner of the page. Print at 100%
-        scale (not &ldquo;Fit to page&rdquo;) so the labels come out at that size.
-        <template v-if="layout.showExtraText">Items that have an asset id print it under the name.</template>
+        Each label is {{ layout.cellWidth }}&times;{{ layout.cellHeight }}&nbsp;mm, with
+        {{ layout.printCols }} in each row. The first label is at the top-left corner of the page.
+        Print at 100% scale (not &ldquo;Fit to page&rdquo;) to get this size.
+        <template v-if="layout.showExtraText">If an item has an asset ID, it is below the name.</template>
       </p>
       <div v-for="g in groups" :key="g.kind" class="stack" style="margin-bottom:12px">
         <div class="row" style="gap:8px">
           <h2 style="margin:0;font-size:1rem">{{ g.label }} <span class="badge">{{ g.tags.length }}</span></h2>
           <button class="ghost sm" @click="setGroup(g, !groupAllSelected(g))">
-            {{ groupAllSelected(g) ? 'Deselect all' : 'Select all' }}
+            {{ groupAllSelected(g) ? 'Clear all' : 'Select all' }}
           </button>
         </div>
         <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px">
@@ -303,7 +303,7 @@ function printSheet() {
     <div v-if="selectedCount" class="label-sheet" :style="sheetVars">
       <div v-for="t in selectedTags" :key="t.id" class="label-cell">
         <img v-if="images[t.id]" :src="images[t.id]" alt="QR code" class="label-qr" />
-        <div v-else-if="failed[t.id]" class="label-qr label-qr-failed">QR image failed to load</div>
+        <div v-else-if="failed[t.id]" class="label-qr label-qr-failed">Cannot load QR image</div>
         <div v-else class="skeleton label-qr"></div>
         <div class="label-text">
           <div class="label-name">{{ tagName(t) }}</div>
@@ -312,11 +312,11 @@ function printSheet() {
         </div>
       </div>
     </div>
-    <p v-else class="muted no-print">Nothing selected yet — tick the codes above to build the sheet.</p>
+    <p v-else class="muted no-print">No codes selected. Select the codes above.</p>
   </template>
   <div v-else class="card no-print">
     <EmptyState icon="🖨️" title="No printable QR codes"
-      hint="Generate HomeHoard QR codes on an item, bin, or location first — external codes you linked are already printed." />
+      hint="First create a HomeHoard QR code for an item, bin or location. You cannot print the codes that you linked yourself." />
   </div>
 </template>
 

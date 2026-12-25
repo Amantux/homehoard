@@ -66,12 +66,12 @@ onUnmounted(stop)
       <!-- No camera / blocked → offer the OS picker (which can still use the camera). -->
       <div v-if="error">
         <p class="muted" style="margin-top:0">
-          {{ error === 'denied' ? 'Camera access was blocked. Choose a photo instead:'
-             : 'No camera available here. Choose a photo instead:' }}
+          {{ error === 'denied' ? 'The browser blocked the camera. Select a photo:'
+             : 'There is no camera available. Select a photo:' }}
         </p>
-        <label class="field"><span class="sr-only">Choose a photo</span>
+        <label class="field"><span class="sr-only">Select a photo</span>
           <input type="file" accept="image/*" capture="environment"
-                 aria-label="Choose a photo" @change="onFile" /></label>
+                 aria-label="Select a photo" @change="onFile" /></label>
       </div>
 
       <template v-else>
@@ -81,7 +81,7 @@ onUnmounted(stop)
         </div>
         <canvas ref="canvas" hidden></canvas>
         <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">
-          <button v-if="!shot" @click="capture">📸 Capture</button>
+          <button v-if="!shot" @click="capture">📸 Take photo</button>
           <template v-else>
             <button class="secondary" @click="retake">Retake</button>
             <button @click="use">Use photo</button>
