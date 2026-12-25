@@ -384,6 +384,17 @@ jobs:
           test "$servers" = "1000"     # sort -u collapses to exactly one value
           # MCP server must be listening on 7766 inside the container.
           docker exec hh-ci python3 -c "import socket;s=socket.socket();s.settimeout(3);s.connect(('127.0.0.1',7766));print('mcp listening')"
+      - name: /app is read-only to the app user (root-run code cannot be rewritten)
+        run: |
+          set -euo pipefail
+          # HH-06: backup_hook.py runs as root from the Supervisor and the
+          # entrypoint runs as root at every start. If uid 1000 could write
+          # either, code execution in the server would become container root.
+          docker exec hh-ci gosu app sh -c '
+            for f in /app/backend/backup_hook.py /app/docker-entrypoint.sh /app/backend /app; do
+              if [ -w "$f" ]; then echo "::error::$f is writable by the app user"; exit 1; fi
+            done
+            echo "/app is not writable by the app user"'
       - name: Upgrade path (pre-upgrade snapshot, alembic at head, data intact)
         run: |
           set -euo pipefail
