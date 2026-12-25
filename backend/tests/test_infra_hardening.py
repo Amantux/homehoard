@@ -166,11 +166,13 @@ def test_branch_protection_check_is_scheduled_read_only_and_fails_when_unprotect
 
 def test_addon_does_not_map_share_and_documents_manager_role():
     # HH-21: nothing uses /share, so the add-on must not request it.
-    import yaml
-
-    cfg = yaml.safe_load((ROOT / "homehoard/config.yaml").read_text())
-    assert "map" not in cfg
-    assert cfg["hassio_role"] == "manager"  # still required by use_shared_postgres
+    # Read as text: PyYAML is not in backend/requirements.txt, so CI's backend
+    # job does not have it (same reason test_config_contract hand-parses).
+    cfg = (ROOT / "homehoard/config.yaml").read_text()
+    assert not re.search(r"^map:", cfg, re.M)
+    assert not re.search(r"^\s*-\s*share(:|\s|$)", cfg, re.M)
+    # still required by use_shared_postgres
+    assert re.search(r"^hassio_role:\s*manager\s*$", cfg, re.M)
     assert "python:3.11" not in (ROOT / "homehoard/apparmor.txt").read_text()
 
 
