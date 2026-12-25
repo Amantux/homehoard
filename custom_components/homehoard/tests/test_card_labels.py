@@ -53,3 +53,27 @@ def test_card_announces_status_via_polite_live_region() -> None:
     # The update path fills the region with the spoken status, once it changes.
     assert "live.textContent = statusLine" in src
     assert "live.textContent !== statusLine" in src
+
+
+def test_card_escapes_every_value_interpolated_into_inner_html() -> None:
+    """HH-22: values written via innerHTML (tiles, counts) go through ``_esc``.
+
+    Every ``${...}`` inside the ``_update`` rendering must be an escaped value,
+    a constant label from ``severityLabel`` or a nested template/join -- never a
+    bare variable such as ``${v}`` or ``${l.itemCount}``.
+    """
+    import re
+
+    src = _card_source()
+    body = src[src.index("  _update() {"): src.index("  _fmtValue(")]
+    bare = []
+    for expr in re.findall(r"\$\{((?:[^{}]|\{[^{}]*\})*)\}", body):
+        e = expr.strip()
+        if e.startswith(("this._esc(", "severityLabel(")):
+            continue
+        # Nested templates / join results / conditionals built from escaped parts.
+        if "`" in e or e.startswith(("i.to ?", "i.overdue ?", "i.checkedOut ?")):
+            continue
+        bare.append(e)
+    assert bare == [], f"unescaped interpolations in innerHTML: {bare}"
+    assert "'\\''" not in src and "&#39;" in src  # quote escaping for attribute safety
