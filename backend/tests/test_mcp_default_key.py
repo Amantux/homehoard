@@ -149,3 +149,41 @@ def test_supervisor_network_is_read(monkeypatch):
             return False
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Resp(payload))
     assert mcp_server._supervisor_network() == {"7766/tcp": 17766}
+
+
+# ---- the shipped add-on defaults keep Assist working with no setup ---------
+
+def _shipped_addon_option_values():
+    """`options:` from homehoard/config.yaml as raw strings (hand-parsed: PyYAML
+    is not in backend/requirements.txt)."""
+    import os
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "homehoard", "config.yaml")
+    out, inside = {}, False
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith("options:"):
+                inside = True
+                continue
+            if inside:
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                if not line.startswith((" ", "\t")):
+                    break
+                k, v = line.strip().split(":", 1)
+                out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+def test_shipped_addon_defaults_serve_mcp_without_a_key(monkeypatch):
+    """A fresh add-on install must answer Home Assistant's MCP client with no
+    key: nothing hands that client one, so requiring it would break Assist."""
+    raw = _shipped_addon_option_values()
+    opts = {k: {"true": True, "false": False}.get(v, v) for k, v in raw.items()}
+    s = _settings(ha=opts)
+    assert opts["enable_mcp"] is True
+    assert s.mcp_key_required is False
+    # ...and the real guard, resolved from those settings, lets a keyless tool
+    # call through (mutation check: flip mcp_require_key in config.yaml -> 401).
+    monkeypatch.setattr(mcp_server, "_SETTINGS", s)
+    monkeypatch.setattr(mcp_server, "_expose_external", lambda: False)
+    assert _drive_keyless_tool_call() == 200
