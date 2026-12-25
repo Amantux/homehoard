@@ -25,6 +25,7 @@ def limited_client(tmp_path):
         ALLOW_REGISTRATION = True  # explicit: several households register below
 
     app = create_app(RateLimitedConfig)
+    app.config["INGRESS_TRUSTED"] = True  # models the add-on (SUPERVISOR_TOKEN set)
     yield app.test_client()
     # `limiter` is a module-level singleton: clear its counters so no hits
     # carry into a later test that also enables it.

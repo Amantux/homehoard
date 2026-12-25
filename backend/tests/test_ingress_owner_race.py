@@ -12,7 +12,7 @@ SUP = {"REMOTE_ADDR": "172.30.32.2"}
 
 
 def test_concurrent_first_ha_users_make_exactly_one_owner(app):
-    app.config["UNDER_SUPERVISOR"] = True
+    app.config["INGRESS_TRUSTED"] = True
     calls, calls_lock, proceed = [], threading.Lock(), threading.Event()
 
     def synced_probe():

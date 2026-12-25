@@ -144,7 +144,7 @@ def ingress_client(tmp_path):
         WORKER_ENABLED = False
 
     app = create_app(C)
-    app.config["UNDER_SUPERVISOR"] = True
+    app.config["INGRESS_TRUSTED"] = True
     c = app.test_client()
     c.environ_base.update({"REMOTE_ADDR": "172.30.32.2", "HTTP_X_REMOTE_USER_ID": "ha-1"})
     yield c

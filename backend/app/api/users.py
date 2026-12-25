@@ -6,6 +6,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from ..timeutil import as_utc, utcnow
 from ..auth import (
     DEFAULT_EMAIL,
+    _raw_peer,
     create_token,
     current_user,
     hash_password,
@@ -162,12 +163,22 @@ def register():
     return jsonify(_REGISTERED), 201
 
 
+def _raw_peer_key() -> str:
+    return "raw-peer:" + (_raw_peer() or "unknown")
+
+
 @bp.post("/users/login")
 # Two buckets: per account (the limiter's default key is IP+email here, so one
 # household member can't lock the others out behind ingress) AND per address,
 # so rotating emails from one source — password spraying — is still capped.
 @limiter.limit("10 per minute")
 @limiter.limit("40 per minute", key_func=get_remote_address)
+# With PROXY_HOPS>0 both of those key on the X-Forwarded-For address, which a client
+# reaching the port directly (not through the proxy) writes itself: a fresh value per
+# attempt was a fresh budget. So also cap the TCP peer. Through a real proxy that is
+# the proxy, shared by everyone, hence the higher figure.
+@limiter.limit("60 per minute", key_func=_raw_peer_key,
+               exempt_when=lambda: not current_app.config["PROXY_HOPS"])
 def login():
     # homebox accepts form or json; support both. A form post is read as a form,
     # since json_body() refuses an uncredentialed non-JSON body.
@@ -287,6 +298,7 @@ def update_self():
 
 @bp.delete("/users/self")
 @login_required
+@no_api_key  # deleting the account is for the person, not a key acting as them
 def delete_self():
     me = current_user()
     # Never leave the group ownerless: the sole owner deleting themselves

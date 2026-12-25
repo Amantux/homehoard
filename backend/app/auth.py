@@ -75,10 +75,15 @@ def create_token(user: User, original_issue: int | None = None) -> str:
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
 
 
+# Every token we mint carries these; one without them was not minted here.
+_JWT_OPTIONS = {"require": ["exp", "iat", "sub"]}
+
+
 def decode_token(token: str):
     try:
         payload = jwt.decode(
-            token, current_app.config["SECRET_KEY"], algorithms=["HS256"]
+            token, current_app.config["SECRET_KEY"], algorithms=["HS256"],
+            options=_JWT_OPTIONS,
         )
         return payload.get("sub")
     except jwt.PyJWTError:
@@ -93,7 +98,8 @@ def _user_from_jwt(token: str):
     the one change-password hands back — stays valid."""
     try:
         payload = jwt.decode(
-            token, current_app.config["SECRET_KEY"], algorithms=["HS256"]
+            token, current_app.config["SECRET_KEY"], algorithms=["HS256"],
+            options=_JWT_OPTIONS,
         )
     except jwt.PyJWTError:
         return None
@@ -280,7 +286,10 @@ def _raw_peer():
 
 
 def _request_from_ingress() -> bool:
-    return _raw_peer() == _INGRESS_SOURCE
+    """Is this request from HA ingress? Only as an add-on: outside Home Assistant
+    there is no ingress, and in a standalone Docker network any host can hold
+    172.30.32.2 and assert whatever identity it likes."""
+    return bool(current_app.config.get("INGRESS_TRUSTED")) and _raw_peer() == _INGRESS_SOURCE
 
 
 # Open-mode exposure warning: DISABLE_AUTH is meant for HA ingress only, so a
@@ -589,7 +598,8 @@ def login_required(fn):
 
 def owner_required(fn):
     """Like login_required, but 403s a non-owner — for household config members
-    shouldn't change (API keys, notifiers)."""
+    shouldn't change (API keys, the vault passphrase, invitations, membership).
+    Notifiers are not owner-only (they are login_required)."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         user = load_current_user()

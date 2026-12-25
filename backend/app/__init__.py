@@ -91,6 +91,10 @@ def create_app(config_object=Config):
     # Running as a Home Assistant add-on: the Supervisor injects this token and
     # nothing else does. Read once here; auth narrows open-mode trust on it.
     app.config["UNDER_SUPERVISOR"] = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    # HA ingress exists only under the Supervisor, so its identity headers are
+    # trusted only there (auth._request_from_ingress). Its own key so a test can
+    # model ingress without also narrowing open mode.
+    app.config["INGRESS_TRUSTED"] = app.config["UNDER_SUPERVISOR"]
     for warning in settings.warnings:
         _LOGGER.warning("Configuration: %s", warning)
     _db_uri = app.config["SQLALCHEMY_DATABASE_URI"]
