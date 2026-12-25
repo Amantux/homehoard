@@ -63,6 +63,39 @@ def test_an_existing_long_password_still_signs_in(app, client):
     assert r.status_code == 200
 
 
+# Minted by passlib 1.7.4 + bcrypt 4.0.1 (the pins before bcrypt 5), which dropped every
+# byte past the 72nd. bcrypt 5 raises on such a secret instead, so these only verify
+# while the app cuts to 72 bytes itself. The second cut lands inside an "é".
+_LEGACY = [
+    ("correct horse battery staple " * 3,  # 87 bytes
+     "$2b$04$LssLBqh0d5TlstrJbxmWW.lzxNmCbXH6WewPwVLWQX4diP9ww/jaW"),
+    ("a" + "\u00e9" * 40,  # 81 bytes
+     "$2b$04$YNHWXWaoePYY3Cp5U51rwOGoTg51UAQsSYpxp2kLUBKiYBzZ10TwG"),
+]
+
+
+@pytest.mark.parametrize("password, legacy_hash", _LEGACY)
+def test_a_long_password_hashed_by_the_old_bcrypt_still_signs_in(app, client,
+                                                                 password, legacy_hash):
+    with app.app_context():
+        g = Group(name="Old")
+        db.session.add(g)
+        db.session.flush()
+        db.session.add(User(name="Old", email="old@o.com", password_hash=legacy_hash,
+                            group_id=g.id, is_owner=True))
+        db.session.commit()
+    login = {"username": "old@o.com", "password": password}
+    assert client.post(f"{H}/users/login", json=login).status_code == 200
+    login["password"] = password[:-30]
+    assert client.post(f"{H}/users/login", json=login).status_code == 401
+
+
+def test_a_long_password_for_no_such_account_is_a_401(client):
+    """The dummy-hash verify that hides whether an account exists must not raise."""
+    r = client.post(f"{H}/users/login", json={"username": "nobody@o.com", "password": "d" * 90})
+    assert r.status_code == 401
+
+
 # --- vault passphrases ---------------------------------------------------
 
 def _set(c, phrase, current=None):
@@ -95,6 +128,17 @@ def test_an_existing_short_passphrase_still_unlocks_and_can_be_replaced(app, aut
         db.session.commit()
     assert auth_client.post(f"{H}/vault/unlock", json={"phrase": "1234"}).status_code == 200
     assert _set(auth_client, "a longer one", current="1234").status_code == 200
+
+
+@pytest.mark.parametrize("phrase, legacy_hash", _LEGACY)
+def test_a_long_passphrase_hashed_by_the_old_bcrypt_still_unlocks(app, auth_client, gid,
+                                                                  phrase, legacy_hash):
+    with app.app_context():
+        db.session.get(Group, gid).vault_passphrase_hash = legacy_hash
+        db.session.commit()
+    assert auth_client.post(f"{H}/vault/unlock", json={"phrase": phrase[:-30]}).status_code == 403
+    assert auth_client.post(f"{H}/vault/unlock", json={"phrase": phrase}).status_code == 200
+    assert _set(auth_client, "a shorter one", current=phrase).status_code == 200
 
 
 # --- persisted failure counters -------------------------------------------
