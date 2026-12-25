@@ -83,14 +83,14 @@ def test_a_merged_items_qr_codes_follow_it_and_come_back_on_undo(auth_client):
         restored["id"]
 
 
-def test_undo_after_keeper_deleted_is_409(auth_client):
+def test_undo_after_keeper_deleted_is_404(auth_client):
     keep = _item(auth_client, "AA batteries", quantity=6)
     dupe = _item(auth_client, "AA batteries", quantity=4)
     merged = _merge(auth_client, keep["id"], dupe["id"])
     auth_client.delete(f"/api/v1/items/{keep['id']}")
 
     r = auth_client.post("/api/v1/items/undo-merge", json=merged["undo"])
-    assert r.status_code == 409, r.get_data(as_text=True)
+    assert r.status_code == 404, r.get_data(as_text=True)
     assert "error" in r.get_json()
 
 
@@ -120,3 +120,7 @@ def test_cross_group_undo_payload_refused(auth_client, app):
 
     r = other.post("/api/v1/items/undo-merge", json=merged["undo"])
     assert r.status_code == 404, "another household replayed our undo payload"
+    # ... and says exactly what a missing keeper says (no existence oracle).
+    auth_client.delete(f"/api/v1/items/{merged['undo']['keepId']}")
+    gone = auth_client.post("/api/v1/items/undo-merge", json=merged["undo"])
+    assert (gone.status_code, gone.get_json()) == (r.status_code, r.get_json())

@@ -13,7 +13,7 @@ import functools
 import logging
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import jwt
 from flask import current_app, g, request, jsonify
@@ -50,16 +50,40 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user: User) -> str:
+# A session renewed through /users/refresh can live this long from the original
+# sign-in, and no longer (or JWT_EXPIRES, if an operator configured that longer).
+MAX_SESSION_AGE = timedelta(days=30)
+
+
+def max_session_age() -> timedelta:
+    return max(MAX_SESSION_AGE, current_app.config["JWT_EXPIRES"])
+
+
+def create_token(user: User, original_issue: int | None = None) -> str:
+    """A login JWT. ``oiat`` is the original sign-in (whole seconds), carried
+    unchanged across refreshes so a chain of them can't outlive max_session_age();
+    ``ims`` is the issue instant in milliseconds, which sign-out compares against
+    (``iat`` has whole-second precision)."""
     now = datetime.now(timezone.utc)
-    payload = {"sub": user.id, "iat": now, "exp": now + current_app.config["JWT_EXPIRES"]}
+    exp = now + current_app.config["JWT_EXPIRES"]
+    if original_issue is None:
+        original_issue = int(now.timestamp())
+    else:
+        exp = min(exp, datetime.fromtimestamp(original_issue, timezone.utc) + max_session_age())
+    payload = {"sub": user.id, "iat": now, "exp": exp, "oiat": original_issue,
+               "ims": int(now.timestamp() * 1000)}
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
+
+
+# Every token we mint carries these; one without them was not minted here.
+_JWT_OPTIONS = {"require": ["exp", "iat", "sub"]}
 
 
 def decode_token(token: str):
     try:
         payload = jwt.decode(
-            token, current_app.config["SECRET_KEY"], algorithms=["HS256"]
+            token, current_app.config["SECRET_KEY"], algorithms=["HS256"],
+            options=_JWT_OPTIONS,
         )
         return payload.get("sub")
     except jwt.PyJWTError:
@@ -74,7 +98,8 @@ def _user_from_jwt(token: str):
     the one change-password hands back — stays valid."""
     try:
         payload = jwt.decode(
-            token, current_app.config["SECRET_KEY"], algorithms=["HS256"]
+            token, current_app.config["SECRET_KEY"], algorithms=["HS256"],
+            options=_JWT_OPTIONS,
         )
     except jwt.PyJWTError:
         return None
@@ -88,6 +113,20 @@ def _user_from_jwt(token: str):
         # Fail closed: a token with no usable iat can't prove it postdates the change.
         if not isinstance(iat, (int, float)) or iat < int(changed.timestamp()):
             return None
+    signed_out = as_utc(user.sessions_valid_after)
+    if signed_out is not None:
+        # Millisecond precision, so a sign-in right after a sign-out still works
+        # while the token that signed out (and every older one) does not. A
+        # token from before `ims` existed falls back to the start of its iat second.
+        issued_ms = payload.get("ims")
+        if not isinstance(issued_ms, int):
+            iat = payload.get("iat")
+            if not isinstance(iat, (int, float)):
+                return None
+            issued_ms = int(iat) * 1000
+        if issued_ms <= int(signed_out.timestamp() * 1000):
+            return None
+    g.jwt_payload = payload
     return user
 
 
@@ -152,6 +191,12 @@ def _group_race_probe():
     this to hold one caller here and let a second, UNLOCKED caller run the same
     read concurrently, proving the lock — not luck — is what stops two
     households from being created. No-op in production."""
+
+
+def _owner_race_probe():
+    """Test seam only, like _group_race_probe: called in _ingress_user between
+    the owner count and the insert, inside _group_bootstrap_lock(). No-op in
+    production."""
 
 
 def _resolve_bootstrap_group() -> Group:
@@ -241,7 +286,10 @@ def _raw_peer():
 
 
 def _request_from_ingress() -> bool:
-    return _raw_peer() == _INGRESS_SOURCE
+    """Is this request from HA ingress? Only as an add-on: outside Home Assistant
+    there is no ingress, and in a standalone Docker network any host can hold
+    172.30.32.2 and assert whatever identity it likes."""
+    return bool(current_app.config.get("INGRESS_TRUSTED")) and _raw_peer() == _INGRESS_SOURCE
 
 
 # Open-mode exposure warning: DISABLE_AUTH is meant for HA ingress only, so a
@@ -298,35 +346,40 @@ def _ingress_user():
                 db.session.rollback()
         return user
 
+    # The lock spans the owner count AND the insert's commit: two HA users'
+    # first-ever requests on different workers would otherwise both count zero
+    # owners and both become owner.
+    password_hash = hash_password(secrets.token_urlsafe(32))  # slow: outside the lock
     with _group_bootstrap_lock():
         group = _resolve_bootstrap_group()
-    # Count owners among REAL HA users only, so a legacy synthetic local user
-    # (ha_user_id NULL, is_owner True) doesn't lock the first real HA user out.
-    has_owner = db.session.query(User).filter(
-        User.group_id == group.id,
-        User.is_owner.is_(True),
-        User.ha_user_id.isnot(None),
-    ).count() > 0
-    user = User(name=real_name or "Home Assistant user",
-                email=f"ha:{ha_id}",
-                # Random, discarded — this account authenticates only via the
-                # trusted ingress header, never via /users/login.
-                password_hash=hash_password(secrets.token_urlsafe(32)),
-                is_owner=not has_owner, ha_user_id=ha_id, group_id=group.id)
-    db.session.add(user)
-    # Race-safe: parallel first-load requests from one HA user can collide on the
-    # ha_user_id/email unique index — let one win, re-read for the rest.
-    try:
-        db.session.commit()
-        return user
-    except IntegrityError:
-        db.session.rollback()
-        return db.session.query(User).filter_by(ha_user_id=ha_id).first()
-    except BackupInProgress:
-        # A brand-new HA user's first load during a backup (seconds long) can't
-        # be provisioned read-only: roll back and let the curated 503 answer.
-        db.session.rollback()
-        raise
+        # Count owners among REAL HA users only, so a legacy synthetic local user
+        # (ha_user_id NULL, is_owner True) doesn't lock the first real HA user out.
+        has_owner = db.session.query(User).filter(
+            User.group_id == group.id,
+            User.is_owner.is_(True),
+            User.ha_user_id.isnot(None),
+        ).count() > 0
+        _owner_race_probe()
+        user = User(name=real_name or "Home Assistant user",
+                    email=f"ha:{ha_id}",
+                    # Random, discarded — this account authenticates only via the
+                    # trusted ingress header, never via /users/login.
+                    password_hash=password_hash,
+                    is_owner=not has_owner, ha_user_id=ha_id, group_id=group.id)
+        db.session.add(user)
+        # Race-safe: parallel first-load requests from one HA user can collide on the
+        # ha_user_id/email unique index — let one win, re-read for the rest.
+        try:
+            db.session.commit()
+            return user
+        except IntegrityError:
+            db.session.rollback()
+            return db.session.query(User).filter_by(ha_user_id=ha_id).first()
+        except BackupInProgress:
+            # A brand-new HA user's first load during a backup (seconds long) can't
+            # be provisioned read-only: roll back and let the curated 503 answer.
+            db.session.rollback()
+            raise
 
 
 def load_current_user():
@@ -360,6 +413,7 @@ def _resolve_current_user():
     # it on EVERY path (JWT, ingress, open mode too) so nothing carries over
     # from an earlier resolution in the same context.
     g.pop("vault_credential", None)
+    g.pop("jwt_payload", None)
     # Only an API key can be read-only; it overwrites this. JWT, ingress and the
     # open-mode fallback are explicitly write.
     g.token_access = "write"
@@ -390,6 +444,15 @@ def _resolve_current_user():
         return ingress
 
     if current_app.config["DISABLE_AUTH"]:
+        # As an add-on, open mode is for HA ingress: the keyless owner fallback
+        # is for the ingress peer and loopback (healthcheck, MCP sidecar) only.
+        # Another add-on or a LAN host reaching the port needs a credential; the
+        # HA integration already presents the discovery token. Standalone open
+        # mode is unchanged and only warns.
+        if current_app.config.get("UNDER_SUPERVISOR"):
+            peer = _raw_peer()
+            if peer != _INGRESS_SOURCE and peer not in _LOOPBACK_PEERS:
+                return None
         _warn_open_mode_exposure()
         return _default_user()
 
@@ -535,7 +598,8 @@ def login_required(fn):
 
 def owner_required(fn):
     """Like login_required, but 403s a non-owner — for household config members
-    shouldn't change (API keys, notifiers)."""
+    shouldn't change (API keys, the vault passphrase, invitations, membership).
+    Notifiers are not owner-only (they are login_required)."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         user = load_current_user()

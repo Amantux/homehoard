@@ -122,8 +122,16 @@ def test_backup_carries_no_file_nothing_points_at(app, auth_client):
     gone = _attach(auth_client, item, "gone-item.png", "photo")
     on_disk = _path(app, gone)
     assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
-    assert os.path.exists(on_disk), "this test needs the delete to have left the file"
+    # Deleting now removes the file, so recreate what an older version's delete left
+    # behind: a Document row and its file with no attachment pointing at them.
     with app.app_context():
+        from app.extensions import db
+        from app.models import Document, Group
+        with open(on_disk, "wb") as f:
+            f.write(_png())
+        db.session.add(Document(title="gone", path=on_disk, group_id=db.session.query(Group).first().id))
+        db.session.commit()
+        assert os.path.exists(on_disk)
         with open(os.path.join(app.config["attachments_dir"](), "stray-file.jpg"), "wb") as f:
             f.write(b"jpegbytes")
 

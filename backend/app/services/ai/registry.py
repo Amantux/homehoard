@@ -86,7 +86,13 @@ def resolve_job_provider(kind: str, opts: dict | None = None) -> AIProvider | No
     provider = opts.get("provider") or pref["provider"]
     model = opts.get("model") or pref["model"]
     base_url = (opts.get("baseUrl") or pref["base_url"] or "").strip()
-    api_key = opts.get("apiKey") or pref["api_key"]
+    run_url = (opts.get("baseUrl") or "").strip()
+    if run_url and run_url != (pref["base_url"] or "").strip():
+        # A server named for this run alone gets only a key named with it: the stored
+        # key belongs to the stored server (HH-10).
+        api_key = opts.get("apiKey")
+    else:
+        api_key = opts.get("apiKey") or pref["api_key"]
     if not (provider or model or base_url or api_key):
         return None
     # Validated at the point of USE, not only where it was saved: this value can

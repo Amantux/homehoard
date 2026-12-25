@@ -250,3 +250,42 @@ def test_copy_handles_legacy_duplicate_asset_ids(app, tmp_path):
         aids = sorted(r[0] for r in c.execute(text("SELECT asset_id FROM items")))
     assert aids == [1, 2]  # the duplicate was renumbered to a distinct id
     eng.dispose()
+
+
+# --- HH-17: curated errors, rebuilt target URL ------------------------------
+def test_rebuild_target_url_drops_libpq_file_and_host_parameters():
+    from app.services.db_copy import rebuild_target_url
+    url = rebuild_target_url(
+        "postgresql+psycopg://u:p%40ss@db.example:5433/hh"
+        "?passfile=/etc/passwd&sslkey=/k&host=/tmp&hostaddr=127.0.0.1&sslmode=require")
+    assert url == "postgresql+psycopg://u:p%40ss@db.example:5433/hh?sslmode=require"
+    bare = rebuild_target_url("postgresql://u:p@h/db?service=x&sslmode=bogus")
+    assert bare == "postgresql://u:p@h/db"
+
+
+def test_migrate_hands_the_rebuilt_url_to_the_copy(app, monkeypatch):
+    seen = {}
+    monkeypatch.setattr("app.services.db_copy.copy_database",
+                        lambda s, t: seen.setdefault("t", t) and {"ok": True})
+    migrate_sqlite_to_postgres("sqlite:///x.db", "postgresql://u:p@h/db?passfile=/etc/passwd")
+    assert "passfile" not in seen["t"]
+
+
+def test_unreadable_source_message_is_curated(tmp_path):
+    from app.services.db_copy import SourceUnreadable
+    missing = f"sqlite:///{tmp_path}/no/such/dir/x.db"
+    with pytest.raises(SourceUnreadable) as ei:
+        copy_database(missing, f"sqlite:///{tmp_path}/t.db")
+    assert "no/such/dir" not in str(ei.value) and "sqlite" not in str(ei.value).lower()
+
+
+def test_endpoint_connection_failure_returns_fixed_text_and_request_id(auth_client, monkeypatch):
+    def boom(source, target):
+        raise RuntimeError('connection to server at "127.0.0.1", port 1 failed: refused')
+    monkeypatch.setattr("app.services.db_copy.migrate_sqlite_to_postgres", boom)
+    r = auth_client.post("/api/v1/migrate/postgres",
+                         json={"targetUrl": "postgresql://u:p@127.0.0.1:1/db"})
+    assert r.status_code == 400
+    body = r.get_json()
+    assert "127.0.0.1" not in body["error"] and "port" not in body["error"]
+    assert body["requestId"]

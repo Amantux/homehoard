@@ -67,7 +67,10 @@ Three steps:
 
 1. **Create your household** — register from the sign-in page (**Sign in →
    Need an account? Register**); the household is created with it (API:
-   `POST /users/register`). Running behind the Home Assistant add-on, or with
+   `POST /users/register`). With the bundled `docker-compose.yml`, sign-up is open only until the
+   first account exists and then closes by itself, so register right after the
+   first start (set `HBOX_ALLOW_REGISTRATION=true` in your `.env` to keep it
+   open). Running behind the Home Assistant add-on, or with
    `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
    this step is done for you.
 2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
@@ -144,7 +147,7 @@ manual configuration needed.
 [![Start setting up HomeHoard integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=homehoard)
 
 The add-on opens from the sidebar (Ingress, no separate login), stores data in
-`/share/homehoard`, and builds for **aarch64** (Raspberry Pi 5) and amd64.
+the add-on's private `/data` volume, and builds for **aarch64** (Raspberry Pi 5) and amd64.
 
 #### Connecting a **standalone** HomeHoard (auth enabled)
 
@@ -257,7 +260,8 @@ integration — so an **LLM-powered** Assist can call them directly. Everything
   `suggest_placement` (*"where should this go?"* — ranks bins/locations by where
   similar items already live)
 - **Act** — `check_out_item`, `check_in_item`, `set_checkout_details`,
-  `update_item` (edit details), `move_item` (into a bin/location)
+  `update_item` (edit details), `move_item` (into a bin/location),
+  `merge_duplicate_items` (preview, then confirm) and `undo_merge` (reverses a merge)
 
 > Adding and deleting items are intentionally **not** exposed to Home Assistant —
 > do that in the app. HA is for finding, checking out, editing, and moving.
@@ -279,6 +283,11 @@ integration — so an **LLM-powered** Assist can call them directly. Everything
   non-LLM agent, use the voice sentences above instead.
 - Standalone (outside HA): `python backend/mcp_server.py`
   (`HBOX_MCP_API` points it at the app's API; defaults to `http://127.0.0.1:7745/api/v1`).
+  With authentication on (`HBOX_DISABLE_AUTH=false`), every MCP request needs an
+  MCP- or Full-scoped API key unless you set `HBOX_MCP_KEY_REQUIRED=false`; a
+  keyless server bound to a non-loopback address then refuses to start unless
+  `HBOX_MCP_SERVER_TOKEN` is set. A read-only key only restricts a client while
+  keys are required — on an open endpoint the client can drop the key.
 
 Example automation:
 
@@ -600,6 +609,12 @@ pip install -r requirements.txt
 python seed.py          # optional demo data
 python run.py           # serves http://localhost:7745
 ```
+
+**Dependencies:** `backend/requirements.txt` is the human-edited input (and what
+Dependabot bumps); the image installs the hash-locked `backend/requirements.lock`.
+After changing `requirements.txt` (including a Dependabot PR), run
+`scripts/relock.sh` and commit `backend/requirements.lock` (needs Docker; it
+resolves on the image's own Python).
 
 Frontend (hot-reload dev server, proxies /api to :7745):
 

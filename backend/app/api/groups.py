@@ -4,12 +4,15 @@ from datetime import datetime, timezone, timedelta
 from flask import Blueprint, jsonify
 
 from ..extensions import db
-from ..models import GroupInvitation, Item, Label, Location, User
-from ..auth import login_required, owner_required, current_group
-from ..schemas.serializers import group_out
+from ..models import GroupInvitation, Item, Label, Location, User, VaultAttempt, hash_token
+from ..auth import (
+    DEFAULT_EMAIL, current_group, current_user, login_required, no_api_key, owner_required,
+)
+from ..schemas.serializers import group_out, iso
 from ..services import money
 from ..services import vault
-from ._validation import json_body
+from ._scoping import get_owned_or_404
+from ._validation import abort_fields, json_body
 
 bp = Blueprint("groups", __name__)
 
@@ -33,6 +36,12 @@ def update_group():
     return jsonify(group_out(group))
 
 
+# An invitation is a reusable credential to join the household, so its reach is
+# bounded rather than caller-chosen.
+MAX_INVITATION_USES = 50
+MAX_INVITATION_DAYS = 30
+
+
 @bp.post("/groups/invitations")
 @owner_required
 def create_invitation():
@@ -42,17 +51,116 @@ def create_invitation():
         uses = int(data.get("uses", 1) or 1)
     except (TypeError, ValueError):
         return jsonify({"error": "uses must be an integer"}), 422
-    days = int(data.get("expiresAt", 7)) if isinstance(data.get("expiresAt"), int) else 7
+    if not 1 <= uses <= MAX_INVITATION_USES:
+        abort_fields({"uses": f"must be between 1 and {MAX_INVITATION_USES}"},
+                     f"an invitation can be used 1 to {MAX_INVITATION_USES} times")
+    raw_days = data.get("expiresAt", 7)
+    # A whole number of days; anything else (homebox clients send a date) keeps the
+    # default, as before.
+    days = raw_days if isinstance(raw_days, int) and not isinstance(raw_days, bool) else 7
+    if not 1 <= days <= MAX_INVITATION_DAYS:
+        abort_fields({"expiresAt": f"must be between 1 and {MAX_INVITATION_DAYS} days"},
+                     f"an invitation can last 1 to {MAX_INVITATION_DAYS} days")
     token = secrets.token_urlsafe(24)
     inv = GroupInvitation(
-        token=token,
+        # Only the hash is stored, like an API key: the raw token is shown once, here.
+        token=hash_token(token),
         uses=uses,
         expires_at=(datetime.now(timezone.utc) + timedelta(days=days)).isoformat(),
         group_id=group.id,
     )
     db.session.add(inv)
     db.session.commit()
-    return jsonify({"token": token, "uses": uses, "expiresAt": inv.expires_at}), 201
+    return jsonify({"id": inv.id, "token": token, "uses": uses,
+                    "expiresAt": inv.expires_at}), 201
+
+
+def _invitation_out(inv):
+    # Never the token: only its hash is kept, and it would be a way in.
+    return {"id": inv.id, "uses": inv.uses, "expiresAt": inv.expires_at,
+            "createdAt": iso(inv.created_at)}
+
+
+@bp.get("/groups/invitations")
+@owner_required
+def list_invitations():
+    invs = (db.session.query(GroupInvitation)
+            .filter_by(group_id=current_group().id)
+            .order_by(GroupInvitation.created_at.asc()).all())
+    return jsonify([_invitation_out(i) for i in invs])
+
+
+@bp.delete("/groups/invitations/<inv_id>")
+@owner_required
+def revoke_invitation(inv_id):
+    db.session.delete(get_owned_or_404(GroupInvitation, inv_id))
+    db.session.commit()
+    return "", 204
+
+
+def _member_out(u):
+    # builtIn: the shared local account remove_member refuses, so the UI can say so
+    # up front instead of offering an action that only ever 409s.
+    return {"id": u.id, "name": u.name, "email": u.email, "isOwner": bool(u.is_owner),
+            "ha": bool(u.ha_user_id), "builtIn": u.email == DEFAULT_EMAIL,
+            "createdAt": iso(u.created_at)}
+
+
+def _other_owners(user) -> int:
+    return db.session.query(User).filter(
+        User.group_id == user.group_id, User.is_owner.is_(True), User.id != user.id).count()
+
+
+@bp.get("/groups/members")
+@owner_required
+def list_members():
+    users = (db.session.query(User).filter_by(group_id=current_group().id)
+             .order_by(User.created_at.asc()).all())
+    return jsonify([_member_out(u) for u in users])
+
+
+@bp.delete("/groups/members/<user_id>")
+@owner_required
+@no_api_key  # membership is for a person signed in, not a key acting as its owner
+def remove_member(user_id):
+    """Remove someone from the household: their account, API keys, notifiers and
+    vault unlocks go with it. Not yourself (that is DELETE /users/self), not the
+    last owner, and not the built-in local account the HA integration token is
+    bound to. An HA user removed here is provisioned again, as a member, the next
+    time they open HomeHoard through Home Assistant."""
+    target = get_owned_or_404(User, user_id)
+    if target.id == current_user().id:
+        return jsonify({"error": "you can't remove yourself: leave the household "
+                                 "from your own account instead"}), 409
+    if target.email == DEFAULT_EMAIL:
+        return jsonify({"error": "the built-in local account can't be removed: "
+                                 "Home Assistant's connection signs in as it"}), 409
+    if target.is_owner and _other_owners(target) == 0:
+        return jsonify({"error": "that is the last owner of this household"}), 409
+    vault.lock_all_for_user(target.id)  # an unlock row names its user; commits
+    db.session.query(VaultAttempt).filter_by(scope_key=f"user:{target.id}").delete(
+        synchronize_session=False)
+    db.session.delete(target)  # cascades to their API keys and notifiers
+    db.session.commit()
+    return "", 204
+
+
+@bp.put("/groups/members/<user_id>/owner")
+@owner_required
+@no_api_key
+def set_member_owner(user_id):
+    """Grant (``{"isOwner": true}``) or revoke owner. Revoking is refused when it
+    would leave the household with no owner."""
+    target = get_owned_or_404(User, user_id)  # first: another household's id is a 404
+    is_owner = json_body().get("isOwner")
+    if type(is_owner) is not bool:
+        abort_fields({"isOwner": "must be true or false"}, "isOwner must be true or false")
+    if not is_owner and target.is_owner and _other_owners(target) == 0:
+        return jsonify({"error": "that is the last owner of this household: make someone "
+                                 "else an owner first"}), 409
+    target.is_owner = is_owner
+    db.session.commit()
+    return jsonify(_member_out(target))
 
 
 @bp.get("/groups/statistics")

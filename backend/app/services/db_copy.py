@@ -165,7 +165,13 @@ def copy_database(source_url: str, target_url: str) -> dict:
                 data = {t.name: [dict(r) for r in sconn.execute(select(t)).mappings()]
                         for t in tables}
         except Exception as exc:  # noqa: BLE001
-            raise SourceUnreadable(str(exc)) from exc
+            # Raw driver text stays in the server log (redacted); the caller gets a
+            # curated message.
+            from .ai.base import safe_upstream_detail
+            _LOGGER.warning("migration: source database unreadable: %s",
+                            safe_upstream_detail(exc))
+            raise SourceUnreadable("the built-in database could not be read; "
+                                   "see the HomeHoard log for details") from exc
 
         # A column added by a later migration is NULL on pre-existing source rows,
         # but the target schema (from the models) declares it NOT NULL — fill those.
@@ -201,6 +207,30 @@ def copy_database(source_url: str, target_url: str) -> dict:
         _dispose(source, target)
 
 
+_SSLMODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+
+
+def rebuild_target_url(url: str) -> str:
+    """The target URL rebuilt from its parsed scheme, user, password, host, port and
+    database only. Every other query parameter is dropped: libpq reads files
+    (``passfile``, ``sslkey``, ``sslrootcert``) and can redirect the connection
+    (``host``, ``hostaddr``, ``service``) from them. ``sslmode`` is the one exception,
+    kept when it is a known value, because dropping it would silently downgrade TLS."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        parsed = make_url(url)
+    except ArgumentError as exc:
+        raise DbCopyError("the target URL is not a valid database URL") from exc
+    query = {}
+    mode = parsed.query.get("sslmode")
+    if isinstance(mode, str) and mode in _SSLMODES:
+        query["sslmode"] = mode
+    clean = parsed.set(query=query)
+    return clean.render_as_string(hide_password=False)
+
+
 def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
     """``copy_database`` with the SQLite -> Postgres policy enforced."""
     norm = Config._normalize_db_url(target_url.strip())
@@ -211,4 +241,4 @@ def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
             "the migration target must be a postgresql:// URL "
             "(e.g. postgresql+psycopg://user:pass@host:5432/dbname)"
         )
-    return copy_database(source_url, norm)
+    return copy_database(source_url, rebuild_target_url(norm))

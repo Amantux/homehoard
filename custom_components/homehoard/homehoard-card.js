@@ -250,7 +250,7 @@ class HomeHoardCard extends HTMLElement {
       ["Maint. overdue", this._num("maintenance_overdue")],
     ];
     $("tiles").innerHTML = tiles
-      .map(([l, v]) => `<div class="tile"><div class="v">${v}</div><div class="l">${l}</div></div>`)
+      .map(([l, v]) => `<div class="tile"><div class="v">${this._esc(v)}</div><div class="l">${this._esc(l)}</div></div>`)
       .join("");
 
     const checked = this._attr("checked_out", "items");
@@ -273,7 +273,7 @@ class HomeHoardCard extends HTMLElement {
     $("locations").innerHTML = locs.length
       ? locs.map((l) =>
           `<li>📍 <span>${this._esc(l.name)}</span><span class="grow"></span>` +
-          `<span class="muted">${l.itemCount} items · ${l.binCount} bins</span></li>`).join("")
+          `<span class="muted">${this._esc(l.itemCount)} items · ${this._esc(l.binCount)} bins</span></li>`).join("")
       : `<li class="muted">No locations yet.</li>`;
   }
 
@@ -283,8 +283,8 @@ class HomeHoardCard extends HTMLElement {
     return isNaN(n) ? v : n.toLocaleString(undefined, { maximumFractionDigits: 0 });
   }
   _esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 }
 

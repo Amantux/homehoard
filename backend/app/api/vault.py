@@ -4,14 +4,14 @@ The REST API is the only implementation — the MCP tools and the chat handlers
 are thin wrappers over these, so the three surfaces cannot drift on what
 "unlocked" means.
 """
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, g, jsonify, request
 from limits import parse_many
 
 from ..auth import current_group, current_user, login_required, no_api_key, owner_required
 import logging
 
 from ..extensions import db, limiter
-from ..services import vault
+from ..services import vault, vault_attempts
 from ._validation import json_body
 
 bp = Blueprint("vault", __name__)
@@ -20,6 +20,11 @@ _LOGGER = logging.getLogger("homehoard.vault")
 
 # bcrypt already bounds the work, but an unbounded body is still pointless work.
 _MAX_PHRASE = 1024
+# bcrypt reads only the first 72 bytes, so a NEW phrase past that is refused rather
+# than silently cut short; and a new phrase needs at least 8 characters. An
+# existing shorter phrase still unlocks.
+_MAX_PHRASE_BYTES = 72
+_MIN_PHRASE = 8
 
 # Passphrase guesses are a guessable-secret oracle, so every surface that takes
 # one (POST /vault/unlock, the current phrase on POST /vault/passphrase and the
@@ -53,13 +58,18 @@ def _hit(items, key: str, scope: str) -> bool:
 
 def user_unlock_attempt_allowed() -> bool:
     """Consume one attempt from the per-user unlock bucket and, only if that allows it,
-    from the household's. Not the credential bucket. Call after authentication. Always
-    True when the limiter is disabled."""
-    if not limiter.enabled:
-        return True
-    return (_hit(_USER_UNLOCK_ITEMS, f"user:{current_user().id}", _USER_UNLOCK_SCOPE)
+    from the household's. Not the credential bucket. Call after authentication. Then,
+    limiter or not, False while the user or household is in a lockout from failed
+    guesses recorded in the database (services/vault_attempts.py)."""
+    if limiter.enabled and not (
+            _hit(_USER_UNLOCK_ITEMS, f"user:{current_user().id}", _USER_UNLOCK_SCOPE)
             and _hit(_HOUSEHOLD_UNLOCK_ITEMS, f"group:{current_group().id}",
-                     _HOUSEHOLD_UNLOCK_SCOPE))
+                     _HOUSEHOLD_UNLOCK_SCOPE)):
+        return False
+    group, user = g.get("current_group"), g.get("current_user")
+    if group is None:  # not an authenticated request (a test driving a tool directly)
+        return True
+    return not vault_attempts.locked_out(group.id, getattr(user, "id", None))
 
 
 def unlock_attempt_allowed() -> bool:
@@ -69,12 +79,11 @@ def unlock_attempt_allowed() -> bool:
     POST /vault/unlock gets the credential hit from its decorator and calls
     user_unlock_attempt_allowed() only, so each bucket is hit once per attempt.
     False = exhausted: do not try the passphrase."""
-    if not limiter.enabled:
-        return True
-    for lim in _UNLOCK_LIMIT:
-        if not _hit([lim.limit], lim.key_func(),
-                    lim.scope_for(request.endpoint or "", request.method)):
-            return False
+    if limiter.enabled:
+        for lim in _UNLOCK_LIMIT:
+            if not _hit([lim.limit], lim.key_func(),
+                        lim.scope_for(request.endpoint or "", request.method)):
+                return False
     return user_unlock_attempt_allowed()
 
 
@@ -109,8 +118,12 @@ def set_passphrase():
     phrase = _phrase(data).strip()
     if not phrase:
         return jsonify({"error": "phrase required"}), 422
-    if len(phrase) > _MAX_PHRASE:
-        return jsonify({"error": "phrase is too long"}), 422
+    if len(phrase.encode("utf-8")) > _MAX_PHRASE_BYTES:
+        return jsonify({"error": f"the passphrase can be at most {_MAX_PHRASE_BYTES} bytes "
+                                 "(accented letters and emoji count as more than one)"}), 422
+    if len(phrase) < _MIN_PHRASE:
+        return jsonify({"error": f"the passphrase needs at least {_MIN_PHRASE} "
+                                 "characters"}), 422
     if "\x00" in phrase:  # bcrypt raises on one
         return jsonify({"error": "phrase has a character it can't hold"}), 422
 
@@ -120,6 +133,8 @@ def set_passphrase():
             abort(429)
         current = _phrase(data, "currentPhrase").strip()
         if not vault.check_passphrase(group, current):
+            vault_attempts.record_failure(group.id, current_user().id)
+            db.session.commit()
             # 403, not 401: a wrong vault phrase is a refused action, not a
             # dead session. The SPA treats every 401 as "signed out".
             return jsonify({"error": "current passphrase is incorrect"}), 403
@@ -143,6 +158,7 @@ def unlock():
     if not vault.configured(group):
         return jsonify({"error": "no vault passphrase is set"}), 409
     if not vault.unlock(group, current_user(), phrase):
+        db.session.commit()  # the failed guess it recorded
         # Deliberately the same message whatever went wrong, and the attempted
         # value is never echoed or logged.
         return jsonify({"error": "incorrect passphrase"}), 403

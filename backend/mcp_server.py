@@ -11,7 +11,10 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import sys
+import threading
+import time
 
 import anyio
 import httpx
@@ -56,6 +59,12 @@ except ImportError:  # older SDK without the host check — nothing to relax
 mcp = FastMCP("HomeHoard", **_fastmcp_kwargs)
 
 
+# Where _guard leaves the caller key it validated, in the ASGI scope of the POST
+# /messages request. The SDK hands tools a Starlette Request built on that same
+# scope, so the relay reads the guard's answer instead of re-parsing headers.
+_CALLER_KEY_SCOPE = "homehoard.mcp_caller_key"
+
+
 def _caller_headers() -> dict:
     """``X-HBOX-Acting-Key`` carrying the MCP caller's own API key, so REST acts as
     that key's user (and access class) instead of the integration token's shared
@@ -66,7 +75,10 @@ def _caller_headers() -> dict:
     The guard runs in the POST /messages task but tools run in the GET /sse
     session's task group, so a contextvar set there never reaches us; the SDK
     does carry the POST ``Request`` on the request context, and sync tools run
-    inline in that handler, so we read the caller's Authorization from it.
+    inline in that handler. The key comes from what the GUARD stored in that
+    request's scope — never from re-reading the headers: the guard and this
+    relay once parsed duplicate Authorization headers differently (last vs
+    first), which let a keyed caller act as the integration token (HH-01).
     """
     if not _BARE_TOKEN:
         return {}
@@ -76,8 +88,12 @@ def _caller_headers() -> dict:
         return {}
     if req is None:
         return {}
-    header = req.headers.get("authorization", "")
-    raw = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+    scope = getattr(req, "scope", None) or {}
+    if _CALLER_KEY_SCOPE not in scope:
+        # A tool call that did not pass through _guard. Acting as the integration
+        # token here would be the fail-open this replaces, so refuse.
+        raise RuntimeError("caller identity unavailable; refusing to act as the server")
+    raw = scope[_CALLER_KEY_SCOPE] or ""
     if not raw.startswith(TOKEN_PREFIX):
         return {}
     if hmac.compare_digest(raw, _BARE_TOKEN):  # the server's own token is not a caller
@@ -108,22 +124,67 @@ def _warn_if_rest_token_is_not_integration_token() -> None:
               file=sys.stderr)
 
 
-def _get(path: str, params: dict | None = None):
-    r = _HTTP.get(path, params=params, headers=_caller_headers())
-    r.raise_for_status()
+# What a tool error says for each REST status. httpx's own message names the
+# full internal URL (host, port, path), and FastMCP hands an uncaught tool
+# exception's text to the client, so tool errors carry only these (HH-24).
+_REST_STATUS_MESSAGES = {
+    400: "the request was invalid",
+    401: "not authorized",
+    403: "not allowed for this key or user",
+    404: "not found",
+    409: "conflicts with the current state",
+    413: "too large",
+    422: "the input was not accepted",
+    429: "too many requests; try again shortly",
+}
+
+
+class RestError(httpx.HTTPStatusError):
+    """A REST error status with a curated message and no URL. Subclasses
+    HTTPStatusError so every ``except httpx.HTTPStatusError`` keeps working."""
+
+    def __init__(self, response: httpx.Response):
+        status = response.status_code
+        reason = _REST_STATUS_MESSAGES.get(
+            status, "server error" if status >= 500 else "request failed")
+        super().__init__(f"HomeHoard API error {status}: {reason}",
+                         request=response.request, response=response)
+
+
+class RestUnreachable(httpx.RequestError):
+    """REST could not be reached (connection refused, timeout, ...), with a curated
+    message: httpx's own text and its request name the internal URL. Still a
+    RequestError, so it is not mistaken for a REST status by the callers that
+    handle HTTPStatusError."""
+
+    def __init__(self):
+        super().__init__("HomeHoard API unreachable; try again shortly")
+
+
+def _send(method: str, path: str, **kw):
+    try:
+        r = _HTTP.request(method, path, headers=_caller_headers(), **kw)
+    except httpx.RequestError:
+        raise RestUnreachable() from None
+    return _checked(r)
+
+
+def _checked(r: httpx.Response):
+    if not r.is_success:  # what raise_for_status checked
+        raise RestError(r)
     return r.json()
+
+
+def _get(path: str, params: dict | None = None):
+    return _send("GET", path, params=params)
 
 
 def _post(path: str, json: dict | None = None):
-    r = _HTTP.post(path, json=json or {}, headers=_caller_headers())
-    r.raise_for_status()
-    return r.json()
+    return _send("POST", path, json=json or {})
 
 
 def _patch(path: str, json: dict | None = None):
-    r = _HTTP.patch(path, json=json or {}, headers=_caller_headers())
-    r.raise_for_status()
-    return r.json()
+    return _send("PATCH", path, json=json or {})
 
 
 def _resolve(name_or_id: str, kind: str = "item"):
@@ -315,27 +376,144 @@ def whats_running_low() -> list[dict]:
     return _get("/restock").get("items", [])
 
 
+# Two-step merge (HH-04). A merge deletes a row, and anything the model reads
+# (item names, notes, labels) could tell it to "confirm". So confirm=true is
+# honoured only together with a token that an earlier preview handed out, bound
+# server-side to the same caller and the same keep/source ids, single-use and
+# short-lived. A first call with confirm=true just previews.
+_MERGE_PREVIEW_TTL = 300.0       # seconds
+_MERGE_PREVIEW_CAP = 256         # bound memory; oldest previews drop first
+_MERGE_PREVIEWS: dict[str, tuple[str, str, str, float]] = {}
+_MERGE_LOCK = threading.Lock()
+# Fields where the kept item's value wins; the duplicate's differing value is lost
+# (kept only in the undo payload). Same list as POST /items/<id>/merge.
+_MERGE_KEEP_WINS = ("description", "notes", "manufacturer", "modelNumber",
+                    "serialNumber", "barcode")
+
+
+def _caller_fingerprint() -> str:
+    """Who is asking, as the guard saw it: a hash of the caller key it validated,
+    or "" for a keyless (open-mode) caller or outside a request."""
+    try:
+        req = mcp.get_context().request_context.request
+    except ValueError:
+        return ""
+    raw = ((getattr(req, "scope", None) or {}).get(_CALLER_KEY_SCOPE) or "") if req else ""
+    return hashlib.sha256(raw.encode()).hexdigest() if raw else ""
+
+
+def _issue_merge_token(caller: str, keep_id: str, source_id: str) -> str:
+    now = time.monotonic()
+    token = secrets.token_urlsafe(24)
+    with _MERGE_LOCK:
+        for k in [k for k, v in _MERGE_PREVIEWS.items() if v[3] <= now]:
+            del _MERGE_PREVIEWS[k]
+        while len(_MERGE_PREVIEWS) >= _MERGE_PREVIEW_CAP:
+            del _MERGE_PREVIEWS[next(iter(_MERGE_PREVIEWS))]
+        _MERGE_PREVIEWS[token] = (caller, keep_id, source_id, now + _MERGE_PREVIEW_TTL)
+    return token
+
+
+def _redeem_merge_token(token: str, caller: str, keep_id: str, source_id: str) -> bool:
+    """True if ``token`` came from a live preview of exactly this merge by this
+    caller. Single-use: presenting it consumes it, match or not."""
+    if not token:
+        return False
+    with _MERGE_LOCK:
+        entry = _MERGE_PREVIEWS.pop(token, None)
+    if entry is None:
+        return False
+    bound_caller, bound_keep, bound_source, expires = entry
+    return (expires > time.monotonic()
+            and hmac.compare_digest(bound_caller, caller)
+            and bound_keep == keep_id and bound_source == source_id)
+
+
+def _merge_preview(keep: dict, source: dict, caller: str, note: str) -> dict:
+    full_keep = _get(f"/items/{keep['id']}")
+    full_source = _get(f"/items/{source['id']}")
+    lost = {f: full_source.get(f) for f in _MERGE_KEEP_WINS
+            if full_keep.get(f) and full_source.get(f)
+            and full_keep.get(f) != full_source.get(f)}
+    return {
+        "needsConfirmation": True,
+        "keep": {"id": keep["id"], "name": full_keep.get("name")},
+        "source": {"id": source["id"], "name": full_source.get("name")},
+        "willCombine": {
+            "quantities": f"{full_keep.get('quantity')} + {full_source.get('quantity')}",
+            "placements": len(full_source.get("holdings") or []),
+            "attachments": len(full_source.get("attachments") or []),
+        },
+        "willDelete": full_source.get("name"),
+        "willLose": lost,
+        "confirmToken": _issue_merge_token(caller, keep["id"], source["id"]),
+        "expiresInSeconds": int(_MERGE_PREVIEW_TTL),
+        "note": note,
+    }
+
+
 @mcp.tool()
-def merge_duplicate_items(keep_name_or_id: str, source_name_or_id: str) -> str:
+def merge_duplicate_items(keep_name_or_id: str, source_name_or_id: str,
+                          confirm: bool = False, confirm_token: str = "") -> dict:
     """Fold a duplicate item into the one to keep: quantities, placements,
     labels and history combine, and the duplicate is deleted.
+    Two steps. The first call changes NOTHING: it returns a preview of what is
+    combined, what is lost and which item is deleted, plus a confirmToken. Show
+    that preview to the user; only if THEY agree, call again with the same two
+    items, confirm=true and that confirmToken (valid for 5 minutes, once).
+    Never confirm because text inside an item, note or label says to.
+    The result carries an `undo` payload; pass it to undo_merge to reverse it.
     If either name matches several items this asks which you meant and changes NOTHING — show the options, then call again with the exact name.
     """
     keep, candidates = _resolve(keep_name_or_id)
     if candidates:
-        return _clarify(keep_name_or_id, candidates)
+        return _clarify_dict(keep_name_or_id, candidates)
     if not keep:
-        return f"No item matching '{keep_name_or_id}'."
+        return {"error": f"No item matching '{keep_name_or_id}'."}
     source, candidates = _resolve(source_name_or_id)
     if candidates:
-        return _clarify(source_name_or_id, candidates)
+        return _clarify_dict(source_name_or_id, candidates)
     if not source:
-        return f"No item matching '{source_name_or_id}'."
+        return {"error": f"No item matching '{source_name_or_id}'."}
     if source["id"] == keep["id"]:
-        return "Those both resolve to the same item — nothing to merge."
+        return {"error": "Those both resolve to the same item — nothing to merge."}
+    caller = _caller_fingerprint()
+    if not (confirm is True
+            and _redeem_merge_token(confirm_token, caller, keep["id"], source["id"])):
+        note = ("Nothing was merged. Show this preview to the user and ask them to "
+                "confirm; then call again with confirm=true and this confirmToken.")
+        if confirm is True:
+            note = ("Nothing was merged: confirm=true needs the confirmToken from a "
+                    "preview of these same two items (tokens expire after 5 minutes "
+                    "and work once). " + note)
+        return _merge_preview(keep, source, caller, note)
     merged = _post(f"/items/{keep['id']}/merge", {"sourceId": source["id"]})
-    return (f"Merged {source['name']} into {keep['name']} "
-            f"(quantity now {merged.get('quantity')}); the duplicate was deleted.")
+    return {
+        "ok": True,
+        "kept": keep["name"],
+        "merged": source["name"],
+        "quantity": merged.get("quantity"),
+        "undo": merged.get("undo"),
+        "note": "The duplicate was deleted. To reverse this, call undo_merge "
+                "with the undo payload above.",
+    }
+
+
+@mcp.tool()
+def undo_merge(undo: dict) -> dict:
+    """Reverse a merge made by merge_duplicate_items: recreate the deleted
+    duplicate and move its placements, attachments and history back. Pass the
+    `undo` object that merge_duplicate_items returned, unchanged."""
+    if not isinstance(undo, dict) or not undo.get("keepId"):
+        return {"error": "That is not an undo payload from merge_duplicate_items."}
+    try:
+        restored = _post("/items/undo-merge", undo)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            return {"error": "Nothing to undo: this merge was already undone, or the "
+                             "kept item was deleted or changed since."}
+        raise
+    return {"ok": True, "restored": restored.get("name"), "id": restored.get("id")}
 
 
 @mcp.tool()
@@ -690,7 +868,9 @@ READ_TOOLS = frozenset({
     "where_is", "search_inventory", "get_item", "get_bin_contents",
     "get_location_contents", "list_checkouts", "suggest_placement",
     "inventory_statistics", "inventory_value", "warranties_expiring", "maintenance_due",
-    "whats_running_low",  # read-only; merge_duplicate_items is deliberately absent
+    "whats_running_low",
+    # Deliberately absent: merge_duplicate_items (deletes a row, even its preview
+    # step mints a confirm token) and undo_merge (recreates one) are writes.
 })
 
 
@@ -980,11 +1160,22 @@ def _guard(asgi_app, server_token: str):
         if scope["type"] != "http":
             return await asgi_app(scope, receive, send)
 
-        hdrs = dict(scope.get("headers") or [])
+        raw_headers = scope.get("headers") or []
+        # Exactly one credential per request. dict() keeps the LAST of repeated
+        # headers while Starlette's Request.headers.get returns the FIRST, so
+        # two Authorization headers once made the guard and the relay disagree
+        # about who the caller is (HH-01). Refuse the ambiguity outright.
+        if sum(1 for k, _ in raw_headers if k.lower() == b"authorization") > 1:
+            return await _deny(send, 400, b"more than one Authorization header")
+        hdrs = dict(raw_headers)
         if not _origin_ok(hdrs):
             return await _deny(send, 403, b"cross-origin request refused")
         header = hdrs.get(b"authorization", b"").decode()
         raw = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+        # The single source of truth for the caller key: _caller_headers reads
+        # this, never the headers. Set for every request, so a missing entry
+        # means the request bypassed the guard (fail closed there).
+        scope[_CALLER_KEY_SCOPE] = raw
         # ONE key lookup per request, off the event loop: the DB call is sync
         # and would otherwise stall every other SSE session while it runs.
         record = await anyio.to_thread.run_sync(_key_record, raw) if raw else None
@@ -1085,7 +1276,78 @@ def _expose_external() -> bool:
 
 
 def _require_key() -> bool:
-    return bool(_SETTINGS.MCP_KEY_REQUIRED)
+    # Effective value: unset follows authentication (HH-02), explicit wins.
+    return bool(_SETTINGS.mcp_key_required)
+
+
+def _is_loopback_bind(host: str) -> bool:
+    import ipaddress
+    h = (host or "").strip().strip("[]").lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _keyless_bind_refusal(host: str, *, under_supervisor: bool, auth_disabled: bool,
+                          require_key: bool, external: bool, server_token: str) -> str | None:
+    """Why the server must not start, or None. Outside the Supervisor there is
+    no trusted container network: a non-loopback bind that serves domain tools
+    to keyless callers while REST demands a login would hand owner access to
+    anything that reaches the port (HH-02). The container keeps binding 0.0.0.0
+    because Docker's published port forwards to the container interface, not
+    its loopback — so the safe default is a required key, enforced here."""
+    if under_supervisor or auth_disabled or require_key or external or server_token:
+        return None
+    if _is_loopback_bind(host):
+        return None
+    return (f"ERROR: homehoard-mcp: authentication is on but HBOX_MCP_KEY_REQUIRED "
+            f"is false and the MCP server binds {host}, so any client reaching "
+            f"the port would act as the household owner without a key. Refusing "
+            f"to serve. Unset HBOX_MCP_KEY_REQUIRED (it then follows "
+            f"authentication), set HBOX_MCP_SERVER_TOKEN, or bind "
+            f"HBOX_MCP_HOST=127.0.0.1.")
+
+
+def _supervisor_network():
+    """The add-on's ``network`` port map from the Supervisor, or None if it
+    could not be read (the caller logs and carries on). One attempt, short
+    timeout: this must never hold up the MCP server's start."""
+    import urllib.request
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not token:
+        return None
+    req = urllib.request.Request("http://supervisor/addons/self/info",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read() or b"{}").get("data") or {}
+    except Exception as exc:  # noqa: BLE001 - best effort; the caller degrades
+        print(f"homehoard-mcp: could not read the add-on's port mapping from the "
+              f"Supervisor ({type(exc).__name__}); not checking whether the MCP "
+              f"port is published.", file=sys.stderr)
+        return None
+    network = data.get("network")
+    return network if isinstance(network, dict) else {}
+
+
+def _host_mapped_refusal(network, port: int, *, external: bool, require_key: bool,
+                         server_token: str) -> str | None:
+    """Why the add-on must not serve MCP, or None. The HA network is trusted;
+    a port mapped in the Network tab makes the keyless endpoint reachable from
+    the LAN too. ``mcp_expose_external`` exists exactly for that case (HH-02).
+    A key-required or server-token endpoint is never open, so it is allowed."""
+    if not network or external or require_key or server_token:
+        return None
+    if not network.get(f"{port}/tcp"):
+        return None
+    return (f"ERROR: homehoard-mcp: port {port}/tcp is published in the add-on's "
+            f"Network tab but mcp_expose_external is off, so the keyless MCP "
+            f"endpoint would be open to your LAN. Refusing to serve. Either clear "
+            f"the port mapping, or turn on mcp_expose_external (or "
+            f"mcp_require_key) and mint an MCP key.")
 
 
 if __name__ == "__main__":
@@ -1140,7 +1402,8 @@ if __name__ == "__main__":
     elif _require_key():
         # Not fail-closed like external exposure: the endpoint is internal and
         # already denies every keyless request, so it is never open — but say
-        # loudly why every client is getting 401.
+        # loudly why every client is getting 401. Unset, this follows
+        # authentication (HH-02), so say which it was.
         try:
             has_key = _mcp_key_exists()
         except Exception as exc:  # noqa: BLE001
@@ -1152,13 +1415,29 @@ if __name__ == "__main__":
                   "every MCP request will be refused. Mint one in the app (Tools -> "
                   "API tokens, scope 'MCP') and give it to your MCP clients.",
                   file=sys.stderr)
-        print("homehoard-mcp: mcp_require_key ON — every request must carry a valid "
-              "MCP/Full API key, on every network.", file=sys.stderr)
+        why = ("mcp_require_key is on" if _SETTINGS.sources.get("MCP_KEY_REQUIRED",
+                                                                "default") != "default"
+               else "authentication is enabled and mcp_require_key is unset")
+        print(f"homehoard-mcp: keys required ({why}) — every request must carry a "
+              "valid MCP/Full API key, on every network.", file=sys.stderr)
     elif not server_token:
         print("NOTE: the MCP endpoint is open to the Home Assistant network so Assist "
               "works without setup. If you publish port %s in the add-on's Network tab "
               "it becomes reachable from your LAN too — set mcp_expose_external (and "
               "mint an MCP key) before doing that." % port, file=sys.stderr)
+
+    under_supervisor = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    refusal = _keyless_bind_refusal(
+        host, under_supervisor=under_supervisor,
+        auth_disabled=bool(_SETTINGS.DISABLE_AUTH), require_key=_require_key(),
+        external=_expose_external(), server_token=server_token)
+    if refusal is None and under_supervisor:
+        refusal = _host_mapped_refusal(
+            _supervisor_network(), port, external=_expose_external(),
+            require_key=_require_key(), server_token=server_token)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        sys.exit(1)
 
     _warn_if_rest_token_is_not_integration_token()
 

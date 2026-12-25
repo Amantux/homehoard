@@ -23,6 +23,11 @@ QUALITY = 80
 # a tuple: a set raises TypeError, which generate() swallows as "no thumbnail".
 ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP", "GIF")
 
+# Refuse to decode anything larger than this many pixels. A tiny PNG can expand to
+# gigabytes of pixels; 40 MP covers every phone camera. Checked from the header,
+# before any pixel data is loaded.
+MAX_PIXELS = 40_000_000
+
 
 def thumb_path(path: str) -> str:
     """Where ``path``'s thumbnail lives (whether or not it exists)."""
@@ -37,14 +42,24 @@ def generate(path: str) -> bool:
     fail because its thumbnail did.
     """
     try:
+        import warnings
+
         from PIL import Image, ImageOps
 
-        with Image.open(path, formats=ALLOWED_FORMATS) as im:
-            im = ImageOps.exif_transpose(im)  # bake in phone-camera rotation
-            im.thumbnail((MAX_EDGE, MAX_EDGE))
-            if im.mode not in ("RGB", "L"):
-                im = im.convert("RGB")  # JPEG has no alpha/palette
-            im.save(thumb_path(path), "JPEG", quality=QUALITY)
+        # A decompression-bomb warning is a refusal here, not a log line. Pillow
+        # warns from Image.open itself, so the filter must be in place before it.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(path, formats=ALLOWED_FORMATS) as im:
+                if im.width * im.height > MAX_PIXELS:
+                    _LOGGER.info("thumbnail skipped, image too large: %s",
+                                 os.path.basename(path))
+                    return False
+                im = ImageOps.exif_transpose(im)  # bake in phone-camera rotation
+                im.thumbnail((MAX_EDGE, MAX_EDGE))
+                if im.mode not in ("RGB", "L"):
+                    im = im.convert("RGB")  # JPEG has no alpha/palette
+                im.save(thumb_path(path), "JPEG", quality=QUALITY)
         return True
     except Exception:  # noqa: BLE001 — any non-image/corrupt file: no thumbnail
         _LOGGER.info("no thumbnail generated for %s", os.path.basename(path))
@@ -89,3 +104,81 @@ def backfill(group_id: str) -> dict:
         else:
             skipped += 1
     return {"generated": generated, "skipped": skipped}
+
+
+def documents_of(owner) -> list:
+    """Every stored file hanging off an item or bin (and, for an item, off its
+    maintenance entries). Collected BEFORE the delete: once the owner is gone its
+    attachments, and so its paths, can no longer be reached."""
+    atts = list(owner.attachments)
+    for entry in getattr(owner, "maintenance_entries", None) or ():
+        atts.extend(entry.attachments)
+    return [a.document for a in atts if a.document]
+
+
+def unlink_files(paths) -> None:
+    """Remove stored files and their thumbnails, AFTER the delete has committed.
+    Best-effort: the row has gone, so a file that won't go is only logged."""
+    for path in [*paths, *map(thumb_path, paths)]:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            # By its uuid alone: the rest of the name is the upload's.
+            _LOGGER.warning("could not remove file %s: %s",
+                            os.path.basename(path)[:36], type(exc).__name__)
+
+
+def sweep_orphans(directory: str, min_age: float = 600.0) -> dict:
+    """Delete files in ``directory`` that no attachment uses (left behind by deletes
+    that predate HH-19). Before HH-19 deleting an item removed its Attachment rows
+    but kept their Document rows, so a Document no Attachment points at is itself an
+    orphan: those rows (older than ``min_age``) are deleted first, then their files
+    go with the scan below. A thumbnail belongs to its original's row.
+
+    Files are matched by NAME, not full path: stored names are uuid-prefixed and
+    unique, and a data dir restored or moved to another path must not make every
+    stored path look unknown. Never touches a file whose name a row still holds, a
+    subdirectory or a symlink, and skips anything younger than ``min_age`` seconds
+    so an upload that has saved its file but not yet committed its row is safe.
+    Idempotent."""
+    import time
+    from datetime import timedelta
+
+    from ..extensions import db
+    from ..models import Attachment, Document
+    from ..timeutil import utcnow
+
+    cutoff = utcnow().replace(tzinfo=None) - timedelta(seconds=min_age)
+    unattached = (db.session.query(Document)
+                  .outerjoin(Attachment, Attachment.document_id == Document.id)
+                  .filter(Attachment.id.is_(None), Document.created_at < cutoff)
+                  .all())
+    for doc in unattached:
+        db.session.delete(doc)
+    db.session.commit()
+
+    # Every row left: the attached ones, and any too young to judge.
+    known = {os.path.basename(p) for (p,) in db.session.query(Document.path) if p}
+    removed = kept = 0
+    now = time.time()
+    with os.scandir(directory) as it:
+        for entry in it:
+            try:
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                name = entry.name
+                base = name[: -len(THUMB_SUFFIX)] if name.endswith(THUMB_SUFFIX) else name
+                if name in known or base in known:
+                    kept += 1
+                    continue
+                if now - entry.stat(follow_symlinks=False).st_mtime < min_age:
+                    kept += 1
+                    continue
+                os.remove(entry.path)
+                removed += 1
+            except OSError as exc:
+                _LOGGER.warning("orphan sweep skipped %s: %s",
+                                entry.name[:36], type(exc).__name__)
+    return {"removed": removed, "kept": kept, "documentsRemoved": len(unattached)}

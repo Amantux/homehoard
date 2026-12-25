@@ -18,7 +18,11 @@ RUN npm run build
 FROM python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170
 WORKDIR /app
 
+# PYTHONDONTWRITEBYTECODE: /app is root-owned and read-only to the app user
+# (HH-06), so the runtime must never try to write .pyc files under it; the
+# backend is byte-compiled at build time instead (see below).
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     HBOX_DATA_DIR=/data \
     HBOX_FRONTEND_DIST=/app/frontend/dist \
     HBOX_PORT=7745
@@ -31,15 +35,24 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r app && useradd -r -g app -u 1000 -m -d /home/app app
 
-COPY backend/requirements.txt ./backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+# Hash-locked install (HH-20): every package, including transitive ones, must
+# match a sha256 recorded in requirements.lock, so a changed or republished
+# release cannot slip in at build time. requirements.txt stays the human-edited
+# input; regenerate the lock with `scripts/relock.sh` after editing it.
+COPY backend/requirements.lock ./backend/requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
 
 COPY backend/ ./backend/
 COPY --from=frontend /build/dist ./frontend/dist
 COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+# /app stays root-owned and is NOT writable by the app user: the entrypoint and
+# backup_hook.py run as root (container start, Supervisor backup hooks), so
+# code the unprivileged server user could rewrite would be a path to root.
+# Only the data dir (and the app user's home, created by useradd -m) is app-owned.
 RUN chmod +x /app/docker-entrypoint.sh \
+    && python3 -m compileall -q /app/backend \
     && mkdir -p /data \
-    && chown -R app:app /app /data
+    && chown -R app:app /data
 
 VOLUME ["/data"]
 EXPOSE 7745

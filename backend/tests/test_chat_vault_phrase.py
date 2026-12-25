@@ -331,7 +331,8 @@ def test_endpoint_and_chat_attempts_share_one_counter(limited):
 
 
 class _GuessesInOneTurn:
-    """One model turn that tries every phrase it was given."""
+    """One chat turn that tries every phrase it was given: as many per model response as
+    the agent runs (HH-24 caps tool calls per response), over the turn's responses."""
     name = "fake"
 
     def __init__(self, phrases):
@@ -341,7 +342,8 @@ class _GuessesInOneTurn:
         return True
 
     def chat(self, messages, system="", tools=None, max_tokens=2048):
-        phrases, self.phrases = self.phrases, []
+        from app.services.ai.agent import MAX_TOOL_CALLS_PER_RESPONSE as cap
+        phrases, self.phrases = self.phrases[:cap], self.phrases[cap:]
         if not phrases:
             return ChatResult(content="Done.")
         return ChatResult(tool_calls=[ToolCall(id=str(i), name="unhide_items", arguments={"phrase": p})

@@ -339,3 +339,57 @@ def test_backfill_leaves_a_photo_outside_the_allowlist_without_a_thumbnail(
     assert first.get_json() == {"generated": 0, "skipped": 1}
     assert second.get_json() == {"generated": 0, "skipped": 1}
     assert not os.path.isfile(tp), "a TIFF was decoded: decoder allowlist missing"
+
+
+def _png_header_only(path, w, h):
+    """A valid PNG of w*h solid pixels, deflated row by row (small, low-memory)."""
+    import struct
+    import zlib
+
+    def chunk(t, data):
+        return (struct.pack(">I", len(data)) + t + data
+                + struct.pack(">I", zlib.crc32(t + data) & 0xFFFFFFFF))
+
+    co = zlib.compressobj(9)
+    row = b"\x00" + b"\x00" * (w * 3)
+    out = bytearray()
+    for _ in range(h):
+        out += co.compress(row)
+    out += co.flush()
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", bytes(out)))
+        f.write(chunk(b"IEND", b""))
+
+
+def test_oversized_image_gets_no_thumbnail_and_is_never_decoded(tmp_path, monkeypatch):
+    from app.services import thumbnails
+
+    p = str(tmp_path / "bomb.png")
+    _png_header_only(p, 9000, 9000)  # 81 MP, > the 40 MP cap, ~100 KB on disk
+
+    from PIL import ImageFile
+    loaded = []
+    real_load = ImageFile.ImageFile.load
+    monkeypatch.setattr(ImageFile.ImageFile, "load",
+                        lambda self, *a, **k: loaded.append(1) or real_load(self, *a, **k))
+    assert thumbnails.generate(p) is False
+    assert not os.path.exists(thumb_path(p))
+    assert not loaded  # refused from the header, before any pixel load
+
+
+def test_a_decompression_bomb_warning_refuses_the_thumbnail(tmp_path, monkeypatch):
+    """Pillow warns from Image.open itself, so the "warning is an error" filter has
+    to be installed before the open, or it never fires."""
+    from PIL import Image
+
+    from app.services import thumbnails
+
+    path = str(tmp_path / "bomb.png")
+    Image.new("RGB", (20, 20)).save(path)      # 400 px
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 300)  # warns over 300, errors over 600
+    monkeypatch.setattr(thumbnails, "MAX_PIXELS", 10_000)  # our own cap stays out of it
+
+    assert thumbnails.generate(path) is False
+    assert not os.path.exists(thumb_path(path))

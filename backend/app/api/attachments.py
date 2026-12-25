@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 
 from flask import Blueprint, abort, current_app, jsonify, request, send_file
@@ -20,6 +21,7 @@ bp = Blueprint("attachments", __name__)
 # not a free-form label.
 ATTACHMENT_TYPES = ("attachment", "manual", "warranty", "wifi", "photo", "receipt", "video")
 TITLE_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _clean_type(value: object) -> str:
@@ -29,11 +31,32 @@ def _clean_type(value: object) -> str:
     return value
 
 
+def _retype(att, value: object) -> str:
+    """The new type for an attachment edited through the generic PUT. "video" is
+    what lets a file be played inline, and only the video routes vet that, so the
+    generic edit can neither make a file a video nor turn a video into something else."""
+    new = _clean_type(value)
+    if new != att.type and "video" in (new, att.type):
+        abort_fields({"type": "A video can't be changed to or from another type"},
+                     "Invalid attachment type")
+    return new
+
+
+def _upload_type(value: object) -> str:
+    """The type of a file sent to the generic upload. Only the videos routes vet a
+    file as playable, so this one may not create a video."""
+    if value == "video":
+        abort_fields({"type": "Upload videos from the Videos section"},
+                     "Invalid attachment type")
+    return _clean_type(value)
+
+
 def _clean_title(value: object) -> str:
     if not isinstance(value, str) or len(value) > TITLE_MAX:
         abort_fields({"title": f"Title must be text of at most {TITLE_MAX} characters"},
                      "Invalid attachment title")
-    return value
+    # CR/LF and other control characters made the file undownloadable (500).
+    return _CONTROL.sub("", value)
 
 
 def _fit(name):
@@ -70,7 +93,7 @@ def upload(item_id):
     if not file:
         return jsonify({"error": "file required"}), 422
 
-    atype = _clean_type(request.form.get("type", "attachment"))
+    atype = _upload_type(request.form.get("type", "attachment"))
     name = _clean_title(_fit(request.form.get("name") or file.filename))
     stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
@@ -111,7 +134,7 @@ def update(item_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = _clean_type(data["type"])
+        att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
     if data.get("primary"):
@@ -158,7 +181,7 @@ def bin_upload(bin_id):
     if not file:
         return jsonify({"error": "file required"}), 422
 
-    atype = _clean_type(request.form.get("type", "attachment"))
+    atype = _upload_type(request.form.get("type", "attachment"))
     name = _clean_title(_fit(request.form.get("name") or file.filename))
     stored = f"{uuid.uuid4()}-{_fit(secure_filename(file.filename))}"
     path = os.path.join(current_app.config["attachments_dir"](), stored)
@@ -197,7 +220,7 @@ def bin_update(bin_id, attachment_id):
         abort(404)
     data = json_body()
     if "type" in data:
-        att.type = _clean_type(data["type"])
+        att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
     if data.get("primary"):
@@ -275,8 +298,8 @@ def _video_from_request(parent_kwargs: dict):
             raise videos.VideoError(
                 "that file is not a video we can play "
                 f"({', '.join(sorted(videos.VIDEO_MIME_BY_EXT))})")
-        stored = f"{uuid.uuid4()}-{secure_filename(upload.filename)}"
-        path = os.path.join(current_app.config["attachments_dir"](), stored)
+        path = os.path.join(current_app.config["attachments_dir"](),
+                            _stored_video_name(upload.filename))
         doc = Document(title=upload.filename or "video", path=path,
                        group_id=current_group().id)
         db.session.add(doc)
@@ -290,6 +313,25 @@ def _video_from_request(parent_kwargs: dict):
 
     videos.validate(att)
     return att, pending
+
+
+def _stored_video_name(filename: str) -> str:
+    """uuid + secure stem + the validated, lower-case extension. The extension is
+    added back explicitly: secure_filename drops non-ASCII, so "видео.mp4" became
+    "mp4" with no dot, and stream_video, which reads the type from the stored
+    extension, then 404'd a video it had just accepted."""
+    stem, ext = os.path.splitext(filename)
+    stem = secure_filename(stem)[:100]
+    return f"{uuid.uuid4()}-{stem}{ext.lower()}" if stem else f"{uuid.uuid4()}{ext.lower()}"
+
+
+def _stored_video_mime(doc) -> str | None:
+    """The inline type of a stored video, from the video allowlist only. The stored
+    extension decides; a row saved before the extension was kept explicitly (its
+    stored name has none, e.g. "<uuid>-mp4") falls back to the upload's name."""
+    if os.path.splitext(doc.path)[1]:
+        return videos.video_mime(doc.path)
+    return videos.video_mime(doc.title or "")
 
 
 def _create_video(parent_kwargs: dict):
@@ -353,7 +395,7 @@ def stream_video(attachment_id):
     att = _get_video(attachment_id)
     if not att.document:
         abort(404)  # a link has nothing to stream
-    mime = videos.video_mime(att.document.title) or videos.video_mime(att.document.path)
+    mime = _stored_video_mime(att.document)
     if not mime or not os.path.isfile(att.document.path):
         abort(404)
     return send_file(att.document.path, mimetype=mime, conditional=True)

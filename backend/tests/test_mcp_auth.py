@@ -12,6 +12,15 @@ import pytest
 import mcp_server
 
 
+@pytest.fixture(autouse=True)
+def _keys_not_required_unless_a_test_says_so(monkeypatch):
+    """Pin mcp_require_key to an explicit false — what the add-on's default
+    options.json carries. The test env leaves it unset with auth on, which now
+    means keys are required (HH-02, covered in test_mcp_default_key.py); these
+    tests exercise the open-internal path and set _require_key where needed."""
+    monkeypatch.setattr(mcp_server, "_require_key", lambda: False)
+
+
 def _mint(auth_client, scope, access="write"):
     return auth_client.post(
         "/api/v1/tokens", json={"name": scope, "scope": scope, "access": access}

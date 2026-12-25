@@ -302,7 +302,9 @@ FIELDS: tuple[Field, ...] = (
           "authenticating proxy such as Home Assistant ingress.",
           ha_option="disable_auth"),
     Field("ALLOW_REGISTRATION", parse_bool, True,
-          "Allow anyone who can reach the app to create an account.",
+          "Allow anyone who can reach the app to create an account. Left at the "
+          "default, registration closes by itself once the first account exists "
+          "(invitations keep working); set it to true explicitly to keep it open.",
           # True standalone: /users/register has no first-user exception, so a
           # fresh install with auth on could never create its first account.
           # False as an add-on, matching config.yaml and the deleted shell line
@@ -396,10 +398,15 @@ FIELDS: tuple[Field, ...] = (
           "refuses to start until such a key exists — so it is never open. You "
           "must also map the MCP port in the add-on's Network tab.",
           ha_option="mcp_expose_external"),
+    # The declared default is never used as-is: unset, the effective value
+    # follows authentication (Settings.mcp_key_required) — on when DISABLE_AUTH
+    # is off, so a keyless MCP caller can't act as owner while REST demands a
+    # login (HH-02). An explicit value, including false, always wins.
     Field("MCP_KEY_REQUIRED", parse_bool, False,
           "Require a Full- or MCP-scoped API key on EVERY MCP request, even from "
-          "the Home Assistant network. Off keeps the HA network open so Assist "
-          "works without setup.",
+          "the Home Assistant network. Unset = ON whenever authentication is "
+          "enabled (DISABLE_AUTH=false) and off when it is disabled. Setting it "
+          "to false keeps the HA network open so Assist works without setup.",
           ha_option="mcp_require_key"),
 
     Field("MCP_DEBUG_TOOLS", parse_bool, False,
@@ -524,6 +531,15 @@ class Settings:
     @property
     def mcp_api(self) -> str:
         return self.values["MCP_API"] or f"http://127.0.0.1:{self.values['PORT']}/api/v1"
+
+    @property
+    def mcp_key_required(self) -> bool:
+        """Effective MCP_KEY_REQUIRED: an explicit value (env, add-on option,
+        override) wins; unset follows authentication, so turning auth on also
+        closes the keyless MCP path (HH-02)."""
+        if self.sources.get("MCP_KEY_REQUIRED", "default") != "default":
+            return bool(self.values["MCP_KEY_REQUIRED"])
+        return not self.values["DISABLE_AUTH"]
 
     @property
     def ai_enabled(self) -> bool:

@@ -119,12 +119,15 @@ def unlock(group, user, phrase: str) -> bool:
     """Verify and open THIS session. Returns False without changing anything on
     a wrong phrase; the attempted value is never logged. The caller commits: a
     tool runs inside the chat turn's savepoint, and a commit there ends the turn."""
+    from . import vault_attempts  # local: it imports models, like this module
     if not check_passphrase(group, phrase):
         _LOGGER.info("vault unlock refused for group %s", group.id)
+        vault_attempts.record_failure(group.id, getattr(user, "id", None))
         return False
     fp = _fingerprint()
     if not fp:
         return False
+    vault_attempts.record_success(group.id, getattr(user, "id", None))
     lock(group)  # replace any existing row for this credential
     db.session.add(VaultUnlock(
         group_id=group.id, user_id=getattr(user, "id", None),

@@ -59,7 +59,7 @@ docker compose run --rm app python3 -m app.config_check
 | `HBOX_SECRET_KEY` | string | `_(empty)_` | **yes** | — | JWT signing key. Blank = generated once and persisted in DATA_DIR. Deliberately has no add-on option: it must never be minted per boot, which would log every user out and void every API token. Supports `HBOX_SECRET_KEY_FILE`. |
 | `HBOX_JWT_HOURS` | enum/int | `72` | no | — | How long an issued token stays valid, in hours. |
 | `HBOX_DISABLE_AUTH` | boolean | `false` | no | `disable_auth` | Bind every request to a single local user. ONLY safe behind an authenticating proxy such as Home Assistant ingress. |
-| `HBOX_ALLOW_REGISTRATION` | boolean | `true` | no | `allow_registration` | Allow anyone who can reach the app to create an account. |
+| `HBOX_ALLOW_REGISTRATION` | boolean | `true` | no | `allow_registration` | Allow anyone who can reach the app to create an account. Left at the default, registration closes by itself once the first account exists (invitations keep working); set it to true explicitly to keep it open. |
 | `HBOX_MIN_PASSWORD_LENGTH` | enum/int | `8` | no | — | Minimum password length enforced on register / change-password. |
 
 ### Network & proxy
@@ -115,7 +115,7 @@ docker compose run --rm app python3 -m app.config_check
 | `HBOX_MCP_API_TOKEN` | string | `_(empty)_` | **yes** | — | Token the MCP server uses when app auth is enabled. Supports `HBOX_MCP_API_TOKEN_FILE`. |
 | `HBOX_MCP_SERVER_TOKEN` | string | `_(empty)_` | **yes** | — | Bearer token Home Assistant must present to reach the MCP server. Blank leaves it unauthenticated (only safe on a trusted network). Supports `HBOX_MCP_SERVER_TOKEN_FILE`. |
 | `HBOX_MCP_EXPOSE_EXTERNAL` | boolean | `false` | no | `mcp_expose_external` | Reach the MCP server from OUTSIDE Home Assistant. When on, every request must present a Full- or MCP-scoped API key, and the server refuses to start until such a key exists — so it is never open. You must also map the MCP port in the add-on's Network tab. |
-| `HBOX_MCP_KEY_REQUIRED` | boolean | `false` | no | `mcp_require_key` | Require a Full- or MCP-scoped API key on EVERY MCP request, even from the Home Assistant network. Off keeps the HA network open so Assist works without setup. |
+| `HBOX_MCP_KEY_REQUIRED` | boolean | `false` | no | `mcp_require_key` | Require a Full- or MCP-scoped API key on EVERY MCP request, even from the Home Assistant network. Unset = ON whenever authentication is enabled (DISABLE_AUTH=false) and off when it is disabled. Setting it to false keeps the HA network open so Assist works without setup. |
 | `HBOX_MCP_DEBUG_TOOLS` | boolean | `false` | no | `mcp_debug_tools` | Expose read-only debugging tools over MCP (recent logs, error summary, metrics, diagnostics) so an AI client can investigate a problem. Off by default. When on, those tools require an API key with the 'debug' scope — ALWAYS, including on the Home Assistant network, because logs contain login emails and tracebacks that can carry a database password. No debug key exists = the tools are not served at all. |
 
 ### Serving & misc
