@@ -37,14 +37,14 @@ paths are under `/api/v1`.
 ## Provider setup
 
 ### T-01 — No AI provider is set
-- **Symptom:** Chat returns HTTP **503** "No AI provider is set" (other apps and older versions: "No AI provider configured"). A categorize or cluster job ends with `status:"error"` and the same text. Enrichment writes only raw snippets (T-11).
+- **Symptom:** Chat returns HTTP **503** "No AI provider is set" or "No AI provider configured" (the text depends on the app and version). A categorize or cluster job ends with `status:"error"` and the same text. Enrichment writes only raw snippets (T-11).
 - **Apps:** all.
 - **Cause:** `AI_PROVIDER` (HomeHoard/myMeal) or `llm_provider` (Edibl) is blank.
 - **Fix:** Set a provider in the app: HomeHoard **Tools → AI provider**, Edibl/myMeal **Settings**. Or set the env var `<PREFIX>_AI_PROVIDER` to `ollama`, `openai` or `claude` (HomeHoard and myMeal also accept `ollama_cloud`). Edibl uses `<PREFIX>_LLM_PROVIDER` and also accepts `anthropic` and `homeassistant`.
 - **Verify:** `GET /settings/ai` (HomeHoard) shows a `provider`. Run the job again → `status:"done"`.
 
 ### T-02 — The provider settings are not complete
-- **Symptom:** The error "The settings of the AI provider '<x>' are not complete" (other apps and older versions: "selected but not fully configured").
+- **Symptom:** The error "The settings of the AI provider '<x>' are not complete" or "selected but not fully configured" (the text depends on the app and version).
 - **Apps:** all.
 - **Cause:** A required field is missing. **openai/claude** need an API key. **ollama** needs a host and a model.
 - **Fix:** Enter the missing field.
@@ -68,7 +68,7 @@ paths are under `/api/v1`.
 - **Verify:** In HomeHoard, select **List models**. It shows the models of the server. Then run a job.
 
 ### T-04 — The app refuses the base URL (422)
-- **Symptom:** You save the base URL and get **422** "the host in the base URL is not allowed" or "the base URL must start with http:// or https://" (older versions: "base URL host is not allowed", "base URL must be http or https").
+- **Symptom:** You save the base URL and get **422**. The error says that the host in the base URL is not allowed, or that the base URL must use http or https.
 - **Apps:** all (HomeHoard checks on save and on the model list; Edibl/myMeal accept any host).
 - **Cause:** The SSRF guard blocks **link-local and cloud-metadata** addresses (`169.254.x.x`, `fe80::`, IPv4-mapped equivalents), so that the server cannot call internal metadata endpoints.
 - **Fix:** Use a loopback or LAN address (`http://localhost:1234/v1`, `http://192.168.x.x:1234/v1`). Do not use `169.254.*`.
@@ -184,7 +184,7 @@ paths are under `/api/v1`.
 
 ## Chat assistant
 
-### T-40 — Chat returns 503 "No AI provider is set"
+### T-40 — Chat returns 503 because no AI provider is set
 - **Symptom:** The chat panel shows a setup message or 503.
 - **Apps:** all.
 - **Cause:** The same as **T-01**.
@@ -203,7 +203,7 @@ paths are under `/api/v1`.
 ## Provider config permissions & platform
 
 ### T-50 — You cannot change the AI provider (403)
-- **Symptom:** `GET/PUT /settings/ai` returns **403** "Only an owner of the first household on this server can do this" (older versions: "instance admin privileges required"), and the app does not show the provider card.
+- **Symptom:** `GET/PUT /settings/ai` returns **403** "Only an owner of the first household on this server can do this" or "instance admin privileges required" (the text depends on the version). The app does not show the provider card.
 - **Apps:** HomeHoard.
 - **Cause:** All households share the AI provider, so only an **owner of the first household** can change it. This is the oldest household with an owner who can sign in (on a standalone install, the person who registered first). Edibl/myMeal have a provider **for each household**.
 - **Fix:** Sign in as that owner, or set the provider with env vars.

@@ -12,8 +12,9 @@ about 15 minutes.
    table scrolls sideways *inside its card*. The page does not move sideways.
    *Failure: the full page moves.*
 3. **Bin → create item with photo** — select 📷 Photo, take a photo, enter a name,
-   select Create. The item shows with its thumbnail. Take a second photo and check that
-   the photo chip and the Create button fit the width.
+   select Create. The item shows with its thumbnail. Start a second item in the
+   bin and take a photo. Before you select Create, check that the photo chip and the
+   Create button fit the width.
 4. **Duplicates page** — make two "Test dupe" items, open ⧉ Duplicates and merge
    them. Check the dialog text. Check that the item that stays has both placements.
    Check the Undo button in the message.
