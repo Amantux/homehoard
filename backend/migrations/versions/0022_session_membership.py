@@ -36,7 +36,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0022_session_membership"
-down_revision = "0020_auth_lifecycle"
+down_revision = "0021_chat_session_user"
 branch_labels = None
 depends_on = None
 
