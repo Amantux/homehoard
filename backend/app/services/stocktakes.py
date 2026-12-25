@@ -29,7 +29,7 @@ from ..models import Bin, Item, ItemHolding, QrTag, Stocktake, StocktakeLine
 from ..timeutil import utcnow
 from ..utils_validation import to_quantity
 from . import vault
-from .holdings import lock_item, resync_item
+from .holdings import lock_items, resync_item
 
 # A phone page and one transaction: past this, count the bins one at a time.
 MAX_ROWS = 1000
@@ -265,13 +265,9 @@ def apply(stocktake, revision) -> list:
     conflicts that stopped it, empty when it was applied. All in one transaction:
     each item is locked before its quantity is read, as every stock write does."""
     lock_open(stocktake)
-    item_ids = sorted({x.item_id for x in _visible_lines(stocktake)
-                       if x.counted_quantity != x.recorded_quantity})
-    for item_id in item_ids:  # one order for everyone, so two applies can't deadlock
-        item = db.session.get(Item, item_id)
-        if item is not None:
-            lock_item(item)
-    # Every lock has expired what was loaded: this reads what is there now.
+    lock_items({x.item_id for x in _visible_lines(stocktake)
+                if x.counted_quantity != x.recorded_quantity})
+    # The lock expired what was loaded: this reads what is there now.
     _, _, changes, conflicts = _state(stocktake)
     if conflicts:
         out = [_conflict_out(x, why) for x, why in conflicts]

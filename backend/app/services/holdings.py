@@ -6,7 +6,7 @@ its holdings (the source of truth for per-placement quantities).
 so every existing single-placement read (serializers, statistics, the location
 tree, MCP, frontend) keeps working unchanged.
 """
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from ..extensions import db
 from ..models import Item, ItemHolding
@@ -24,6 +24,15 @@ def lock_item(item) -> None:
     db.session.execute(
         update(Item).where(Item.id == item.id).values(group_id=Item.group_id)
         .execution_options(synchronize_session=False))
+    db.session.expire_all()
+
+
+def lock_items(item_ids) -> None:
+    """lock_item for many items in one query, for a bulk write whose transaction
+    has already written something: on SQLite, which ignores FOR UPDATE, that
+    earlier write is what holds the lock. Ordered, so two callers can't deadlock."""
+    db.session.execute(select(Item.id).where(Item.id.in_(item_ids))
+                       .order_by(Item.id).with_for_update())
     db.session.expire_all()
 
 

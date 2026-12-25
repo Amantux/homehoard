@@ -1,6 +1,7 @@
 """Stocktake: count a location or a bin, review the differences, apply them.
 Parse, scope and render only; the rules are in services/stocktakes.py."""
 from flask import Blueprint, abort, jsonify
+from sqlalchemy.orm import joinedload
 
 from ..auth import current_group, login_required
 from ..extensions import db
@@ -37,7 +38,10 @@ def _out(s) -> dict:
 def list_stocktakes():
     """The household's open counts, then its recently applied ones."""
     rows = (db.session.query(Stocktake).filter_by(group_id=current_group().id)
+            .options(joinedload(Stocktake.bin))
             .order_by(Stocktake.created_at.desc(), Stocktake.id).all())
+    # Held so every place's path is walked in memory, not one query per step.
+    _places = db.session.query(Location).filter_by(group_id=current_group().id).all()  # noqa: F841
     counted = stocktakes.counted_lines(rows)
     out = [_summary(s) | {"counted": counted.get(s.id, 0)} for s in rows]
     return jsonify({"open": [s for s in out if s["status"] == "open"],

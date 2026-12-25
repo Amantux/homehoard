@@ -375,15 +375,15 @@ def test_every_corrected_item_is_locked_before_it_is_written(api, monkeypatch):
     count.count("Tape", "missing")
     count.count("Rope", "quantity", quantity=9)
     count.count("Drill", "found")
-    locked, real = [], stocktakes.lock_item
+    locked, real = [], stocktakes.lock_items
 
-    def spy(item):
-        assert item.quantity == 4, "locked before anything is written"
-        locked.append(item.id)
-        real(item)
-    monkeypatch.setattr(stocktakes, "lock_item", spy)
+    def spy(item_ids):
+        assert db.session.get(Item, ids["Tape"]).quantity == 4, "locked before anything is written"
+        locked.append(set(item_ids))
+        real(item_ids)
+    monkeypatch.setattr(stocktakes, "lock_items", spy)
     count.apply()
-    assert locked == sorted([ids["Tape"], ids["Rope"]])
+    assert locked == [{ids["Tape"], ids["Rope"]}]
 
 
 def test_what_is_applied_is_what_was_reviewed(api):
@@ -662,23 +662,40 @@ def test_undoing_a_merge_never_lets_a_line_write_another_items_stock(app, api):
         assert sorted(h.quantity for h in db.session.query(ItemHolding)) == [4, 6]
 
 
-def test_the_page_costs_the_same_queries_however_many_rows(app, api):
+def _queries(app, fn):
     from sqlalchemy import event
-    loc = api.place()
-    b = api.place("bins", "Box", locationId=loc)
+    seen = []
+    with app.app_context():
+        engine = db.engine
+    event.listen(engine, "before_cursor_execute", hook := lambda *a: seen.append(a[2]))
+    try:
+        fn()
+    finally:
+        event.remove(engine, "before_cursor_execute", hook)
+    return len(seen)
 
+
+def test_viewing_and_applying_cost_the_same_queries_however_many_rows(app, api):
     def queries(n):
+        loc = api.place(name=f"Place {n}")
+        b = api.place("bins", f"Box {n}", locationId=loc)
         for i in range(n):
             api.item(f"Thing {n}-{i}", 2, binId=b)
         count = api.start(locationId=loc)
         for r in count.view()["rows"]:
             api.post(f"{count.url}/lines", holdingId=r["holdingId"], recorded=2, outcome="missing")
-        seen = []
-        with app.app_context():
-            engine = db.engine
-        event.listen(engine, "before_cursor_execute", hook := lambda *a: seen.append(a[2]))
-        count.view()
-        event.remove(engine, "before_cursor_execute", hook)
-        return len(seen)
+        return _queries(app, count.view), _queries(app, count.apply)
 
     assert queries(2) == queries(8)
+
+
+def test_the_list_costs_the_same_queries_however_many_counts(app, api):
+    def queries(n):
+        for i in range(n):
+            top = api.place(name=f"House {n}-{i}")
+            loc = api.place(name=f"Room {n}-{i}", parentId=top)
+            api.start(locationId=loc)
+            api.start(binId=api.place("bins", f"Box {n}-{i}", locationId=loc))
+        return _queries(app, lambda: api.get("/stocktakes"))
+
+    assert queries(1) == queries(6)
