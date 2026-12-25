@@ -56,13 +56,19 @@ class OpenAIProvider(AIProvider):
                     "parameters": t.get("parameters", {"type": "object"})}}
                 for t in tools
             ]
-        resp = client.chat.completions.create(**kwargs)
-        msg = resp.choices[0].message
+        try:
+            resp = client.chat.completions.create(**kwargs)
+            msg = resp.choices[0].message
+        except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors (curated 502)
+            raise ProviderError(f"openai request failed: {safe_upstream_detail(exc)}") from exc
         out = ChatResult(content=msg.content or "")
         for call in msg.tool_calls or []:
+            try:
+                args = json.loads(call.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}  # same as the streaming path: the tool reports what's missing
             out.tool_calls.append(ToolCall(
-                id=call.id, name=call.function.name,
-                arguments=json.loads(call.function.arguments or "{}")))
+                id=call.id, name=call.function.name, arguments=args))
         return out
 
     def chat_stream(self, messages, system="", tools=None, max_tokens=2048):

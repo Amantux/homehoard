@@ -69,4 +69,18 @@ describe('Login', () => {
     expect(wrapper.get('input[type="email"]').element.value).toBe('me@example.com')
     expect(router.currentRoute.value.path).toBe('/login')
   })
+  it('registers with an invitation code as the token, and without one omits it', async () => {
+    auth.register = vi.fn(async () => {})
+    await mountAt('/login')
+    await wrapper.findAll('a').find((a) => a.text().includes('Register')).trigger('click')
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await wrapper.get('input[autocomplete="off"]').setValue('  CODE-123 ')
+    await fillAndSubmit()
+    expect(auth.register).toHaveBeenCalledWith({ email: 'me@example.com', password: 'hunter22',
+      name: 'Sam', token: 'CODE-123' })
+    await wrapper.get('input[autocomplete="off"]').setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(auth.register).toHaveBeenLastCalledWith({ email: 'me@example.com', password: 'hunter22', name: 'Sam' })
+  })
 })

@@ -32,7 +32,7 @@ vi.mock('../api', () => {
 })
 
 import ChatAssistant from './ChatAssistant.vue'
-import { ApiError, streamPost } from '../api'
+import { ApiError, api, streamPost } from '../api'
 
 async function mountOpen() {
   const w = mount(ChatAssistant, {
@@ -123,6 +123,17 @@ describe('ChatAssistant', () => {
     w.unmount()
   })
 
+  it('a failed AI call keeps the turn, shows the reference and leaves the input usable', async () => {
+    streamEvents = [{ type: 'error', error: 'The AI service returned an error (ref abc).' }]
+    const w = await mountOpen()
+    await say(w, 'hello')
+    expect(w.findAll('.bubble').map((b) => b.text())).toEqual(
+      ['hello', 'The AI service returned an error (ref abc).'])
+    expect(w.find('.ai-tag').text()).toBe('ollama')
+    expect(w.find('.pinput').element.disabled).toBe(false)
+    w.unmount()
+  })
+
   it('a 401 from the stream shows the inline error (session-expiry is the api layer hook)', async () => {
     // The 401 hook (setUnauthorizedHook) fires inside api.js, which is mocked here;
     // the component itself has no sessionExpired path, so it renders the message.
@@ -133,5 +144,45 @@ describe('ChatAssistant', () => {
     expect(bubbles.map((b) => b.text())).toEqual(['hello', 'Sign in again.'])
     expect(bubbles[1].classes()).toContain('err')
     w.unmount()
+  })
+  describe('a merge the assistant proposed (HH-04)', () => {
+    const pending = {
+      tool: 'merge_duplicate_items', pending: true, label: 'Merge “AA cells” into “AA batteries”',
+      confirm: { op: 'merge_items', keepId: 'k1', sourceId: 's1' },
+    }
+    const undo = { keepId: 'k1', source: { name: 'AA cells' }, moved: {} }
+
+    it('merges only when the user presses Merge, via REST, then offers Undo', async () => {
+      streamEvents = [{ type: 'done', sessionId: 's', reply: 'Want me to merge?', actions: [{ ...pending, confirm: { ...pending.confirm } }] }]
+      api.post.mockResolvedValueOnce({ id: 'k1', undo })
+      const w = await mountOpen()
+      await say(w, 'merge my batteries')
+      expect(api.post).not.toHaveBeenCalled()
+      expect(w.text()).toContain('Merge “AA cells” into “AA batteries”')
+      await w.find('.merge-btn').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledWith('/items/k1/merge', { sourceId: 's1' })
+      expect(w.text()).toContain('✓ Merged')
+
+      api.post.mockResolvedValueOnce({})
+      await w.find('.undo-btn').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenLastCalledWith('/items/undo-merge', undo)
+      expect(w.text()).toContain('Merge undone')
+      expect(w.find('.merge-btn').exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('a failed merge keeps the button and shows why', async () => {
+      streamEvents = [{ type: 'done', sessionId: 's', reply: 'Merge?', actions: [{ ...pending, confirm: { ...pending.confirm } }] }]
+      api.post.mockRejectedValueOnce(new ApiError('Not found', 404))
+      const w = await mountOpen()
+      await say(w, 'merge')
+      await w.find('.merge-btn').trigger('click')
+      await flushPromises()
+      expect(w.find('.action-err').text()).toBe('Not found')
+      expect(w.find('.merge-btn').exists()).toBe(true)
+      w.unmount()
+    })
   })
 })

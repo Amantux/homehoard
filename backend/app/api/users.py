@@ -1,19 +1,25 @@
 import logging
 from datetime import datetime, timezone
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from ..timeutil import as_utc, utcnow
 from ..auth import (
+    DEFAULT_EMAIL,
+    _raw_peer,
     create_token,
     current_user,
     hash_password,
     login_required,
+    max_session_age,
+    no_api_key,
     verify_password,
 )
+from flask_limiter.util import get_remote_address
+
 from ..extensions import db, limiter
 from ..logsafe import mask_email, scrub
-from ..models import Group, GroupInvitation, User
+from ..models import Group, GroupInvitation, User, hash_token
 from ..schemas.serializers import user_out
 from ._validation import clean_email, clean_name, json_body
 
@@ -36,8 +42,11 @@ _DUMMY_HASH = hash_password("this-is-not-a-real-password")
 
 
 def _valid_invitation(token: str):
-    """Return the invitation if it exists, is unexpired, and has uses left."""
-    inv = db.session.query(GroupInvitation).filter_by(token=token).first()
+    """Return the invitation if it exists, is unexpired, and has uses left. Only
+    the token's hash is stored (api/groups.py), so look it up by that."""
+    if not isinstance(token, str):
+        return None
+    inv = db.session.query(GroupInvitation).filter_by(token=hash_token(token)).first()
     if not inv:
         return None
     if inv.uses <= 0:
@@ -56,35 +65,73 @@ def _valid_invitation(token: str):
 
 def _password_ok(password: str):
     """(valid, error_response) for a candidate password."""
+    password = password if isinstance(password, str) else ""
     if len(password or "") < current_app.config["MIN_PASSWORD_LENGTH"]:
         n = current_app.config["MIN_PASSWORD_LENGTH"]
         return False, (jsonify({"error": f"password must be at least {n} characters"}), 422)
-    if len(password) > 4096:  # bound bcrypt input work
-        return False, (jsonify({"error": "password too long"}), 422)
+    # bcrypt reads only the first 72 bytes: refuse more rather than silently
+    # ignore the tail (which would let a different tail sign in).
+    if len(password.encode("utf-8")) > 72:
+        return False, (jsonify({"error": "password can be at most 72 bytes "
+                                         "(accented letters and emoji count as more than one)"}),
+                       422)
     return True, None
+
+
+# Where an operator's own choice comes from (settings registry provenance), as
+# opposed to the declared default or the add-on's built-in default.
+_EXPLICIT_SOURCES = frozenset({"env", "file", "ha_option", "override"})
+
+
+def _registration_open(with_invitation: bool) -> bool:
+    """Self-registration is open when ALLOW_REGISTRATION is on and either the
+    operator set it explicitly, or no real account exists yet (the first one
+    sets the install up). An invitation is the owner's say-so, so it works even
+    once registration has closed itself — not when the operator turned it off."""
+    if not current_app.config["ALLOW_REGISTRATION"]:
+        return False
+    settings = current_app.config.get("SETTINGS")
+    source = settings.sources.get("ALLOW_REGISTRATION") if settings else None
+    if source in _EXPLICIT_SOURCES or with_invitation:
+        return True
+    # Synthetic accounts (the shared local user the integration token is bound
+    # to, HA ingress users) exist from the first boot and don't count.
+    real = (db.session.query(User.id)
+            .filter(User.ha_user_id.is_(None), User.email != DEFAULT_EMAIL)
+            .first())
+    return real is None
+
+
+# The same answer whether or not the email was already registered, so register
+# can't be used to find out who has an account here.
+_REGISTERED = {"message": "registered: sign in to continue"}
 
 
 @bp.post("/users/register")
 @limiter.limit("5 per minute")
 def register():
-    if not current_app.config["ALLOW_REGISTRATION"]:
+    data = json_body()
+    token = data.get("token")
+    if not _registration_open(bool(token)):
         return jsonify({"error": "registration disabled"}), 403
 
-    data = json_body()
     email = clean_email(data.get("email"))
     name = clean_name(data.get("name"))
     password = data.get("password") or ""
     ok, err = _password_ok(password)
     if not ok:
         return err
-    if db.session.query(User).filter_by(email=email).first():
-        return jsonify({"error": "email already registered"}), 409
 
-    token = data.get("token")
+    invitation = None
     if token:
         invitation = _valid_invitation(token)
         if invitation is None:
             return jsonify({"error": "invalid or expired invitation token"}), 422
+    if db.session.query(User).filter_by(email=email).first():
+        hash_password(password)  # spend what a real registration spends
+        return jsonify(_REGISTERED), 201
+
+    if invitation is not None:
         # Consume a use atomically: only one concurrent registration can win the
         # last use (UPDATE ... WHERE uses > 0 → 0 rows means we lost the race).
         consumed = (
@@ -113,14 +160,29 @@ def register():
     )
     db.session.add(user)
     db.session.commit()
-    return jsonify(user_out(user)), 201
+    return jsonify(_REGISTERED), 201
+
+
+def _raw_peer_key() -> str:
+    return "raw-peer:" + (_raw_peer() or "unknown")
 
 
 @bp.post("/users/login")
+# Two buckets: per account (the limiter's default key is IP+email here, so one
+# household member can't lock the others out behind ingress) AND per address,
+# so rotating emails from one source — password spraying — is still capped.
 @limiter.limit("10 per minute")
+@limiter.limit("40 per minute", key_func=get_remote_address)
+# With PROXY_HOPS>0 both of those key on the X-Forwarded-For address, which a client
+# reaching the port directly (not through the proxy) writes itself: a fresh value per
+# attempt was a fresh budget. So also cap the TCP peer. Through a real proxy that is
+# the proxy, shared by everyone, hence the higher figure.
+@limiter.limit("60 per minute", key_func=_raw_peer_key,
+               exempt_when=lambda: not current_app.config["PROXY_HOPS"])
 def login():
-    data = json_body()
-    # homebox accepts form or json; support both
+    # homebox accepts form or json; support both. A form post is read as a form,
+    # since json_body() refuses an uncredentialed non-JSON body.
+    data = {} if request.form else json_body()
     email = (data.get("username") or data.get("email") or
              request.form.get("username") or "").strip().lower()
     password = data.get("password") or request.form.get("password") or ""
@@ -145,8 +207,21 @@ def login():
 
 @bp.get("/users/refresh")
 @login_required
+@no_api_key  # or a read-only key trades itself for a session that can do anything
 def refresh():
-    token = create_token(current_user())
+    # A refreshed token keeps the original sign-in time, so renewing can't keep a
+    # (possibly stolen) session alive forever. No JWT (ingress / open mode) means
+    # this request is a fresh sign-in.
+    payload = g.get("jwt_payload") or {}
+    original = payload.get("oiat", payload.get("iat"))
+    if isinstance(original, (int, float)):
+        original = int(original)
+        started = datetime.fromtimestamp(original, timezone.utc)
+        if utcnow() >= started + max_session_age():
+            return jsonify({"error": "this sign-in is too old to renew: sign in again"}), 401
+    else:
+        original = None
+    token = create_token(current_user(), original_issue=original)
     return jsonify({"token": f"Bearer {token}", "expiresAt": None})
 
 
@@ -159,12 +234,17 @@ def logout():
     from ..backup_guard import BackupInProgress
     from ..services import vault
     try:
-        vault.lock_all_for_user(current_user().id)
+        # Signing out ends every session of this user, a stolen copy of this
+        # token included: any JWT issued before now is refused (see auth.py).
+        current_user().sessions_valid_after = utcnow()
+        vault.lock_all_for_user(current_user().id)  # commits both
     except BackupInProgress:
+        db.session.rollback()
         # Logout is exempt from the backup write-pause so a user can always
-        # sign out; the session is ending anyway and the unlock row expires on
-        # its own, so skipping the lock during a backup is safe.
-        pass
+        # sign out, but it can't close an unlock then. A browser discarding its token
+        # ends that session anyway; an HA or open-mode identity reads on through it
+        # until it expires, so say so.
+        return jsonify({"message": "logged out", "vaultStillOpen": True})
     return jsonify({"message": "logged out"})
 
 
@@ -176,6 +256,9 @@ def get_self():
 
 @bp.put("/users/self")
 @login_required
+@no_api_key  # a key could change the email the owner signs in with
+# The current password is a guess here like on /users/login, so the budget is the person's.
+@limiter.limit("10 per minute;60 per hour", key_func=lambda: f"user:{current_user().id}")
 def update_self():
     data = json_body()
     user = current_user()
@@ -186,7 +269,20 @@ def update_self():
     # (``ha:<id>`` / local) users whose address clean_email would refuse.
     if "email" in data and not (isinstance(raw_email, str)
                                 and raw_email.strip().lower() == user.email):
+        # The email is the sign-in name, so changing it takes the password: a
+        # borrowed session must not be able to take the account over. Accounts
+        # with no usable password (HA ingress users, the shared local user) sign
+        # in some other way and have no login email to change.
+        if user.ha_user_id or user.email == DEFAULT_EMAIL:
+            db.session.rollback()
+            return jsonify({"error": "this account signs in through Home Assistant, "
+                                     "so it has no email to change"}), 403
         new_email = clean_email(raw_email)
+        current = data.get("currentPassword")
+        if not isinstance(current, str) or not verify_password(current, user.password_hash):
+            db.session.rollback()
+            return jsonify({"error": "enter your current password to change your email",
+                            "fields": {"currentPassword": "Current password is incorrect"}}), 400
         if new_email != user.email:
             taken = (
                 db.session.query(User)
@@ -202,6 +298,7 @@ def update_self():
 
 @bp.delete("/users/self")
 @login_required
+@no_api_key  # deleting the account is for the person, not a key acting as them
 def delete_self():
     me = current_user()
     # Never leave the group ownerless: the sole owner deleting themselves
@@ -216,7 +313,11 @@ def delete_self():
         ).count()
         if other_owners == 0:
             return jsonify({"error": "you are the last owner of this household — "
-                            "make someone else an owner before leaving"}), 409
+                            "make someone else an owner on the Household page "
+                            "before leaving"}), 409
+    # An unlock row keeps the user it names, and nothing else clears one.
+    from ..services import vault
+    vault.lock_all_for_user(me.id)
     db.session.delete(me)
     db.session.commit()
     return "", 204
@@ -224,6 +325,10 @@ def delete_self():
 
 @bp.put("/users/change-password")
 @login_required
+@no_api_key  # it answers with a session, which could do what keys are refused
+# A guess at the password like /users/login, and any session can mint another, so the
+# budget is the person's.
+@limiter.limit("10 per minute;60 per hour", key_func=lambda: f"user:{current_user().id}")
 def change_password():
     data = json_body()
     user = current_user()

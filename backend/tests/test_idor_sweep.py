@@ -65,6 +65,7 @@ def _ids(app, client, a):
                                   "source": "external", "code": f"SW-{item['id'][:8]}"})
     token = post("/tokens", json={"name": "k"})
     notifier = post("/notifiers", json={"name": "n", "url": ""})
+    invitation = post("/groups/invitations", json={"uses": 1})
     # Jobs, chat sessions and suggestions are created by worker/AI flows; insert
     # the rows directly in A's group.
     uid = client.get(f"{H}/users/self", headers={"Authorization": a}).get_json()["item"]["id"]
@@ -87,6 +88,7 @@ def _ids(app, client, a):
         "_bin_attachment_id": bin_att["id"], "_video_id": video["id"],
         "job_id": job_id, "session_id": session_id, "sugg_id": sugg_id,
         "notifier_id": notifier["id"], "asset_id": item["assetId"],
+        "inv_id": invitation["id"], "user_id": uid,
     }
 
 

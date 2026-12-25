@@ -9,7 +9,7 @@ import unicodedata
 from typing import NoReturn
 
 from flask import request
-from werkzeug.exceptions import BadRequest, UnprocessableEntity
+from werkzeug.exceptions import BadRequest, UnprocessableEntity, UnsupportedMediaType
 
 
 class FieldValidationError(UnprocessableEntity):
@@ -28,9 +28,16 @@ def json_body() -> dict:
     """The request's JSON body as a dict, or a 422. ``get_json(force=True)``
     hands back whatever parsed — a list, a string, a number — and the handler's
     ``data.get(...)`` then 500s; a non-object body is a client error."""
-    # force=True as before: clients that omit the JSON content type keep working.
     if not request.get_data():
         return {}  # empty body: same as the old ``... or {}``
+    # A body sent with no credential must say it is JSON. text/plain (and the form
+    # types) need no CORS preflight, so with auth off any web page could otherwise
+    # post one and have it run as the household owner. A caller presenting an
+    # Authorization header proves itself with that instead, so machine clients
+    # that omit the content type keep working (hence force=True below).
+    if not request.is_json and not request.headers.get("Authorization", "").strip():
+        raise UnsupportedMediaType(
+            description="Send the request body as JSON (Content-Type: application/json)")
     try:
         data = request.get_json(force=True)
     except BadRequest:

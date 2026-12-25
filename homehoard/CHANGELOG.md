@@ -2,6 +2,281 @@
 
 ## Unreleased
 
+- **The daily digest always answers.** The Home Assistant digest notification now
+  arrives every day, even on a quiet one: it says "Nothing needs attention."
+  instead of sending nothing at all, so silence no longer means the automation
+  might have stopped.
+- **The digest tells you when a row outlived its item.** An overdue maintenance
+  entry (here or in a notification) whose item no longer exists is now flagged
+  as an orphan, and the digest ends with "N rows point at missing items."
+  instead of quietly leaving the row out. The Reports page's attention digest
+  carries the same per-row flag and count.
+- **The daily digest's empty state means what it says.** "Nothing needs
+  attention." appears only on a day with nothing to report: overdue checkouts
+  count as news, so a digest whose only rows are overdue checkouts ends with
+  the list instead of the empty state tacked beneath it.
+
+## 1.1.65
+
+Security release: fixes from a full security audit. A few defaults change;
+those are marked **Changed**.
+
+**Changed — check these before updating**
+
+- **Standalone and Docker installs with sign-in on: the MCP server now needs an
+  API key.** Mint one in the app (API tokens, scope MCP) and give it to your MCP
+  clients. Set `HBOX_MCP_KEY_REQUIRED=false` to go back to keyless MCP; a server
+  listening beyond localhost then refuses to start unless
+  `HBOX_MCP_SERVER_TOKEN` is set. Add-on users keep what their
+  `mcp_require_key` option says.
+- **Add-on: publishing MCP port 7766 without protection now stops the MCP
+  server** instead of opening your inventory to the network. Clear the port
+  mapping, or turn on `mcp_expose_external` (or `mcp_require_key`) and mint an
+  MCP key.
+- **Add-on with `disable_auth` on: only Home Assistant itself gets in without a
+  key.** Other add-ons and devices reaching the port directly are refused. The
+  HomeHoard panel, the built-in MCP server and the discovered integration work
+  as before; an integration entry you typed in by hand without a token now
+  needs one.
+- **Standalone with sign-in off: HomeHoard only answers requests addressed to
+  localhost, an IP address, or the host in `public_url`.** If you open it by a
+  name such as `http://nas.local:7745`, set `HBOX_PUBLIC_URL` to that address
+  or turn sign-in on.
+- **Standalone: sign-up closes by itself once the first account exists**,
+  unless you set `HBOX_ALLOW_REGISTRATION=true` yourself. Invitations keep
+  working. Register your own account right after the first start.
+- **Assistant chats are private to the person who started them.** Chats from
+  before this update have no recorded author, so only household owners still
+  see them.
+- **Changing the AI server address needs that server's key in the same save.**
+  A saved key is only ever sent to the server it was set for, and a background
+  job pointed at its own server no longer borrows the chat key.
+- **Signing out ends every session for your account**, sessions can be renewed
+  for at most 30 days, and changing your sign-in email asks for your password.
+- **Passwords and vault passphrases longer than 72 bytes are refused** rather
+  than silently cut short, and a new vault passphrase needs at least 8
+  characters. Existing ones keep working.
+- **The add-on no longer asks for access to `/share`.** HomeHoard never used it.
+
+**Fixed**
+
+- An MCP request carrying two `Authorization` headers is refused. Another
+  household's API key could previously act as the main household this way.
+- The assistant can no longer merge items on its own: it shows a Merge button
+  and nothing changes until you press it, with Undo afterwards. Over MCP, a
+  merge previews first, needs a one-time confirmation, and can be undone with
+  the new `undo_merge` tool.
+- Merging a vault-hidden item into a visible one is refused, and while the
+  vault is unlocked the assistant will not copy hidden details onto visible
+  items.
+- Very large images (over 40 megapixels) no longer exhaust the add-on's memory;
+  they are stored without a thumbnail.
+- With sign-in off, other websites can no longer make changes through your
+  browser.
+- Deleting an item or bin also deletes its uploaded files. A new owner-only
+  action (`POST /actions/sweep-orphan-files`) clears files left by earlier
+  deletes.
+- Too many wrong vault passphrases lock unlocking for a growing time, and the
+  count survives restarts. The household-wide lock is capped at 15 minutes.
+- Two people checking out the same item, or moving the same stock, at the same
+  moment can no longer both succeed. Two Home Assistant users opening HomeHoard
+  for the first time together can no longer both become owner.
+- The add-on's program files can no longer be modified by the app's own
+  unprivileged user.
+- Home Assistant re-discovery only follows the add-on it was set up with, and
+  only to an address that answers. Shared PostgreSQL setup only talks to the
+  Shared PostgreSQL add-on.
+- Notifier addresses are checked more strictly, and testing a notifier says
+  plainly when nothing can send.
+- The SQLite-to-Postgres migration, MCP tool errors and database error logs no
+  longer reveal connection details, internal addresses or row contents.
+- A file can no longer be retyped as a video to be played inline; videos with
+  non-Latin file names play correctly.
+- Negative prices are refused, CSV import follows the same limits as the app,
+  control characters in attachment titles are removed, and chat messages are
+  limited to 4,000 characters.
+- The Lovelace card escapes every value it shows.
+
+**New**
+
+- **Household page** (under Utilities). Owners can see everyone in the
+  household, make or remove owners, and remove people (their API keys and vault
+  access go with them). When an action isn't allowed, the page says why: you
+  can't remove the last owner, for example.
+- **Invitation codes.** Owners create codes on the Household page (up to 50
+  uses, up to 30 days) and can revoke them. The Register form on the sign-in
+  page has an Invitation code field, so the person you invite joins your
+  household. Under Home Assistant, HA users join automatically and no code is
+  needed.
+
+**Maintenance**
+
+- The image installs hash-locked Python dependencies and releases carry build
+  provenance. CI scanners are pinned and no longer skip silently.
+
+## 1.1.64
+
+- Maintenance release.
+
+## 1.1.63
+
+- Maintenance: the Home Assistant integration tests pin `habluetooth`, whose
+  version 10 stopped every one of them before it started. Nothing in the app
+  changes.
+
+## 1.1.62
+
+- Maintenance release.
+
+## 1.1.61
+
+- Maintenance release.
+
+## 1.1.60
+
+- Maintenance release.
+
+## 1.1.59
+
+- Maintenance release.
+
+## 1.1.58
+
+- **Photo previews are made only for JPEG, PNG, WebP and GIF** (phone
+  multi-picture JPEGs included), so a crafted upload can't reach the image
+  library's other decoders. A TIFF, BMP or AVIF photo still uploads and
+  downloads as before but gets no preview: its card loads the full-size file
+  (Chrome and Firefox can't display a TIFF, so that card stays blank);
+  previews already made are kept.
+
+## 1.1.57
+
+- **The vault can now be unlocked through Home Assistant.** Behind Ingress, and
+  with `disable_auth` on, the right passphrase was refused as incorrect, on the
+  vault screen and through the assistant. Through Home Assistant an unlock belongs
+  to your HA user: your phone and laptop share it, and another HA user stays locked.
+  With `disable_auth` on and no Home Assistant identity (the app's port reached
+  directly, or any MCP client), there is one shared local user, so one unlock opens
+  the vault for everyone reaching it until someone locks it or 12 hours pass.
+- **A locked vault now hides everything** — including the hidden-items list,
+  placement suggestions and the assistant's by-id lookups. Unlocking is per
+  household and per sign-in or API key, so with auth on, one key's unlock never opens
+  another caller's vault. Passphrase guesses are limited per person as
+  well as per session, whether typed on the vault screen, into the assistant or
+  when changing the phrase, and for the household as a whole, so new accounts bring
+  no fresh guesses; that is twice one person's allowance, so one person can't use it
+  up. Hidden items no longer show up in asset-tag lookups.
+- **Hidden items stay hidden in their QR codes too.** While the vault is
+  locked, a hidden item's QR code no longer appears in the QR list or the label
+  picker, and scanning it finds nothing; before, its name, description, asset
+  id and price could be read there. Making or deleting a QR code on a hidden
+  item is refused until you unlock the vault. While locked, a code on a hidden item
+  reads as free, so you can link it to something else, and once unlocked a scan opens
+  whichever was linked first.
+- **More of the app now respects a locked vault.** A hidden item's photos, files
+  and videos can't be opened by link. Its custom fields and AI suggestions no
+  longer show, bin, label and location counts and totals leave it out, and it no
+  longer appears as another item's parent or part. Chat history reads as a
+  placeholder wherever the assistant looked up a hidden item, ran with the vault open
+  or tried a passphrase, and for what followed such a turn before the item was
+  hidden, so the assistant can't be asked to repeat it. What you type while locked
+  comes back as you typed it. Chats from before this update didn't record any of that,
+  so while anything is hidden they read as a placeholder until you unlock. Bulk
+  "describe items" no longer sends hidden items' names to web search, and
+  the maintenance actions on the Tools page leave hidden items alone while locked.
+- **API keys can no longer take the whole database.** The full backup and the
+  Postgres migration now need a signed-in owner, so a read-only key or the Home
+  Assistant integration's token can't carry a locked vault away. Nor can a key be
+  traded for a signed-in session, which also let a read-only key write, whether by
+  refreshing or by changing the password. A key can't reset the vault or change the
+  account's email or password, and can't make a new key that reaches further or lasts
+  longer than it does. Wrong guesses at the current password are now limited.
+- **Someone who registers can no longer take everyone's data.** With registration
+  open, the default outside the add-on, anyone could create an account, which made
+  them the owner of a new household, and then download the full backup (every
+  household's items and files, with password and API key hashes) or copy it all to
+  their own Postgres server. Both now need the owner of the install's first
+  household, which on a standalone install is whoever registered first. So do seeing
+  where the database lives and changing the default for streaming chat replies. Other
+  households' owners lose the full backup; CSV export still covers their own items.
+  The add-on, which has registration off and one household, is unaffected.
+- **On a standalone Docker install, whoever registered first can now edit the AI
+  provider.** The app made a household of its own at first boot, which counted as
+  the first, so the AI cards were hidden from everyone. Set through the environment,
+  it kept working either way.
+- **A locked vault now covers the full backup and the Postgres migration too.**
+  Both copy hidden items, so while you have any they ask you to unlock the vault
+  first. If you've forgotten the passphrase, resetting the vault deletes the hidden
+  items and both work again. Home Assistant's own backups and `scripts/backup.py` on
+  the host read the files directly, so they still include everything: keep those
+  somewhere safe.
+- **You can now reset the vault from the Items page, and it removes what it says it
+  does.** Household owners get a **Reset vault** button once a passphrase is set, as the
+  add-on's API can't be reached any other way. (Before one is set, setting it shows what
+  members have hidden, so nothing needs deleting.) It deletes the hidden items for good,
+  so take a Home Assistant backup first if you might want them. Their files, QR codes
+  and AI suggestions go too, as do the passphrase and every open unlock. In chat history
+  it overwrites any turn where the assistant looked one up or was asked to unlock, and
+  the later turns of that chat, except those run locked after the item was hidden; in
+  chats from before this update, every later turn. Other chats are left alone. A full
+  backup downloaded afterwards no longer carries any of it, and if a file can't be
+  removed from the disk the reset says so. If someone hides or unhides something while
+  you're deciding, it deletes nothing and asks you to look again. Opening and closing
+  its dialog doesn't use up the five resets an hour.
+- **Changing the vault passphrase now closes every open unlock**, yours included, so
+  you can shut out someone who has the old one.
+- **A passphrase given to the assistant is handled more carefully.** With streaming
+  replies on, the phrase you typed when it asked went to your AI provider and into the
+  chat history, where another member could read it and open the vault. It now goes
+  straight to the vault, as it always did without streaming. A phrase written into a
+  request does reach your provider, but the history no longer keeps it.
+- **Signing out now closes your vault unlocks.** The button didn't, whatever the docs
+  said.
+- **A trailing space no longer gets the right passphrase refused**, and setting one no
+  longer ends in a red error though it worked. Owners now find **Set vault passphrase**
+  on the Items page before anything is hidden.
+- **The full backup holds only files something still points at**, so it can't carry a
+  deleted item's photo. On a damaged database it still works, and if it can't tell
+  which files those are, it takes them all, as it always did.
+- **Restoring an unlocked CSV export keeps hidden items hidden.** It marks them in a
+  new `HB.hidden` column.
+- **Deleting a place or a bin while locked no longer loses track of a hidden item in
+  it.** The item's notes say where it was. Nor can an item be put inside itself any
+  more, which could stop a vault reset from working.
+- **An item with a linked video opens again**, and a failed AI request now shows an
+  error you can read, rather than claiming AI isn't set up and dropping your message.
+- **Hiding, unlocking and locking through the assistant no longer end in an
+  error.** The action worked, but the reply and that turn of the chat were lost.
+  Passphrases the assistant tries now count against the same limit as the vault
+  screen.
+- A QR code or barcode that something you can see already holds is refused, as before;
+  another household's codes no longer get in the way, and one that clashes with a
+  generated tag no longer fails with a server error.
+- Expired API keys are refused on every path, including through the MCP
+  server.
+- Rate limits are per account rather than per address, so one person can't
+  lock the whole household out behind Home Assistant. A new `proxy_hops`
+  option is available for reverse-proxy deployments.
+- The assistant previews a merge and asks before combining two items.
+- **Merging two items keeps the duplicate's QR codes.** They were deleted with it, so a
+  printed code scanned as nothing; now it opens the item it was merged into, and undoing
+  the merge gives it back.
+- The backup hook refuses to follow symbolic links inside the data directory;
+  a tampered backups folder fails the backup loudly.
+- The MCP server rejects oversized and cross-site browser requests and no
+  longer writes key fragments to its logs.
+- Importing a malformed or non-UTF-8 CSV explains what's wrong instead of
+  failing; imports are capped at 10 000 rows. A price of NaN or Infinity is
+  rejected instead of being saved as 0.
+- AI provider errors show a reference instead of the provider's raw message;
+  AI source links are limited to http(s); attachment labels are validated and
+  a missing attachment file reports "not found". A file whose name runs past 218
+  characters can now be attached, where it failed with an error; its title is
+  shortened to 200 characters.
+- DOCS gains a "Security notes" section.
+
+## 1.1.56
+
 - **The daily digest can check overdue loans back in.** Items that are out and past
   due now appear in an "Overdue for return" section of the daily digest (with borrower
   and days overdue), and uniquely-named ones get a **Returned** button in the
@@ -62,6 +337,12 @@
   could start or end its warning a day early or late. Both now follow one
   local-day rule: a warranty turns "expiring" and then "expired" on the day
   you actually see it, and the Report page and the digest always agree.
+- **Screen readers now hear the status, and every status has words.** Colored
+  chips, dots and badges on the dashboard, the inventory report and the Home
+  Assistant card always sit beside a visible plain-language label, and each of
+  those surfaces carries a polite live region that announces its summary as soon
+  as it loads — the Home Assistant card now speaks its online/offline status too.
+  Color stays the secondary signal.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
@@ -120,15 +401,6 @@
   now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
   item — 0 when not overdue — so the daily digest can show "3d overdue" and
   rank the most overdue items.
-- **The daily digest always answers.** The Home Assistant digest notification now
-  arrives every day, even on a quiet one: it says "Nothing needs attention."
-  instead of sending nothing at all, so silence no longer means the automation
-  might have stopped.
-- **The digest tells you when a row outlived its item.** An overdue maintenance
-  entry (here or in a notification) whose item no longer exists is now flagged
-  as an orphan, and the digest ends with "N rows point at missing items."
-  instead of quietly leaving the row out. The Reports page's attention digest
-  carries the same per-row flag and count.
 
 ## 1.1.55
 

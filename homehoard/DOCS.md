@@ -57,27 +57,53 @@ directory — see "Backup and restore" below.
 ## The vault (hidden items)
 
 Mark an item **hidden** and it disappears from the whole add-on — listings,
-search, counts, price totals, exports, HA sensors, notifications and anything
-the assistant answers — until you unlock with a passphrase.
+search, counts, price totals, exports, QR codes, photos and files, HA sensors,
+notifications, chat history and anything the assistant answers — until you
+unlock with a passphrase. Home Assistant's sensors and calendar never carry a
+hidden item's name, even then: their history outlives an unlock.
 
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
 - **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
 - **Unlock:** click **🔒 N hidden**, or say "unhide my items" and give the
-  phrase. It stays open for that session until you lock it, you log out, or 12
-  hours pass.
+  phrase. It stays open until you lock it or 12 hours pass.
+  Through Home Assistant it belongs to your HA user: your phone and laptop share
+  it, another HA user stays locked until they give the phrase, and signing out of
+  Home Assistant doesn't close it. With `disable_auth` on and no Home Assistant
+  identity (the app's port reached directly, or any MCP client), there is one
+  shared local user, so one unlock opens the vault for everyone reaching it until
+  someone locks it or 12 hours pass. Signed in with a password, it is that session
+  alone, and signing out of HomeHoard closes it. An API key never inherits an unlock.
+  Changing the passphrase closes every open unlock, your own too.
 
 **Forgot the passphrase?** There is no recovery — it is stored only as a hash.
-You can reset the vault, which **permanently deletes everything inside it**:
-`POST /api/v1/vault/reset` previews a count, and `{"confirm": true}` performs it.
+A household owner can click **Reset vault** on the Items page, which **permanently
+deletes everything inside it**, with its files, QR codes and AI suggestions, and removes
+the passphrase. If you might want those items back, take a Home Assistant backup first:
+one made before the reset still has everything. It also overwrites any chat turn where
+the assistant looked an item up or was asked to unlock, and the later turns of that chat,
+except those run locked after the item was hidden; in older chats, every later turn. The
+button shows a count and asks first.
 It deletes rather than simply re-keying on purpose: if an owner could re-key
 their way in, the passphrase would protect nothing from the people most likely
 to look.
 
 **What it is not:** encryption. Hidden rows are plaintext in the database, so
-anyone with the database file, a backup, or an admin token can read them
-whatever the lock state. If you unlock via chat, the passphrase reaches your
-configured LLM provider and stays in chat history — unlock from the UI if that
-matters.
+anyone with the database file or a Home Assistant backup can read them whatever the
+lock state, and for a while after a reset, until SQLite reuses the space.
+**Database → Download full backup** and **Migrate to PostgreSQL** copy them too, so
+while you have hidden items they need the vault unlocked; if you forgot the passphrase,
+a reset deletes the hidden items and both work again. An API key can't use either, or
+reset the vault. If you unlock via chat, type the phrase when the assistant asks: that
+goes straight to the vault. A phrase written into your request reaches your configured
+LLM provider, though the history doesn't keep it — unlock from the UI if that matters.
+What you type into a chat while locked stays readable to the whole household, a hidden
+item's name included: withholding it would confirm a guess. Older chats can't be checked,
+so while anything is hidden they read as a placeholder, until you unlock.
+After a reset they read as written again, even one that looked an item up under a name it
+has since lost, as nothing ties that to the item. Anyone can delete a place or label a
+hidden item is on,
+since they can't be told it is there: the item stays, and a place it was in is noted in
+its notes.
 
 ## AI features
 
@@ -102,7 +128,8 @@ sent anywhere else.
     back as examples, so later runs match your preferences. Optionally add a *note*
     or pick a specific *model* per run.
 
-Provider config is instance-wide and editable only by the founding household's owner.
+Provider config is instance-wide and editable only by the founding household's owner
+(on a standalone install, whoever registered first).
 
 ## Actionable notifications
 
@@ -281,7 +308,10 @@ both, in this order:
    the REST API, so they only grant MCP access, and you can revoke one client without
    touching the others. Set **Access = Read only** to give a client that can query
    inventory but cannot move/check-out/edit anything (read-only keys are also limited
-   to GET on the REST API); leave it **Read & write** for a full client.
+   to GET on the REST API); leave it **Read & write** for a full client. Read-only
+   only restricts a client while keys are required (`mcp_expose_external` or
+   `mcp_require_key` on): on an open endpoint the same client can simply drop the
+   key and be treated as read & write.
 2. **Turn on `mcp_expose_external`** in the add-on **Configuration**. With this on,
    every MCP request must carry a valid MCP (or Full) key, and the MCP server
    **refuses to start** until at least one MCP or Full key exists — so it can never
@@ -346,11 +376,63 @@ integration uses). A normal Home Assistant backup includes all of it.
 - **External Postgres is not included.** With `database_url` or
   `use_shared_postgres`, your inventory lives in that Postgres server. Back it
   up there. The HA backup still covers attachments and the key files.
-- **On-demand copy.** As owner, open **Database → Download full backup** for a
-  ZIP with a consistent database snapshot plus all attachments (built-in SQLite
-  only). For a standalone Docker install, `scripts/backup.py` in the repository
-  does the same from the command line
+- **On-demand copy.** As the household's owner, open **Database → Download full backup** for a
+  ZIP with a consistent database snapshot plus every attachment's file (built-in SQLite
+  only). It needs a person signed in (API keys are refused) and, if you have hidden
+  items, the vault unlocked, since the copy includes them. For a standalone
+  Docker install, `scripts/backup.py` in the repository does the same from the
+  command line
   (`python scripts/backup.py --data-dir /data --out <dir>`).
+
+## Security notes
+
+Deliberate trade-offs, so you can decide whether they fit your setup:
+
+- **Registration.** The add-on ships with `allow_registration: false`. A
+  standalone Docker install leaves registration open by default so the first
+  person can create the first account; close it (`HBOX_ALLOW_REGISTRATION=false`)
+  once your household has signed up. Whoever registers first owns the install:
+  only they can download the full backup, run the Postgres migration, or change the
+  AI and chat settings, because those reach every household. That copy includes other
+  households' hidden items. Registering with an email that already exists answers
+  "already registered", which reveals that the email has an account.
+- **Add-on privileges.** The add-on holds the Supervisor `manager` role
+  (`hassio_role: manager`). That is needed only by `use_shared_postgres`, which
+  lists your add-ons to find the Shared PostgreSQL add-on; with it off (the
+  default) the app never lists add-ons. The add-on does not mount `/share`; all
+  data lives in its private `/data` volume.
+- **Sessions.** Signing in issues a token that stays valid for 72 hours
+  (`HBOX_JWT_HOURS`, standalone only) and is kept in the browser's local
+  storage. Logging out closes your vault unlocks but cannot revoke the token
+  itself; it simply stops being used once the browser discards it. On a shared
+  machine, log out and clear the site's data.
+- **MCP on the Home Assistant network.** With `enable_mcp` on, the MCP server
+  accepts requests from the HA network without a key unless `mcp_require_key`
+  is on. Anything that can reach port `7766` inside that network can use it,
+  and a read-only key means nothing there (drop the key and the call is
+  read & write). If port `7766` is published in the **Network** tab while
+  `mcp_expose_external` and `mcp_require_key` are off, the MCP server refuses
+  to start rather than open itself to your LAN.
+  With `disable_auth` on, every MCP client acts as the one shared local user, so
+  one client's vault unlock opens the vault for the others until someone locks it
+  or 12 hours pass.
+- **MCP browser origins.** A request carrying an `Origin` header (that is, from
+  a web page) is accepted only when both the Origin and the `Host` header are
+  loopback, `homeassistant.local`, `*.local.hass.io`, or the host of your
+  configured public URL; anything else gets 403. Clients without an `Origin`
+  (Home Assistant, scripts) are unaffected.
+- **Rate limits.** Each Home Assistant user behind Ingress has their own, as each
+  sign-in and API key does, so one person can't use up the others'. With
+  `disable_auth` on and no Home Assistant identity, everyone reaching the app's port
+  directly is one user and shares them. Vault passphrase guesses also count for the
+  household as a whole, up to twice what one person may try (20 a minute, 120 an hour),
+  so new accounts bring no fresh guesses. One person can't use that up, but two or more
+  together can, and then nobody can unlock for up to an hour.
+- **Hardened install.** Set `disable_auth: false` if you are not using Ingress
+  only, `allow_registration: false`, `mcp_require_key: true` (give other MCP
+  clients a key), leave `mcp_expose_external` and `mcp_debug_tools` off, use a
+  short `HBOX_JWT_HOURS` if you run standalone, and keep the vault locked when
+  you are not using it.
 
 ## Time zone
 

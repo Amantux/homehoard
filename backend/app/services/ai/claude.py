@@ -48,7 +48,10 @@ class ClaudeProvider(AIProvider):
                  "input_schema": t.get("parameters", {"type": "object"})}
                 for t in tools
             ]
-        resp = client.messages.create(**kwargs)
+        try:
+            resp = client.messages.create(**kwargs)
+        except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors (curated 502)
+            raise ProviderError(f"claude request failed: {safe_upstream_detail(exc)}") from exc
         out = ChatResult()
         for block in resp.content:
             if block.type == "text":

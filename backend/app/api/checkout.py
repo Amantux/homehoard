@@ -12,6 +12,7 @@ from ..schemas.serializers import item_out, item_summary, checkout_out, iso
 from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
 from ..timeutil import as_utc, to_local, utcnow
 from ..services import vault
+from ..services.holdings import lock_item
 
 bp = Blueprint("checkout", __name__)
 
@@ -36,6 +37,7 @@ def _get_item(item_id) -> Item:
 @login_required
 def check_out(item_id):
     item = _get_item(item_id)
+    lock_item(item)  # two simultaneous checkouts: the second must see the first
     if item.checked_out:
         return jsonify({"error": "already checked out",
                         "checkedOutTo": item.checked_out_to}), 409
@@ -63,6 +65,7 @@ def update_checkout(item_id):
     checked out, this fills in the optional bits afterwards.
     """
     item = _get_item(item_id)
+    lock_item(item)
     if not item.checked_out:
         return jsonify({"error": "not checked out"}), 409
     data = request.get_json(silent=True) or {}
@@ -94,6 +97,7 @@ def update_checkout(item_id):
 @login_required
 def check_in(item_id):
     item = _get_item(item_id)
+    lock_item(item)
     if not item.checked_out:
         return jsonify({"error": "not checked out"}), 409
     data = request.get_json(silent=True) or {}

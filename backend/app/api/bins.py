@@ -5,13 +5,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import selectinload, joinedload
 
 from ..models import Bin, Item, ItemHolding, Location, QrTag
-from ..models.qrtag import gen_token
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import list_limit, json_body
 from ..schemas.serializers import bin_out, bin_summary, item_summary
-from ..services.holdings import resync_item, primary_holding, resync_bin_holdings
-from ..services import vault
+from ..services.holdings import lock_item, resync_item, primary_holding, resync_bin_holdings
+from ..services import thumbnails, vault
+from .lookup import location_path_str
 
 bp = Blueprint("bins", __name__)
 
@@ -34,8 +34,10 @@ def list_bins():
         q = q.filter(Bin.location_id == location_id)
     bins = q.order_by(Bin.name, Bin.id).limit(list_limit()).all()
     # itemCount from one grouped COUNT rather than hydrating every holding row.
+    # Through the vault, like bin_out's: a count reveals that something is there.
     counts = dict(
-        db.session.query(ItemHolding.bin_id, func.count(ItemHolding.id))
+        vault.visible(db.session.query(ItemHolding.bin_id, func.count(ItemHolding.id))
+                      .join(Item, Item.id == ItemHolding.item_id))
         .filter(ItemHolding.bin_id.in_([b.id for b in bins]))
         .group_by(ItemHolding.bin_id)
         .all()
@@ -62,10 +64,9 @@ def create_bin():
     code = (data.get("code") or "").strip()
     if code:
         # Reject a code already in use BEFORE creating the bin, so a taken barcode
-        # never leaves an orphan bin behind (mirrors POST /qr-tags' 409).
-        taken = (db.session.query(QrTag)
-                 .filter_by(group_id=current_group().id, code=code).first())
-        if taken:
+        # never leaves an orphan bin behind (mirrors POST /qr-tags' 409, and why a
+        # hidden item's code reads as free).
+        if vault.readable_tags(current_group().id, code):
             return jsonify({"error": "that code is already assigned"}), 409
     b = Bin(
         name=data.get("name", ""),
@@ -81,7 +82,6 @@ def create_bin():
         db.session.add(QrTag(
             kind="bin", bin_id=b.id, group_id=current_group().id,
             source="external", code=code,
-            token=code if len(code) <= 60 else gen_token(),
             code_format=data.get("codeFormat", "barcode"),
         ))
     db.session.commit()
@@ -119,13 +119,25 @@ def delete_bin(bin_id):
     # Detach placements (keep the items, in the bin's location) rather than
     # deleting them with the bin. Null bin_id BEFORE delete to avoid an FK break.
     affected = {h.item for h in b.holdings if h.item}
+    # A locked session was never shown a hidden item in here and can't be asked about it,
+    # so the item keeps the bin in its notes for whoever unlocks, as for a location.
+    place = (f"{location_path_str(b.location)} › " if b.location else "") + b.name
+    for item in affected:
+        if not vault.readable(item):
+            item.notes = f"{item.notes}\nWas in {place} until that was deleted.".strip()
     for h in list(b.holdings):
         h.bin_id = None
-    db.session.delete(b)
+    docs = thumbnails.documents_of(b)
+    paths = [d.path for d in docs]
+    with db.session.no_autoflush:
+        for d in docs:
+            db.session.delete(d)
+        db.session.delete(b)
     db.session.flush()
     for item in affected:
         resync_item(item)
     db.session.commit()
+    thumbnails.unlink_files(paths)  # after the commit, so a failed delete keeps its files
     return "", 204
 
 
@@ -136,6 +148,7 @@ def add_item(bin_id, item_id):
     item = db.session.get(Item, item_id)
     if not item or item.group_id != current_group().id or not vault.readable(item):
         abort(404)
+    lock_item(item)
     item.bin_id = b.id
     # An item in a bin inherits the bin's location for consistency.
     if b.location_id:
@@ -162,8 +175,9 @@ def add_item(bin_id, item_id):
 def remove_item(bin_id, item_id):
     _get(bin_id)
     item = db.session.get(Item, item_id)
-    if not item or item.bin_id != bin_id:
+    if not item or item.bin_id != bin_id or not vault.readable(item):
         abort(404)
+    lock_item(item)
     item.bin_id = None
     ph = primary_holding(item)  # pull the primary placement out of the bin
     if ph and ph.bin_id == bin_id:

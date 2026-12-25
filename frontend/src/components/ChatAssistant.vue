@@ -116,6 +116,42 @@ async function sendStream(message) {
   }
 }
 
+// A merge the assistant PROPOSED arrives as a pending action: the model can't merge
+// (HH-04), so the user's press here runs the same REST merge as the Duplicates view,
+// and its undo payload backs the Undo button.
+async function confirmMerge(a) {
+  if (a.busy) return
+  a.busy = true
+  a.err = ''
+  try {
+    const r = await api.post(`/items/${a.confirm.keepId}/merge`, { sourceId: a.confirm.sourceId })
+    a.undo = r.undo || null
+    a.merged = true
+    ui.dataChanged()
+  } catch (e) {
+    a.err = e.message || 'Could not merge those.'
+  } finally {
+    a.busy = false
+  }
+}
+
+async function undoMerge(a) {
+  if (a.busy || !a.undo) return
+  a.busy = true
+  a.err = ''
+  try {
+    await api.post('/items/undo-merge', a.undo)
+    a.merged = false
+    a.undone = true
+    ui.dataChanged()
+  } catch (e) {
+    if (e.status === 404) { a.merged = false; a.undone = true } // already gone counts as undone
+    else a.err = e.message || 'Could not undo that merge.'
+  } finally {
+    a.busy = false
+  }
+}
+
 async function send(text) {
   const message = (text ?? input.value).trim()
   if (!message || busy.value) return
@@ -183,7 +219,17 @@ async function send(text) {
               <span v-else-if="!m.error" class="muted">…</span>
             </div>
             <div v-if="m.actions && m.actions.length" class="actions">
-              <span v-for="(a, j) in m.actions" :key="j" class="action">✓ {{ a.tool.replace(/_/g, ' ') }}</span>
+              <template v-for="(a, j) in m.actions" :key="j">
+                <span v-if="a.pending && a.confirm" class="pending">
+                  <span class="action">{{ a.merged ? '✓ Merged' : a.undone ? 'Merge undone' : (a.label || 'Merge these items') }}</span>
+                  <button v-if="!a.merged && !a.undone" class="bug-btn merge-btn" :disabled="a.busy"
+                          @click="confirmMerge(a)">{{ a.busy ? 'Merging…' : 'Merge' }}</button>
+                  <button v-else-if="a.merged && a.undo" class="bug-btn undo-btn" :disabled="a.busy"
+                          @click="undoMerge(a)">{{ a.busy ? 'Undoing…' : 'Undo' }}</button>
+                  <span v-if="a.err" class="action-err" role="alert">{{ a.err }}</span>
+                </span>
+                <span v-else class="action">✓ {{ a.tool.replace(/_/g, ' ') }}</span>
+              </template>
             </div>
             <div v-if="m.bugReportSummary" class="actions">
               <button class="bug-btn" @click="ui.openBugReport({ description: m.bugReportSummary })">
@@ -259,6 +305,8 @@ async function send(text) {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   border-radius: 999px; padding: 2px 9px;
 }
+.pending { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.action-err { font-size: 0.74rem; color: var(--danger); }
 .thinking { font-size: 0.85rem; }
 
 .pfoot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }

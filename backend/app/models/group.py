@@ -43,6 +43,8 @@ class Group(IDMixin, TimestampMixin, db.Model):
 class GroupInvitation(IDMixin, TimestampMixin, db.Model):
     __tablename__ = "group_invitations"
 
+    # sha256 hex of the invitation token (models.hash_token), never the token itself;
+    # the raw value is shown once, when the invitation is created.
     token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[str] = mapped_column(String(64))
     uses: Mapped[int] = mapped_column(default=1)

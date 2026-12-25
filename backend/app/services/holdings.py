@@ -6,7 +6,25 @@ its holdings (the source of truth for per-placement quantities).
 so every existing single-placement read (serializers, statistics, the location
 tree, MCP, frontend) keeps working unchanged.
 """
-from ..models import ItemHolding
+from sqlalchemy import update
+
+from ..extensions import db
+from ..models import Item, ItemHolding
+
+
+def lock_item(item) -> None:
+    """Serialise read-modify-write on one item (its holdings, quantity, checkout).
+
+    Call it after the request has found the item and before it reads any value it
+    will act on. A no-op UPDATE takes the lock on both backends: the row on
+    Postgres, the database's write lock on SQLite (where with_for_update does
+    nothing); it is held to commit/rollback. Everything already loaded is then
+    expired, so the next read sees what a request that held the lock before us
+    committed — the same approach as the restock route."""
+    db.session.execute(
+        update(Item).where(Item.id == item.id).values(group_id=Item.group_id)
+        .execution_options(synchronize_session=False))
+    db.session.expire_all()
 
 
 def resync_item(item) -> None:
