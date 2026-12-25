@@ -108,7 +108,8 @@ Aggregates & quirks:
   `round(sum(r["lineValue"] for r in rows if r["insured"]), 2)`; `uninsuredValue =
   round(totalValue - insuredValue, 2)`; `insuredCount = count(rows insured)`.
 - `warranty` buckets: `lifetime` if `lifetime_warranty`; else `none` if no
-  `warranty_expires`; else `expired` if `as_utc(warranty_expires) < now`; else
+  `warranty_expires`; else `expired` if `report_dates.is_past_due(warranty_expires,
+  local today)` (the expiry day itself is not expired); else
   `expiring` if `< now + 60 days` (`_EXPIRING_SOON_DAYS`); else `active`.
 - Value is the **documented** value (purchase price × quantity); no depreciation is
   invented.
@@ -250,8 +251,10 @@ Returns `{items: [...], total: n}`. Each item row = `item_summary(i)` plus
 archived, assetId, purchasePrice, imageId, location, bin, labels, checkedOut,
 checkedOutTo, createdAt, updatedAt`.
 
-Overdue comparison: `as_utc(checkout_due) < utcnow()` (instant-based), whereas the
-digest / HA summary use the **local calendar day** — a documented inconsistency.
+Overdue comparison: `report_dates.is_past_due(checkout_due, local today)` — the
+same **local calendar day** rule as the digest, the HA summary, the report and the
+assistant's `list_checkouts` (pinned across clock boundaries by
+`tests/test_overdue_one_rule.py`). An item due today is `dueSoon`, not `overdue`.
 
 ### 3.8 Maintenance entries
 
@@ -264,7 +267,8 @@ videos[]}`) plus `itemName`, `status` (`scheduled`/`completed`), `overdue`.
 `GET /api/v1/items/{id}/maintenance` → `{entries: [...], costTotal, costAverage}`.
 
 Quirks: group aggregate sums `cost` over **completed** entries only;
-`overdue` = not completed and `as_utc(scheduled_date) < now` (instant-based).
+`overdue` = not completed and `report_dates.is_past_due(scheduled_date, local today)`
+(local calendar day, like the digest and the HA summary).
 
 ### 3.9 CSV exports / item-row exports
 

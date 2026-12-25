@@ -35,6 +35,23 @@ def is_expiring(date, window_days: int, today) -> bool:
     return ref <= day <= ref + timedelta(days=window_days)
 
 
+def is_past_due(value, today) -> bool:
+    """True when the calendar date ``value`` is strictly before ``today`` — the
+    one "overdue / expired" rule behind every surface: the notifier digest, the
+    HA summary, ``/checkouts``, ``/maintenance``, the inventory report and the
+    assistant. The due date itself is not past due; the day after is, from the
+    household's local midnight. ``None`` is never past due. Accepts a ``date``
+    or a stored UTC-midnight ``datetime`` (compared by calendar day, never
+    shifted — comparing it as an instant flagged an item overdue on its own due
+    date, and from 20:00 the evening before in a zone behind UTC).
+    """
+    if value is None:
+        return False
+    day = value.date() if isinstance(value, datetime) else value
+    ref = today.date() if isinstance(today, datetime) else today
+    return day < ref
+
+
 def is_snoozed(obj, today) -> bool:
     """True while ``obj.snoozed_until`` — the household-local calendar day an
     attention row comes back on, stored as UTC midnight — is still ahead of

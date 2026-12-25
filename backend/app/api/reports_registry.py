@@ -27,7 +27,7 @@ from ..services import reasons
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
-from ..services.report_dates import is_expiring, today_local
+from ..services.report_dates import is_expiring, is_past_due, today_local
 from ..timeutil import as_utc, utcnow
 
 _EXPIRING_SOON_DAYS = 60
@@ -64,13 +64,14 @@ def _warranty_status(i, group, now) -> str:
         return "lifetime"
     if not i.warranty_expires:
         return "none"
-    if as_utc(i.warranty_expires) < now:
-        return "expired"
-    # Warranty dates are calendar days (stored as UTC midnight), so the
-    # "expiring soon" window compares the stored day against the household's
-    # local today — the day that rolls over at local midnight, never UTC's.
-    # Same rule the alert digest uses; the stored value is never shifted.
+    # Warranty dates are calendar days (stored as UTC midnight), so both
+    # "expired" and the "expiring soon" window compare the stored day against
+    # the household's local today — the day that rolls over at local midnight,
+    # never UTC's. Same rule the alert digest uses; the stored value is never
+    # shifted. A warranty ending today is still expiring, expired tomorrow.
     today = today_local(group, now=now)
+    if is_past_due(i.warranty_expires, today):
+        return "expired"
     if is_expiring(i.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
         return "expiring"
     return "active"
@@ -165,7 +166,7 @@ def _attention(i, group, now):
         reasons.append({"reason": "warranty_expiring", "severity": "expiring",
                         "due": exp, "gap": f"warranty expires on {exp.date().isoformat()}"})
 
-    if i.checked_out and i.checkout_due and as_utc(i.checkout_due) < now:
+    if i.checked_out and is_past_due(i.checkout_due, today_local(group, now=now)):
         due = as_utc(i.checkout_due)
         reasons.append({"reason": "checkout_overdue", "severity": "stale", "due": due,
                         "gap": f"still out (to {i.checked_out_to or 'unknown person'})"

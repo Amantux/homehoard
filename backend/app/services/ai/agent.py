@@ -20,7 +20,7 @@ from ...models import CheckoutEntry, Item, Label, Location, QrTag
 from .base import AIProvider
 from .. import vault
 from ..holdings import lock_item
-from ...timeutil import as_utc, iso_utc, utcnow
+from ...timeutil import iso_utc, to_local, utcnow
 from ...logging_setup import request_id_var
 from ..jobs import JobError
 
@@ -351,13 +351,14 @@ def execute_tool(gid: str, name: str, args: dict):
 
     if name == "list_checkouts":
         from .. import vault  # local: the sibling branches shadow the module name
-        now = utcnow()
+        from ..report_dates import is_past_due  # local: one overdue rule
+        today = to_local(utcnow()).date()
         rows = (vault.visible(db.session.query(Item))
                 .filter(Item.group_id == gid, Item.checked_out.is_(True))
                 .order_by(Item.checked_out_at.asc()).all())
         return [{"id": i.id, "name": i.name, "to": i.checked_out_to or "",
                  "due": iso_utc(i.checkout_due),
-                 "overdue": bool(i.checkout_due and as_utc(i.checkout_due) < now)}
+                 "overdue": is_past_due(i.checkout_due, today)}
                 for i in rows]
 
     if name == "check_out_item":

@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from . import reasons, vault
-from .report_dates import is_expiring, is_snoozed, today_local
+from .report_dates import is_expiring, is_past_due, is_snoozed, today_local
 from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
@@ -73,7 +73,7 @@ def alert_digest(group_id, now=None):
 
     overdue_checkouts = [
         i for i in lent
-        if i.checked_out and i.checkout_due and i.checkout_due.date() < today
+        if i.checked_out and is_past_due(i.checkout_due, today)
     ]
     # Disjoint from overdue_checkouts by construction: overdue is strictly
     # before today, this window starts at today (inclusive) — an item is never
@@ -89,7 +89,7 @@ def alert_digest(group_id, now=None):
     ]
     maintenance_overdue = [
         m for m in open_maintenance(group_id)
-        if m.scheduled_date.date() < today and not is_snoozed(m, today)
+        if is_past_due(m.scheduled_date, today) and not is_snoozed(m, today)
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default

@@ -9,7 +9,8 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body, snooze_until
 from ..schemas.serializers import maintenance_out
-from ..timeutil import as_utc, utcnow
+from ..services.report_dates import is_past_due
+from ..timeutil import to_local, utcnow
 from ..services import money
 from ..services import vault
 
@@ -73,7 +74,9 @@ def all_maintenance():
         .all()
     )
     status = request.args.get("status")  # scheduled | completed | both
-    now = utcnow()
+    # Scheduled dates are calendar dates: overdue from the household's local day
+    # after, the rule the digest and the HA summary use (report_dates.is_past_due).
+    today = to_local(utcnow()).date()
     out = []
     for e in entries:
         is_completed = e.completed_date is not None
@@ -84,9 +87,7 @@ def all_maintenance():
         data = maintenance_out(e)
         data["itemName"] = e.item.name if e.item else None
         data["status"] = "completed" if is_completed else "scheduled"
-        data["overdue"] = bool(
-            not is_completed and e.scheduled_date and as_utc(e.scheduled_date) < now
-        )
+        data["overdue"] = not is_completed and is_past_due(e.scheduled_date, today)
         out.append(data)
     out.sort(
         key=lambda d: d.get("completedDate") or d.get("scheduledDate") or "",

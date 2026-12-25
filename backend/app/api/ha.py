@@ -28,7 +28,7 @@ from ..services import reasons
 from ..services.alerts import active_warranty_items as _active_warranty_items
 from ..services.alerts import open_maintenance as _open_maintenance
 from ..services import vault
-from ..services.report_dates import is_snoozed
+from ..services.report_dates import is_past_due, is_snoozed
 from ..schemas.serializers import iso
 from ..timeutil import as_utc, to_local, utcnow
 
@@ -65,7 +65,7 @@ def _maintenance_row(m, today):
     The row stays listed (it is still open), carrying ``snoozedUntil``.
     """
     scheduled = m.scheduled_date.date()
-    is_overdue = scheduled < today and not is_snoozed(m, today)
+    is_overdue = is_past_due(scheduled, today) and not is_snoozed(m, today)
     row = {
         "id": m.id, "name": m.name, "itemId": m.item_id,
         "itemName": m.item.name if m.item else None,
@@ -89,7 +89,7 @@ def _checkout_row(i, today):
     A snoozed checkout is not flagged until the day it comes back, exactly as
     _maintenance_row(); it stays listed (it is still out)."""
     due = i.checkout_due.date() if i.checkout_due else None
-    is_overdue = due is not None and due < today and not is_snoozed(i, today)
+    is_overdue = is_past_due(due, today) and not is_snoozed(i, today)
     row = {
         "id": i.id, "name": i.name, "to": i.checked_out_to,
         "overdue": is_overdue,
