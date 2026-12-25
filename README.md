@@ -59,6 +59,23 @@ from chat or voice.
 | **Bins** | **Items grid** |
 | ![Bin detail](docs/screenshots/bin-detail.png) | ![Items](docs/screenshots/items.png) |
 
+## 🚀 Getting started
+
+Open HomeHoard with an empty inventory and the dashboard shows a short
+**getting-started checklist** — it disappears once you own your first item.
+Three steps:
+
+1. **Create your household** — register from the sign-in page (**Sign in →
+   Need an account? Register**); the household is created with it (API:
+   `POST /users/register`). Running behind the Home Assistant add-on, or with
+   `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
+   this step is done for you.
+2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
+   the **Items** page (API: `POST /items`).
+3. **Open the inventory report** — **Report** under Utilities in the sidebar: a
+   valuation and insurance snapshot of everything you own (API:
+   `GET /reports/inventory`, or `GET /reports/inventory.csv` for the CSV).
+
 ## ✨ What's new
 
 - **⚡ One-click check-out** — one tap checks an item out immediately; add who
@@ -320,7 +337,8 @@ for the input/script helpers). All examples live under `docs/ha/`.
 - **Vault (hidden items)** — mark items hidden and they vanish from every
   listing, search, count, total, export and agent answer until you unlock with a
   passphrase. Ask the assistant to "unhide my items", give the phrase, and they
-  stay visible until you say "lock". See [The vault](#-the-vault-hidden-items).
+  stay visible until you say "lock" or 12 hours pass. See
+  [The vault](#-the-vault-hidden-items).
 - **Check in / out** — mark an item as *here* or *checked out* ("yes it's there,
   no it's not"). **One click checks it out immediately**; who has it, a due date,
   and notes are an optional next step. `/checkouts` lists everything currently out
@@ -387,30 +405,45 @@ an item **hidden** removes it from the app until you unlock the vault.
 ### What hidden actually means
 
 While the vault is locked, a hidden item appears in **no** listing, search
-result, resolve, barcode scan, bin/label/location page, report, statistic, price
-total, CSV export, HA sensor or calendar entry, notification, or agent answer.
+result, resolve, barcode or QR scan, bin/label/location page, report, statistic,
+price total, CSV export, photo or file link, AI suggestion, chat history, HA sensor
+or calendar entry, notification, or agent answer.
 Not "greyed out" — absent. Its item count doesn't move, its price doesn't appear
 in a total, and fetching it by id returns `404`, because "this exists but is
 hidden" would itself give it away.
 
 Notifications are stricter still: a warranty or maintenance alert **never** names
-a hidden item, even while you're unlocked. An unlock is one browser tab for a few
-hours; a notification sitting on a phone is permanent and visible to whoever
-picks it up.
+a hidden item, even while you're unlocked. An unlock lasts a few hours; a
+notification sitting on a phone is permanent and visible to whoever picks it up.
+Home Assistant's sensors, which keep history, never name a hidden item either.
+Their totals and counts do follow the integration's own token, so they include hidden
+items while that token is unlocked (with `disable_auth` off, an MCP client on the HA
+network shares it).
 
 ### Using it
 
 | Action | In the app | To the assistant |
 |---|---|---|
-| Set the passphrase | Items → **🔑 Set vault passphrase** | — (owner-only, deliberately not a chat action) |
+| Set the passphrase | Items → **🔑 Set vault passphrase** (owners only) | — (deliberately not a chat action) |
 | Hide something | select items → **Hide** | "hide the telescope" |
 | Unlock | click **🔒 N hidden** | "unhide my items" → it asks for the phrase |
 | Lock again | click **🔓 Hidden shown — lock** | "lock my items" |
-| See what's hidden | Items → `?onlyHidden=true` | "what's hidden?" |
+| See what's hidden | unlock: hidden items appear in the Items list | "what's hidden?" |
 
-Unlocking applies to **that session only** — your phone stays locked when you
-unlock on a laptop, and an API token never inherits your unlock. It re-locks when
-you log out, and after 12 hours idle.
+How far an unlock reaches depends on how you got in. An API token never inherits one:
+
+- **Signed in with a password:** that session only. Your phone stays locked when you
+  unlock on a laptop.
+- **Through Home Assistant:** your HA user. Your phone and laptop share one unlock,
+  another HA user stays locked until they give the phrase themselves, and signing out of
+  Home Assistant doesn't close it.
+- **In open mode (`disable_auth`) with no Home Assistant identity:** everyone. Anyone
+  reaching the app's port directly, and every MCP client, is one shared local user, so
+  one unlock opens the vault for all of them until someone locks it or 12 hours pass.
+
+It re-locks when you lock it, when you sign out of HomeHoard, when an owner changes the
+passphrase (that closes every open unlock, theirs too), and 12 hours after you unlocked
+it, whatever you do in between.
 
 ### Forgot the passphrase — the reset
 
@@ -418,20 +451,51 @@ There is no recovery. The passphrase is stored only as a bcrypt hash, so nothing
 in HomeHoard can tell you what it was, and nothing can open the vault without it.
 
 What you *can* do is **reset the vault, which permanently deletes everything in
-it**:
+it**. If you might want those items back, take a Home Assistant or `scripts/backup.py`
+backup first: one made before the reset still has everything.
+
+Click **Reset vault** on the Items page (household owners only, while locked, once a
+passphrase is set: before that, setting one opens whatever a member hid, and nothing need
+be deleted). It shows what goes before anything does:
+
+- the hidden items, with their files, QR codes and AI suggestions, and any file or
+  document record nothing points at any more. Visible items stored inside them stay;
+- the passphrase, and every open unlock;
+- in chat history, any turn where the assistant looked one up or was asked to unlock,
+  and the later turns of that chat, except those run locked after the item was hidden.
+  An older chat doesn't record when it was hidden, so there that is every later turn.
+  These read `[Removed when the vault was reset]` from then on, as does a turn still
+  being answered with the vault open when the reset runs. A chat that
+  only mentions a hidden name stays, as nothing can tell "the Will" from "it will rain".
+
+Standalone, the same thing works over HTTP with a signed-in owner's session. An API key
+is refused, whatever its scope: a key that can't read the vault must not be able to erase
+it. On the add-on, use the button, as its API is only reachable through Ingress.
 
 ```bash
+# log in for a session token
+curl -X POST http://<host>/api/v1/users/login -H "Content-Type: application/json" \
+  -d '{"username": "<email>", "password": "<password>"}'
+# -> {"token": "Bearer <jwt>", ...}
+
 # 1. preview — changes nothing, and reports a COUNT only
 curl -X POST http://<host>/api/v1/vault/reset \
-  -H "Authorization: Bearer <owner-token>" -H "Content-Type: application/json" -d '{}'
+  -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" -d '{}'
 # -> {"willDestroy": 3, "confirmed": false, "warning": "..."}
 
-# 2. confirm — irreversible
+# 2. confirm, repeating the preview's count — irreversible
 curl -X POST http://<host>/api/v1/vault/reset \
-  -H "Authorization: Bearer <owner-token>" -H "Content-Type: application/json" \
-  -d '{"confirm": true}'
-# -> {"destroyed": 3, "configured": false}
+  -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" \
+  -d '{"confirm": true, "willDestroy": 3}'
+# -> {"destroyed": 3, "filesLeft": 0, "configured": false, ...}
 ```
+
+If the vault no longer holds that many, because someone hid or unhid something in
+between, the confirm deletes nothing and answers `409` with a fresh preview.
+
+`filesLeft` counts files it couldn't remove from the disk, each named in the log by its
+uuid. Nothing in HomeHoard can reach them any more, and the full backup leaves them out,
+but someone with the disk still can: delete them by hand.
 
 Afterwards the vault has no passphrase and no contents; set a new phrase and
 start again.
@@ -446,20 +510,48 @@ names precisely what it is about to remove. This one reports a number, because
 listing the names would hand the contents to someone who has just demonstrated
 they can't open the vault.
 
-Owner-only, rate-limited, and two-step: the first call always previews.
+Owner-only, rate-limited, and two-step: only `{"confirm": true}` with the preview's
+`willDestroy`, sent as JSON, acts.
 
 ### What this does and does not protect
 
 This is access control **inside the app**, not encryption:
 
 - Hidden rows sit in the database in **plaintext**. Anyone with the database
-  file, a filesystem backup, or an admin API token can read them regardless of
-  lock state.
-- If you unlock through the chat assistant, the passphrase is an ordinary chat
-  message: it reaches whichever LLM provider you configured and stays in chat
-  history. Unlock from the UI if that matters to you.
-- A locked CSV export omits hidden items; unlock first if you want a complete
-  backup.
+  file or a filesystem backup, such as `scripts/backup.py` on the host or Home
+  Assistant's own backups, can read them regardless of lock state, and for a while
+  after a reset too: SQLite leaves deleted text in the file until it reuses the space.
+- **Database → Download full backup** and **Migrate to PostgreSQL** copy hidden rows
+  too, so while you have hidden items they refuse a session whose vault is locked:
+  unlock first. If you forgot the passphrase, the reset above deletes the hidden items
+  and both work again. An API key can't use either, whatever its scope or access.
+- Those two copy the whole instance, so only the owner of its first household can use
+  them: on a standalone install, whoever registered first. With several households, that
+  owner's copy includes the others' hidden items too, because their vaults can't be
+  allowed to stop it: anyone who registered could otherwise switch off the backup.
+- If you unlock through the chat assistant, say "unhide my items" and type the phrase
+  when it asks: that goes straight to the vault, never to the LLM provider or the
+  history. A phrase written into the request itself does reach your provider, as any
+  message does, though it isn't kept: the history reads `[vault passphrase]` instead. A
+  phrase the assistant was never asked to use can't be told from any other words, and
+  stays. Unlock from the UI if that matters to you.
+- A chat turn is withheld while locked if a tool returned a hidden item to it, or it
+  ran with the vault open, or tried a passphrase, along with the later turns of that
+  chat from before the item was hidden. What you type into a chat while locked stays
+  readable to the whole household, a hidden item's name included: withholding it would
+  tell anyone typing guesses that they had got one right.
+- Older chats, from before HomeHoard recorded any of that, read as a placeholder whole
+  while anything is hidden, until you unlock. After a reset they
+  read as written again, unless a tool had returned the item by the name it has now: one
+  looked up under an older name can't be tied to it, and stays readable.
+- A locked session still sees that things are hidden: how many, and when one last
+  changed, from the status count and the app's change cursor. Asset ids also skip the
+  numbers hidden items hold.
+- Anyone can delete a place or label a hidden item is on, as they can't be told it is
+  there. The item stays, without that label or place; a place it was in is noted in its
+  notes.
+- A CSV export while locked omits hidden items. Unlock first if you want a complete
+  copy: it marks them, in an `HB.hidden` column, so importing it keeps them hidden.
 
 It stops someone browsing the app, searching, or asking the assistant. It does
 not stop someone with access to the machine.
@@ -567,7 +659,8 @@ JSON REST API under `/api/v1`, mirroring homebox's routes — e.g.
 Photo thumbnails: uploading a `photo` attachment writes a JPEG thumbnail
 (max 400px long edge) beside the original; `GET /documents/{id}?thumb=1`
 serves it, falling back to the original when none exists (pre-existing
-photos, non-image files). Item and bin cards request `?thumb=1`.
+photos, non-image files, photos in any format but JPEG, PNG, WebP or GIF —
+the only ones decoded). Item and bin cards request `?thumb=1`.
 `POST /actions/generate-thumbnails` backfills thumbnails for photos uploaded
 before this pipeline existed — idempotent, returns `{generated, skipped}`.
 
@@ -576,14 +669,14 @@ Vault (hidden items):
 | Method | Path | Description |
 |---|---|---|
 | GET | `/vault/status` | `{configured, locked, hiddenCount}` — a count, never contents |
-| POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`); owner-only |
-| POST | `/vault/unlock` | `{phrase}` → unlocks **this session**; 401 wrong, 409 if none set |
+| POST | `/vault/passphrase` | Set (`{phrase}`) or change (`+ {currentPhrase}`, which closes every open unlock and counts against the unlock limit); owner-only |
+| POST | `/vault/unlock` | `{phrase}` → unlocks **this session** (see [Using it](#using-it)); 403 wrong, 409 if none set |
 | POST | `/vault/lock` | Re-hide immediately |
-| POST | `/vault/reset` | Preview; with `{"confirm": true}` **deletes every hidden item** and clears the passphrase. Owner-only |
+| POST | `/vault/reset` | Preview; with `{"confirm": true, "willDestroy": <the preview's count>}`, exactly that and as JSON, **deletes every hidden item** and clears the passphrase (a 409 if the count changed). A signed-in owner only: API keys get a 403 |
 
 An item is hidden with `PATCH /items/{id} {"hidden": true}`, and
-`GET /items?onlyHidden=true` lists the vault (which works while locked, so
-nothing is ever stranded).
+`GET /items?onlyHidden=true` lists the vault once unlocked (while locked it lists
+nothing, like everything else).
 
 Bin & QR extensions:
 
