@@ -62,9 +62,14 @@ function dayWord(n) {
 
 // Shared phrasing for the due-date rules (overdue_checkout,
 // maintenance_overdue): computed from the row's own date, so the sentence
-// is true when it renders, not just when the row was built.
-function duePhrase(diff) {
+// is true when it renders, not just when the row was built. But the server
+// flagged the row overdue in the HOUSEHOLD's zone, which can be a day ahead of
+// the viewer's (standalone Docker on UTC, a travelling viewer): when the
+// viewer's clock says "not yet" and the row carries the server's day count,
+// that count wins, so the sentence never contradicts the row's own flag.
+function duePhrase(diff, daysOverdue) {
   if (diff < 0) return `Overdue by ${dayWord(-diff)}`
+  if (isPositiveInt(daysOverdue)) return `Overdue by ${dayWord(daysOverdue)}`
   if (diff === 0) return 'Due today'
   return `Due in ${dayWord(diff)}`
 }
@@ -115,21 +120,24 @@ export function formatReason(reason, _row) {
       const diff = daysFromToday(params.expires)
       if (diff === null) return null
       if (diff < 0) return `Warranty expired ${dayWord(-diff)} ago`
-      if (diff === 0) return 'Warranty expired today'
+      // The expiry day itself is not expired (report_dates.is_past_due), so a
+      // row the server flagged on what is still that day here was flagged in
+      // a household zone ahead of the viewer's: say it has expired, no count.
+      if (diff === 0) return 'Warranty has expired'
       // Not expected from the backend (it flags expiry only once past), but
       // phrase the date honestly if it ever happens.
       return `Warranty expires in ${dayWord(diff)}`
     }
     case 'overdue_checkout': {
       const diff = daysFromToday(params.due)
-      if (diff !== null) return duePhrase(diff)
+      if (diff !== null) return duePhrase(diff, params.daysOverdue)
       // No usable due date: the row's own day count still phrases it.
       if (isPositiveInt(params.daysOverdue)) return `Overdue by ${dayWord(params.daysOverdue)}`
       return null
     }
     case 'maintenance_overdue': {
       const diff = daysFromToday(params.scheduled)
-      if (diff !== null) return duePhrase(diff)
+      if (diff !== null) return duePhrase(diff, params.daysOverdue)
       if (isPositiveInt(params.daysOverdue)) return `Overdue by ${dayWord(params.daysOverdue)}`
       return null
     }

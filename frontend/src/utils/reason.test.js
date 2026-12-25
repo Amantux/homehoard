@@ -54,8 +54,10 @@ describe('formatReason: known rules', () => {
   it('phrases warranty_expired in the past tense', () => {
     expect(formatReason({ rule: 'warranty_expired', params: { expires: iso(-3) } }))
       .toBe('Warranty expired 3 days ago')
+    // The expiry day is not expired: a row flagged on it here was flagged in a
+    // household zone ahead of the viewer's.
     expect(formatReason({ rule: 'warranty_expired', params: { expires: iso(0) } }))
-      .toBe('Warranty expired today')
+      .toBe('Warranty has expired')
   })
 
   it('phrases overdue checkouts from the due date, not a stale day count', () => {
@@ -63,6 +65,17 @@ describe('formatReason: known rules', () => {
       .toBe('Overdue by 3 days')
     expect(formatReason({ rule: 'overdue_checkout', params: { due: iso(-1) } }))
       .toBe('Overdue by 1 day')
+  })
+
+  it('never contradicts the server flag when the household zone is a day ahead', () => {
+    // Server today (household zone) is already the day after the due date;
+    // the viewer's today is still the due date.
+    expect(formatReason({ rule: 'overdue_checkout', params: { due: iso(0), daysOverdue: 1 } }))
+      .toBe('Overdue by 1 day')
+    expect(formatReason({ rule: 'maintenance_overdue', params: { scheduled: iso(0), daysOverdue: 1 } }))
+      .toBe('Overdue by 1 day')
+    // Without a server count the viewer's own day still phrases it.
+    expect(formatReason({ rule: 'overdue_checkout', params: { due: iso(0) } })).toBe('Due today')
   })
 
   it('falls back to the row day count when the due date is unusable', () => {
