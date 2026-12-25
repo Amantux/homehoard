@@ -65,6 +65,10 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  /* Short viewport: scroll the nav inside the sidebar instead of clipping the
+     last links and the account row. */
+  overflow-y: auto;
 }
 .sidebar .brand {
   display: flex; align-items: center; gap: 9px;
@@ -106,7 +110,9 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
   color: var(--muted); pointer-events: none;
 }
 .topbar .grow { flex: 1; }
-.content { padding: 26px 28px; max-width: 1240px; width: 100%; }
+/* The floating chat button (56px + 24px inset) sits over the bottom-right
+   corner, so the page keeps enough room below its last row to scroll clear. */
+.content { padding: 26px 28px calc(104px + env(safe-area-inset-bottom)); max-width: 1240px; width: 100%; }
 .page-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 .page-head .grow { flex: 1; }
 
@@ -394,7 +400,7 @@ tbody tr.row-selected td { background: var(--accent-soft); }
 
 /* Mobile-only chrome (hamburger, drawer scrim): hidden on desktop where the
    sidebar is always visible. */
-.only-mobile { display: none; }
+.only-mobile, .only-narrow { display: none; }
 
 @media (max-width: 720px) {
   /* The sidebar becomes an off-canvas drawer instead of vanishing — it used to
@@ -408,9 +414,9 @@ tbody tr.row-selected td { background: var(--accent-soft); }
     z-index: 70;
     transform: translateX(-100%);
     transition: transform 0.2s ease;
-    box-shadow: var(--shadow-lg);
   }
-  .sidebar.mobile-open { transform: translateX(0); }
+  /* Shadow only while open: closed, it bled a grey smear onto the left edge. */
+  .sidebar.mobile-open { transform: translateX(0); box-shadow: var(--shadow-lg); }
   .nav-scrim {
     position: fixed;
     inset: 0;
@@ -420,8 +426,15 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .only-mobile { display: inline-flex; align-items: center; }
   /* Checkbox is always visible on touch — there is no hover to reveal it. */
   .select-wrap .select-check { opacity: 1; }
-  .content { padding: 18px 14px; }
-  .topbar { padding: 0 14px; gap: 8px; }
+  .content { padding: 18px 14px calc(104px + env(safe-area-inset-bottom)); }
+  .topbar { padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); gap: 6px; }
+  /* The search collapses to a single icon button; its input stays as the
+     (transparent) hit target so the whole box opens search. */
+  .topbar .search { flex: 0 0 44px; width: 44px; max-width: 44px; }
+  .topbar .search input { padding: 0; min-width: 0; width: 100%; height: 44px; color: transparent; }
+  .topbar .search input::placeholder { color: transparent; }
+  .topbar .search .search-ico { left: 50%; transform: translate(-50%, -50%); }
+  .topbar button { flex-shrink: 0; }
   /* Let page headers with action buttons wrap instead of overflowing. */
   .page-head { flex-wrap: wrap; }
   .topbar .search { min-width: 0; }
@@ -434,6 +447,18 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .modal .modal-head h2 { font-size: 1.1rem; }
   /* Create "type" chips: let them share the row and shrink instead of overflowing. */
   .modal .type-picker button { flex: 1 1 40%; justify-content: center; }
+}
+
+@media (max-width: 480px) {
+  /* Create shrinks to a 44px "+" so seven topbar controls fit a 390px phone. */
+  .topbar .create-btn { width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 1.1rem; }
+  .topbar .create-label { display: none; }
+  .topbar button.icon-btn { width: 44px; height: 44px; }
+}
+@media (max-width: 360px) {
+  .topbar { gap: 4px; }
+  .topbar-bug { display: none; }
+  .only-narrow { display: flex; }
 }
 
 /* Print: strip the app chrome so a report prints clean (used by /report). */
