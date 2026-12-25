@@ -26,3 +26,26 @@ def test_app_dir_is_not_chowned_to_the_app_user():
 
 def test_no_runtime_bytecode_writes_under_app():
     assert "PYTHONDONTWRITEBYTECODE=1" in _dockerfile()
+
+
+def _security_scan() -> str:
+    return (ROOT / ".github/workflows/security-scan.yml").read_text()
+
+
+def test_scanners_are_pinned_by_version_and_sha256():
+    # HH-08: no `main`-branch install script piped into sh, no unpinned tools.
+    wf = _security_scan()
+    assert "trivy/main/contrib/install.sh" not in wf
+    assert not re.search(r"curl[^\n]*\|\s*sh", wf)
+    for var in ("TRIVY_SHA256", "GITLEAKS_SHA256"):
+        assert re.search(var + r": [0-9a-f]{64}\b", wf), var
+        assert f"${{{var}}}  " in wf  # actually verified with sha256sum -c
+    assert wf.count("sha256sum -c -") >= 2
+    assert re.search(r'pip-audit==\d+\.\d+', wf)
+
+
+def test_scheduled_runs_fail_when_a_scanner_could_not_run():
+    wf = _security_scan()
+    # Each downloader branches on the schedule event and exits non-zero.
+    assert wf.count('"$GITHUB_EVENT_NAME" = "schedule"') >= 2
+    assert "continue-on-error: ${{ github.event_name != 'schedule' }}" in wf
