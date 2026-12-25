@@ -384,6 +384,9 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out_to = person
         it.checked_out_at = utcnow()
         it.checkout_due = _parse_dt(args.get("due"))
+        # A new lend is a new round, as in POST /items/<id>/checkout: an old
+        # checkout snooze must never mask this one going overdue.
+        it.checkout_snoozed_until = None
         db.session.add(CheckoutEntry(action="out", person=person,
                                      due=it.checkout_due, item_id=it.id))
         db.session.flush()  # stage only — the request owns the single commit
@@ -402,6 +405,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out_to = ""
         it.checked_out_at = None
         it.checkout_due = None
+        it.checkout_snoozed_until = None  # back home: its checkout snooze ends too
         db.session.flush()
         return {"ok": True, "id": it.id, "checkedIn": it.name}
 

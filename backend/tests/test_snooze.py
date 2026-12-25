@@ -384,3 +384,85 @@ def test_completing_maintenance_ends_the_snooze(auth_client, app):
                         json={"completedDate": "2026-06-20", "onlyIfOpen": True})
 
     assert r.status_code == 200 and r.get_json()["snoozedUntil"] is None
+
+
+# --- a snooze ends wherever its round ends, not only on the three routes -------
+
+def _stored(app, model, obj_id, column="snoozed_until"):
+    with app.app_context():
+        return getattr(db.session.get(model, obj_id), column)
+
+
+def test_the_assistant_check_in_and_check_out_end_the_checkout_snooze(auth_client, app, gid):
+    """execute_tool's check_in_item / check_out_item are lends and returns too:
+    a snooze for the last borrower's late return must not mask the next one."""
+    from app.services.ai.agent import execute_tool
+
+    ladder = _overdue_checkout(auth_client)
+    url = f"/api/v1/items/{ladder['id']}/checkout/snooze"
+    auth_client.post(url, json={"until": _future_day(app, 60)})
+    with app.test_request_context():
+        assert execute_tool(gid, "check_in_item", {"name_or_id": ladder["id"]})["ok"]
+        db.session.commit()
+    assert _stored(app, Item, ladder["id"], "checkout_snoozed_until") is None
+
+    # Lent again by REST, snoozed, then returned and re-lent by the assistant.
+    auth_client.post(f"/api/v1/items/{ladder['id']}/checkout",
+                     json={"person": "Sam", "due": "2020-01-01"})
+    auth_client.post(url, json={"until": _future_day(app, 60)})
+    with app.test_request_context():
+        db.session.get(Item, ladder["id"]).checked_out = False  # returned off-app
+        db.session.commit()
+        assert execute_tool(gid, "check_out_item",
+                            {"name_or_id": ladder["id"], "person": "Bob",
+                             "due": "2020-01-02"})["ok"]
+        db.session.commit()
+    assert _stored(app, Item, ladder["id"], "checkout_snoozed_until") is None
+    with app.app_context():
+        assert alert_digest(gid)["counts"]["overdueCheckouts"] == 1
+
+
+def test_a_refill_through_the_item_form_ends_the_low_stock_snooze(auth_client, app, gid):
+    item = _item(auth_client, "AA batteries", quantity=1, minQuantity=4)
+    auth_client.post(f"/api/v1/items/{item['id']}/snooze", json={"until": _future_day(app, 60)})
+
+    # An edit that leaves it low (a rename) keeps the snooze: same round.
+    r = auth_client.put(f"/api/v1/items/{item['id']}", json={"name": "AA cells"})
+    assert r.get_json()["snoozedUntil"] is not None
+
+    r = auth_client.put(f"/api/v1/items/{item['id']}", json={"quantity": 20})
+    assert r.status_code == 200 and r.get_json()["snoozedUntil"] is None
+
+    # Used up again: a new round, and the push surfaces say so.
+    auth_client.put(f"/api/v1/items/{item['id']}", json={"quantity": 0})
+    with app.app_context():
+        assert alert_digest(gid)["counts"]["restock"] == 1
+    assert auth_client.get("/api/v1/ha/summary").get_json()["restock"]["count"] == 1
+
+
+def test_a_refill_through_a_placement_ends_the_low_stock_snooze(auth_client, app):
+    item = _item(auth_client, "AA batteries", quantity=1, minQuantity=4)
+    auth_client.post(f"/api/v1/items/{item['id']}/snooze", json={"until": _future_day(app, 60)})
+    [holding] = auth_client.get(f"/api/v1/items/{item['id']}").get_json()["holdings"]
+
+    r = auth_client.put(f"/api/v1/holdings/{holding['id']}", json={"quantity": 2})
+    assert r.get_json()["snoozedUntil"] is not None  # still low: still snoozed
+    r = auth_client.put(f"/api/v1/holdings/{holding['id']}", json={"quantity": 12})
+    assert r.status_code == 200 and r.get_json()["snoozedUntil"] is None
+
+
+def test_rescheduling_maintenance_ends_its_snooze(auth_client, app, gid):
+    furnace = _item(auth_client, "Furnace")
+    entry = _entry(auth_client, furnace["id"])
+    base = f"/api/v1/items/{furnace['id']}/maintenance/{entry['id']}"
+    auth_client.post(f"{base}/snooze", json={"until": _future_day(app, 60)})
+
+    # Re-saving the same day (with or without a time part) is not a reschedule.
+    for same in ("2020-01-01", "2020-01-01T00:00:00+00:00"):
+        r = auth_client.put(base, json={"name": "Filter change", "scheduledDate": same})
+        assert r.get_json()["snoozedUntil"] is not None, same
+
+    r = auth_client.put(base, json={"name": "Filter change", "scheduledDate": "2020-02-01"})
+    assert r.status_code == 200 and r.get_json()["snoozedUntil"] is None
+    with app.app_context():
+        assert alert_digest(gid)["counts"]["maintenanceOverdue"] == 1

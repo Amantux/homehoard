@@ -171,7 +171,15 @@ def update_entry(item_id, entry_id):
     if "cost" in data:
         entry.cost = money.to_money(data["cost"])
     if "scheduledDate" in data:
-        entry.scheduled_date = _parse_dt(data["scheduledDate"])
+        scheduled = _parse_dt(data["scheduledDate"])
+        # A new date is a new round: the snooze was for the old one being
+        # late, and must never mask the job going overdue again. Compared by
+        # calendar day, so re-saving the same date keeps the snooze.
+        def day(v):
+            return v.date() if v else None
+        if day(scheduled) != day(entry.scheduled_date):
+            entry.snoozed_until = None
+        entry.scheduled_date = scheduled
     if "recurMonths" in data:
         entry.recur_months = _parse_recur(data["recurMonths"])
     was_completed = entry.completed_date is not None
