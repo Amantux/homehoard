@@ -313,7 +313,8 @@ def delete_self():
         ).count()
         if other_owners == 0:
             return jsonify({"error": "you are the last owner of this household — "
-                            "make someone else an owner before leaving"}), 409
+                            "make someone else an owner on the Household page "
+                            "before leaving"}), 409
     # An unlock row keeps the user it names, and nothing else clears one.
     from ..services import vault
     vault.lock_all_for_user(me.id)

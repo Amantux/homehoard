@@ -29,6 +29,7 @@ const routes = [
   { path: '/review', component: () => import('./views/Review.vue'), meta: { title: 'Review' } },
   { path: '/tools', component: () => import('./views/Tools.vue'), meta: { title: 'Tools' } },
   { path: '/database', component: () => import('./views/Database.vue'), meta: { title: 'Database' } },
+  { path: '/household', component: () => import('./views/Household.vue'), meta: { title: 'Household' } },
   { path: '/report', component: () => import('./views/Report.vue'), meta: { title: 'Report' } },
   { path: '/reports', component: () => import('./views/Reports.vue'), meta: { title: 'Reports' } },
   { path: '/reports/:id', component: () => import('./views/Report.vue'), meta: { title: 'Report' } },

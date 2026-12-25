@@ -99,8 +99,11 @@ def revoke_invitation(inv_id):
 
 
 def _member_out(u):
+    # builtIn: the shared local account remove_member refuses, so the UI can say so
+    # up front instead of offering an action that only ever 409s.
     return {"id": u.id, "name": u.name, "email": u.email, "isOwner": bool(u.is_owner),
-            "ha": bool(u.ha_user_id), "createdAt": iso(u.created_at)}
+            "ha": bool(u.ha_user_id), "builtIn": u.email == DEFAULT_EMAIL,
+            "createdAt": iso(u.created_at)}
 
 
 def _other_owners(user) -> int:

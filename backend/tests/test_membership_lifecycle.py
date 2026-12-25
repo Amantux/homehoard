@@ -179,6 +179,15 @@ def test_another_households_member_is_404(app, auth_client):
         assert db.session.get(User, stranger).is_owner is True  # untouched
 
 
+def test_the_member_list_flags_only_the_builtin_local_account(app, auth_client, member):
+    from app.auth import DEFAULT_EMAIL, _default_user
+    with app.test_request_context():
+        _default_user()  # joins this (the only) household
+    listed = auth_client.get(f"{H}/groups/members").get_json()
+    assert {m["email"]: m["builtIn"] for m in listed} == {
+        DEFAULT_EMAIL: True, "m@m.com": False, "t@t.com": False}
+
+
 def test_the_builtin_local_account_cannot_be_removed(app, auth_client):
     """The HA integration token is bound to it; with one household it joins that one."""
     from app.auth import DEFAULT_EMAIL, _default_user
