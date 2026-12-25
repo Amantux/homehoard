@@ -34,6 +34,10 @@ class User(IDMixin, TimestampMixin, db.Model):
     api_tokens = relationship(
         "ApiToken", back_populates="user", cascade="all, delete-orphan"
     )
+    # A member's chats are theirs alone (HH-09), so they go with the account.
+    chat_sessions = relationship(
+        "ChatSession", back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class AuthToken(IDMixin, db.Model):

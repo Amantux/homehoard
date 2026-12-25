@@ -365,6 +365,14 @@ def execute_tool(gid: str, name: str, args: dict):
             return {"id": it.id, "error": "already checked out",
                     "checkedOutTo": it.checked_out_to}
         person = (args.get("person") or "").strip()
+        from .. import vault  # local: the sibling branches shadow the module name
+        if person and not it.hidden and vault.is_unlocked():
+            # With the vault open the model has hidden items in reach, and `person` is
+            # free text every member reads: it could carry a hidden item's details
+            # into plain view (HH-09). The person can still be noted from the item page.
+            return {"id": it.id, "error": "while the vault is unlocked I can't note who "
+                    "has a visible item; lock the vault first, or check it out from the "
+                    "item's page"}
         it.checked_out = True
         it.checked_out_to = person
         it.checked_out_at = utcnow()
@@ -408,6 +416,12 @@ def execute_tool(gid: str, name: str, args: dict):
             return {"error": "no matching duplicate item"}
         if source.id == keep.id:
             return {"error": "cannot merge an item into itself"}
+        if source.hidden and not keep.hidden:
+            # The keeper would carry the hidden item's quantity, notes and history
+            # into plain view (HH-09). Only possible while the vault is unlocked.
+            return {"error": "the duplicate is hidden in the vault and the item to "
+                    "keep isn't, so merging would show hidden details to everyone; "
+                    "hide the item to keep first"}
         from ...schemas.serializers import num  # local: Decimal breaks json.dumps
         # Preview only, whatever the arguments say (a `confirm` the model sends is
         # ignored). The merge runs when the USER presses the button the chat panel

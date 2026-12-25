@@ -14,6 +14,10 @@ class ChatSession(IDMixin, TimestampMixin, db.Model):
 
     group_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("groups.id"), index=True)
+    # The member who started it: a chat is theirs alone (HH-09). NULL = a session from
+    # before 0021, readable by the household's owners only (api/chat.py).
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=True, index=True)
 
     # Set when a tool answered {needsPassphrase: true}: the NEXT inbound message
     # for this session is the vault passphrase and is short-circuited server-side
@@ -21,6 +25,7 @@ class ChatSession(IDMixin, TimestampMixin, db.Model):
     awaiting_vault_phrase: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False)
     group = relationship("Group", back_populates="chat_sessions")
+    user = relationship("User", back_populates="chat_sessions")
 
     messages = relationship(
         "ChatMessage",

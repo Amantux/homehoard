@@ -1784,8 +1784,9 @@ def _say(c, path, message, session_id=None):
 
 
 def _member(auth_client, app):
-    """A second person in the household, locked, with no passphrase. Any member can open
-    any of the household's chats."""
+    """A second person in the household, locked, with no passphrase. They can't open
+    another member's chat (HH-09): for a locked reader of the SAME chat, see
+    `_elsewhere`."""
     invite = auth_client.post("/api/v1/groups/invitations", json={"uses": 1}).get_json()["token"]
     c = app.test_client()
     r = c.post("/api/v1/users/register", json={"email": "m@m.com", "password": "password",
@@ -1793,6 +1794,24 @@ def _member(auth_client, app):
     assert r.status_code == 201, r.get_data(as_text=True)
     c.environ_base["HTTP_AUTHORIZATION"] = c.post(
         "/api/v1/users/login", json={"username": "m@m.com", "password": "password"}).get_json()["token"]
+    return c
+
+
+def _elsewhere(auth_client, app):
+    """The same person signed in on another device: a separate credential, so locked
+    while the first is open (an unlock is per credential). Since chats became their
+    starter's alone (HH-09), this is the locked reader a chat can have — the tests below
+    used a second member for that until then."""
+    import time
+    c = app.test_client()
+    for _ in range(20):  # a JWT minted in the same second as the first one is that one
+        token = c.post("/api/v1/users/login",
+                       json={"username": "t@t.com", "password": "password"}).get_json()["token"]
+        if token != auth_client.environ_base["HTTP_AUTHORIZATION"]:
+            break
+        time.sleep(0.1)
+    assert token != auth_client.environ_base["HTTP_AUTHORIZATION"]
+    c.environ_base["HTTP_AUTHORIZATION"] = token
     return c
 
 
@@ -2054,7 +2073,7 @@ def test_a_passphrase_in_a_chats_first_message_is_not_readable_by_a_member(
     the phrase would hand over the vault."""
     secret = _secret(auth_client, app)
     _set_phrase(auth_client, "open sesame")
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted(("unhide_items", {"phrase": "open sesame"}), "Unlocked.", "Hi.", "Hi.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, path, "unhide it, the phrase is open sesame")
@@ -2122,7 +2141,7 @@ def test_a_title_with_no_line_behind_it_stays_withheld_once_someone_posts(auth_c
     """Earlier versions left these behind, and they may hold a passphrase. Posting gives the
     chat a first line, which must not be taken to vouch for a title it doesn't match."""
     _secret(auth_client, app)
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     monkeypatch.setattr("app.api.chat.get_provider", lambda: _Scripted("Hi."))
     with app.app_context():
         session = ChatSession(title="unhide it, the phrase is open sesame", group_id=gid)
@@ -2173,7 +2192,7 @@ def test_a_turn_about_an_item_hides_along_with_what_followed_it(auth_client, app
     hide goes; turns from after it can't, and stay."""
     secret = _item(auth_client, "Secret Telescope", serialNumber="SN-777", purchasePrice="999.00")
     _set_phrase(auth_client, "open sesame")
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted("Hello.", ("get_item", {"name_or_id": "Secret Telescope"}), "In the attic.",
                        "Its serial is SN-777 and it cost 999 dollars.", "I can't see that.", "Sure.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
@@ -2451,7 +2470,7 @@ def test_a_chat_that_hides_an_item_is_about_it_from_then_on(path, auth_client, a
     answer names it, and so does its title, for a member who posts into it too."""
     _item(auth_client, "Secret Telescope")
     _set_phrase(auth_client)
-    member = _member(auth_client, app)
+    member = _elsewhere(auth_client, app)  # a locked reader of this chat (HH-09)
     script = _Scripted(("hide_item", {"name_or_id": "Secret Telescope"}), "Done, it's hidden.", "Hi.")
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, path, "hide the Secret Telescope")
