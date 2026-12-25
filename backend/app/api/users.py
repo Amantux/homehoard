@@ -18,7 +18,7 @@ from flask_limiter.util import get_remote_address
 
 from ..extensions import db, limiter
 from ..logsafe import mask_email, scrub
-from ..models import Group, GroupInvitation, User
+from ..models import Group, GroupInvitation, User, hash_token
 from ..schemas.serializers import user_out
 from ._validation import clean_email, clean_name, json_body
 
@@ -41,8 +41,11 @@ _DUMMY_HASH = hash_password("this-is-not-a-real-password")
 
 
 def _valid_invitation(token: str):
-    """Return the invitation if it exists, is unexpired, and has uses left."""
-    inv = db.session.query(GroupInvitation).filter_by(token=token).first()
+    """Return the invitation if it exists, is unexpired, and has uses left. Only
+    the token's hash is stored (api/groups.py), so look it up by that."""
+    if not isinstance(token, str):
+        return None
+    inv = db.session.query(GroupInvitation).filter_by(token=hash_token(token)).first()
     if not inv:
         return None
     if inv.uses <= 0:

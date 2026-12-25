@@ -1021,7 +1021,7 @@ def _write_rule_args(w):
 
 # Name a row that isn't a hidden item's, or isn't a row.
 _WRITE_ARGS_WITHOUT_HANDLES = {"bin_id", "location_id", "label_id", "notifier_id", "token_id",
-                               "kind", "session_id"}
+                               "kind", "session_id", "inv_id", "user_id"}
 # Open or not, these answer only for the bin's own attachment, never an item's.
 _WRITES_NEVER_ON_A_HIDDEN_ROW = {"/api/v1/bins/<bin_id>/attachments/<attachment_id>"}
 
@@ -1127,6 +1127,9 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /chat/stream
     PUT             /groups
     POST            /groups/invitations
+    DELETE          /groups/invitations/<inv_id>
+    DELETE          /groups/members/<user_id>
+    PUT             /groups/members/<user_id>/owner
     DELETE,PUT      /holdings/<holding_id>
     POST            /holdings/<holding_id>/move
     DELETE          /items/<item_id>

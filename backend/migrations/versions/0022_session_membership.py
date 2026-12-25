@@ -1,4 +1,4 @@
-"""users.sessions_valid_after + vault_attempts — session and vault-guess lifecycle
+"""users.sessions_valid_after + vault_attempts + hashed invitation tokens
 
 sessions_valid_after: a JWT issued before this instant is refused, so signing
 out also signs out a copy of the token someone else holds. Nullable on purpose:
@@ -8,6 +8,13 @@ pure additive no-op on upgrade.
 vault_attempts: failed vault-passphrase guesses per user / per household, kept
 in the database so every gunicorn worker shares the count and a restart doesn't
 reset it. A new, empty table.
+
+group_invitations.token: from now on the sha256 hex of the token, like API keys,
+so the database no longer holds a usable way into a household. Existing rows are
+hashed IN PLACE, so pending invitations keep working. Idempotent: a raw token is
+32 url-safe characters and a hash is 64 hex digits, and only non-hashes are
+touched. The DOWNGRADE cannot recover a raw token from its hash: it leaves the
+hashes, so invitations pending at that point stop working and must be re-issued.
 
 Plain ``DateTime`` (naive UTC), matching every other timestamp column — see
 app/timeutil.py.
@@ -22,6 +29,9 @@ Revision ID: 0022_session_membership
 Revises: 0020_auth_lifecycle
 Create Date: 2026-12-25
 """
+import hashlib
+import re
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -63,6 +73,23 @@ def upgrade() -> None:
         )
         op.create_index("ix_vault_attempts_scope_key", "vault_attempts", ["scope_key"],
                         unique=True)
+    _hash_invitation_tokens()
+
+
+_HASHED = re.compile(r"[0-9a-f]{64}")
+
+
+def _hash_invitation_tokens() -> None:
+    if "token" not in _columns("group_invitations"):
+        return
+    inv = sa.table("group_invitations", sa.column("id", sa.String), sa.column("token", sa.String))
+    bind = op.get_bind()
+    for row in bind.execute(sa.select(inv.c.id, inv.c.token)).all():
+        token = row.token or ""
+        if _HASHED.fullmatch(token):
+            continue
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        bind.execute(inv.update().where(inv.c.id == row.id).values(token=digest))
 
 
 def _drop_column(table: str, column: str) -> None:
