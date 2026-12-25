@@ -110,7 +110,8 @@ Aggregates & quirks:
 - `warranty` buckets: `lifetime` if `lifetime_warranty`; else `none` if no
   `warranty_expires`; else `expired` if `report_dates.is_past_due(warranty_expires,
   local today)` (the expiry day itself is not expired); else
-  `expiring` if `< now + 60 days` (`_EXPIRING_SOON_DAYS`); else `active`.
+  `expiring` if `report_dates.is_expiring(warranty_expires, 60, local today)` — by
+  calendar day, both edges inclusive (`_EXPIRING_SOON_DAYS`); else `active`.
 - Value is the **documented** value (purchase price × quantity); no depreciation is
   invented.
 - `byLocation` aggregates only items that have a location; `byLabel` aggregates per
