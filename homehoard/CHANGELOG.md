@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.64
+
+- Maintenance release.
+
 ## 1.1.63
 
 - Maintenance: the Home Assistant integration tests pin `habluetooth`, whose
