@@ -2,6 +2,7 @@
 
 Usage: ``python seed.py``  (respects HBOX_* env vars)
 """
+import secrets
 from datetime import datetime, timedelta
 
 from app import create_app
@@ -26,7 +27,9 @@ def run():
                 print("Default group already has data; skipping seed.")
                 return
             print("Seeding into the no-auth default group (no login required).")
+            demo_password = None
         else:
+            demo_password = secrets.token_urlsafe(12)  # random per run, printed below
             if db.session.query(Group).first():
                 print("Database already has data; skipping seed.")
                 return
@@ -37,7 +40,7 @@ def run():
                 User(
                     name="Demo User",
                     email="demo@homehoard.local",
-                    password_hash=hash_password("demodemo"),
+                    password_hash=hash_password(demo_password),
                     is_owner=True,
                     group_id=group.id,
                 )
@@ -132,7 +135,10 @@ def run():
             ]
         )
         db.session.commit()
-        print("Seeded demo data (login: demo@homehoard.local / demodemo)")
+        if demo_password:
+            print(f"Seeded demo data (login: demo@homehoard.local / {demo_password})")
+        else:
+            print("Seeded demo data")
 
 
 if __name__ == "__main__":
