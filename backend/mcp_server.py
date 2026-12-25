@@ -609,7 +609,7 @@ _MERGE_LOCK = threading.Lock()
 # Fields where the kept item's value wins; the duplicate's differing value is lost
 # (kept only in the undo payload). Same list as POST /items/<id>/merge.
 _MERGE_KEEP_WINS = ("description", "notes", "manufacturer", "modelNumber",
-                    "serialNumber", "barcode")
+                    "serialNumber", "barcode", "warrantyExpires", "expiresOn")
 
 
 def _caller_fingerprint() -> str:

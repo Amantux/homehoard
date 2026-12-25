@@ -114,3 +114,15 @@ def test_undo_merge_is_registered_and_is_a_write_tool():
     assert {"merge_duplicate_items", "undo_merge"} <= tools
     assert "undo_merge" not in mcp_server.READ_TOOLS
     assert "merge_duplicate_items" not in mcp_server.READ_TOOLS
+
+
+def test_preview_names_a_date_the_keepers_own_overrides(rest):
+    """The keeper's expiry and warranty dates win like its text fields, so a
+    differing date on the duplicate is named as lost; a date the keeper lacks
+    is carried over by the merge, so it is not."""
+    _client, make = rest
+    keep = make("Milk", expiresOn="2026-12-30")
+    src = make("Milk (dup)", expiresOn="2026-12-28", warrantyExpires="2027-06-30")
+    preview = mcp_server.merge_duplicate_items(keep, src)
+    assert set(preview["willLose"]) == {"expiresOn"}
+    assert preview["willLose"]["expiresOn"].startswith("2026-12-28")

@@ -124,3 +124,52 @@ def test_cross_group_undo_payload_refused(auth_client, app):
     auth_client.delete(f"/api/v1/items/{merged['undo']['keepId']}")
     gone = auth_client.post("/api/v1/items/undo-merge", json=merged["undo"])
     assert (gone.status_code, gone.get_json()) == (r.status_code, r.get_json())
+
+
+def test_merge_carries_expiry_and_warranty_dates_and_undo_takes_them_back(auth_client):
+    """A keeper with no expiry/warranty date takes the duplicate's (its stock and
+    paperwork now live there, so dropping the date would silence an alert); undo
+    restores them on the source and clears them off the keeper again."""
+    keep = _item(auth_client, "Milk", quantity=1)
+    dupe = _item(auth_client, "Milk", quantity=2, expiresOn="2026-12-28",
+                 warrantyExpires="2027-06-30")
+
+    merged = _merge(auth_client, keep["id"], dupe["id"])
+    assert merged["expiresOn"].startswith("2026-12-28")
+    assert merged["warrantyExpires"].startswith("2027-06-30")
+    assert merged["undo"]["source"]["expiresOn"] == "2026-12-28"
+    assert merged["undo"]["source"]["warrantyExpires"] == "2027-06-30"
+
+    restored = auth_client.post("/api/v1/items/undo-merge", json=merged["undo"]).get_json()
+    assert restored["expiresOn"].startswith("2026-12-28")
+    assert restored["warrantyExpires"].startswith("2027-06-30")
+    got = auth_client.get(f"/api/v1/items/{keep['id']}").get_json()
+    assert got["expiresOn"] is None and got["warrantyExpires"] is None
+
+
+def test_merge_keeps_the_keepers_own_dates(auth_client):
+    keep = _item(auth_client, "Milk", quantity=1, expiresOn="2026-12-30",
+                 warrantyExpires="2027-01-31")
+    dupe = _item(auth_client, "Milk", quantity=2, expiresOn="2026-12-28",
+                 warrantyExpires="2027-06-30")
+
+    merged = _merge(auth_client, keep["id"], dupe["id"])
+    assert merged["expiresOn"].startswith("2026-12-30")
+    assert merged["warrantyExpires"].startswith("2027-01-31")
+    assert merged["undo"]["filled"] == {}
+
+    auth_client.post("/api/v1/items/undo-merge", json=merged["undo"])
+    got = auth_client.get(f"/api/v1/items/{keep['id']}").get_json()
+    assert got["expiresOn"].startswith("2026-12-30"), "undo cleared a date it never filled"
+
+
+def test_undo_leaves_a_keeper_date_edited_since_the_merge(auth_client):
+    keep = _item(auth_client, "Milk", quantity=1)
+    dupe = _item(auth_client, "Milk", quantity=2, expiresOn="2026-12-28")
+    merged = _merge(auth_client, keep["id"], dupe["id"])
+    auth_client.patch(f"/api/v1/items/{keep['id']}", json={"expiresOn": "2027-01-05"})
+
+    auth_client.post("/api/v1/items/undo-merge", json=merged["undo"])
+
+    got = auth_client.get(f"/api/v1/items/{keep['id']}").get_json()
+    assert got["expiresOn"].startswith("2027-01-05")

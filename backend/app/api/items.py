@@ -391,6 +391,17 @@ def list_items():
     )
 
 
+# The calendar-date fields a merge fills on the keeper from the source, as
+# (payload key, column). Shared by merge_items and undo_merge.
+_MERGE_FILL_DATES = (("warrantyExpires", "warranty_expires"),
+                     ("expiresOn", "expires_on"))
+
+
+def _day(value):
+    """A stored calendar date (UTC midnight) as the YYYY-MM-DD _apply accepts."""
+    return value.date().isoformat() if value else None
+
+
 @bp.post("/items/<item_id>/merge")
 @login_required
 def merge_items(item_id):
@@ -446,6 +457,9 @@ def merge_items(item_id):
             "labelIds": [lbl.id for lbl in source.labels],
             "locationId": source.location_id,
             "binId": source.bin_id,
+            # Calendar dates, in the YYYY-MM-DD form the date inputs send.
+            "warrantyExpires": _day(source.warranty_expires),
+            "expiresOn": _day(source.expires_on),
         },
         "moved": {
             "holdingIds": [h.id for h in source.holdings],
@@ -486,6 +500,18 @@ def merge_items(item_id):
     if keep.min_quantity is None and source.min_quantity is not None:
         keep.min_quantity = source.min_quantity
         keep.target_quantity = source.target_quantity
+    # Dates the same way: keep's win, a blank is filled from the source — its
+    # stock and its warranty paperwork now live on the keeper, so dropping the
+    # date would silence an expiry alert. A lifetime warranty has no end date to
+    # fill. Each fill is recorded so undo can take it back off the keeper, or
+    # the keeper would go on alerting for a date that left with the source.
+    undo["filled"] = {}
+    for key, attr in _MERGE_FILL_DATES:
+        if attr == "warranty_expires" and keep.lifetime_warranty:
+            continue
+        if getattr(keep, attr) is None and getattr(source, attr) is not None:
+            setattr(keep, attr, getattr(source, attr))
+            undo["filled"][key] = _day(getattr(source, attr))
 
     db.session.flush()
     db.session.delete(source)
@@ -563,6 +589,13 @@ def undo_merge():
         item.checkout_entries.append(ce)
     for tag in collected["qrTagIds"]:
         tag.item = item
+
+    # Take back the dates the merge filled onto the keeper — unless the keeper's
+    # date has been edited since, which is the user's, not the merge's.
+    filled = data.get("filled") if isinstance(data.get("filled"), dict) else {}
+    for key, attr in _MERGE_FILL_DATES:
+        if key in filled and _day(getattr(keep, attr)) == filled[key]:
+            setattr(keep, attr, None)
 
     resync_item(item)                          # quantity + primary from holdings
     resync_item(keep)                          # keeper shrinks back
