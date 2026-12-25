@@ -228,16 +228,16 @@ def test_relock_workflow_never_runs_code_from_the_pr_branch():
     assert "ref: ${{ github.event.pull_request.head" not in wf
     lines = _relock_run_lines(wf)
     # Before the head checkout only scripts/relock.sh (base copy) may be run.
-    head_i = next(i for i, l in enumerate(lines) if re.search(r"git checkout\b.*\$HEAD_SHA", l))
+    head_i = next(i for i, ln in enumerate(lines) if re.search(r"git checkout\b.*\$HEAD_SHA", ln))
     interp = re.compile(r"^(?:sh|bash|python3?|node|make|pip3?|source|\.|\./\S*|\S+\.(?:sh|py))\b|^(?:sh|bash|python3?)\s")
-    execs_before = [l for l in lines[:head_i] if interp.match(l)]
+    execs_before = [ln for ln in lines[:head_i] if interp.match(ln)]
     assert execs_before == ["sh scripts/relock.sh"], execs_before
     # After the PR tree is checked out nothing may execute from it: only
     # git plumbing and trivial shell. This covers the multi-line push step.
     allowed = ("cp ", "git ", "echo ", "exit ", "fi", "if ", "set ", "auth=", "printf ",
                "-c ", "-m ", "commit ", "push ", "backend/")
-    for l in lines[head_i + 1:]:
-        assert l.startswith(allowed) and not interp.match(l), f"runs code after the PR checkout: {l}"
+    for ln in lines[head_i + 1:]:
+        assert ln.startswith(allowed) and not interp.match(ln), f"runs code after the PR checkout: {ln}"
     # The requirements file is vetted as data before it reaches pip-compile:
     # the head-commit file-set refusal and the option/URL grep, by exact text.
     joined = "\n".join(lines)
