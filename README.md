@@ -118,11 +118,11 @@ Images exist for **aarch64** (Raspberry Pi 5) and amd64.
 The add-on connects with no credentials. A standalone HomeHoard with authentication
 on needs an API key:
 
-1. In HomeHoard, open **Home Assistant** in the sidebar and generate an API key.
+1. In HomeHoard, open **Home Assistant** in the sidebar and select **Create API key**.
    Copy it now, because HomeHoard shows it only once.
 2. In Home Assistant, go to **Settings → Devices & Services → Add Integration →
    HomeHoard**.
-3. Enter the host and port, and paste the key into **API token**.
+3. Enter the host and port, and paste the key into **API key**.
 
 The same HomeHoard page shows the **MCP** URL for the Home Assistant MCP Client. If
 you start the MCP server yourself, set `HBOX_MCP_API_TOKEN` to an API key too. The
@@ -374,7 +374,7 @@ is `404`.
 | Set the passphrase | Items → **🔑 Set vault passphrase** (owners only) | — (not a chat action) |
 | Hide an item | select items → **Hide** | "hide the telescope" |
 | Unlock | click **🔒 N hidden** | "unhide my items" → it asks for the phrase |
-| Lock again | click **🔓 Hidden shown — lock** | "lock my items" |
+| Lock again | click **🔓 Lock vault** | "lock my items" |
 | See what is hidden | unlock: hidden items show in the Items list | "what's hidden?" |
 
 How you signed in sets who an unlock applies to:
@@ -451,11 +451,11 @@ person who has access to the machine.
 - **Files:** hidden items are **plain text** in the database. Anyone with the database file
   or a backup can read them, locked or not. After a reset, the text stays in the file until
   SQLite uses the space again.
-- **Full copies:** **Database → Download full backup** and **Migrate to PostgreSQL** copy
+- **Full copies:** **Database → Download full backup** and **Move to PostgreSQL** copy
   hidden items too. While you have hidden items, unlock the vault first. If you forgot the
   passphrase, a reset lets you use both again. API keys cannot use either one.
 - **Many households:** those two functions copy the whole install, with the hidden items of
-  all households. Only the owner of the first household can use them (on a standalone
+  all households. Only an owner of the first household can use them (on a standalone
   install, the person who registered first).
 - **Passphrase in chat:** say "unhide my items" and enter the phrase when the assistant asks.
   It goes directly to the vault, not to the LLM provider or the history. A phrase in your
@@ -556,7 +556,7 @@ These are the most used settings. [`docs/configuration.md`](docs/configuration.m
 |---|---|---|
 | `HBOX_DATA_DIR` | `./data` | Directory for the SQLite database and attachments |
 | `HBOX_DATABASE_URL` | _(SQLite in the data directory)_ | External Postgres: `postgresql+psycopg://user:pass@host:5432/db` (`postgres://` and `postgresql://` also work). HomeHoard makes and updates the schema. |
-| `HBOX_MIGRATE_FROM_SQLITE` | `false` | Set to `true` and restart once to copy your SQLite data into an **empty** Postgres. The SQLite data does not change. Or use **Database → Migrate to PostgreSQL**. |
+| `HBOX_MIGRATE_FROM_SQLITE` | `false` | Set to `true` and restart once to copy your SQLite data into an **empty** Postgres. The SQLite data does not change. Or use **Database → Move to PostgreSQL**. |
 | `HBOX_SECRET_KEY` | _(made once and saved in the data directory)_ | Key that signs sessions (32 characters or more) |
 | `HBOX_DISABLE_AUTH` | `false` | Turn authentication off. All requests use one local user. |
 | `HBOX_ALLOW_REGISTRATION` | _(open until the first account exists)_ | `true` keeps registration open. `false` closes it from the start. |

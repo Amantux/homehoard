@@ -101,7 +101,7 @@ The vault is **not encryption**.
 - Hidden items are plain text in the database. Anyone with the database file or a Home Assistant
   backup can read them, locked or not. After a reset, the text stays in the file until SQLite uses
   the space again.
-- **Database → Download full backup** and **Migrate to PostgreSQL** copy hidden items. While you
+- **Database → Download full backup** and **Move to PostgreSQL** copy hidden items. While you
   have hidden items, unlock the vault first. If you forgot the passphrase, a reset lets you use both
   again. An API key cannot use them or reset the vault.
 - When the assistant asks for the passphrase, your answer goes directly to the vault. A passphrase
@@ -138,7 +138,7 @@ HomeHoard sends AI requests only to your provider. Web search for AI description
   - Accept or reject suggestions in **Review**. Later runs use your decisions as examples. For each run,
     you can add a *note* or enter a *model*.
 
-One provider setting applies to all households. Only the owner of the first household can change it (on a
+One provider setting applies to all households. Only an owner of the first household can change it (on a
 standalone install, the person who registered first).
 
 ## Actionable notifications
@@ -258,7 +258,7 @@ Install the **HomeHoard** HACS integration to get one **HomeHoard** device with:
 
 While this add-on runs, Home Assistant discovers the integration ("New device found"). The add-on connects without a key
 from you. A *standalone* HomeHoard with authentication on needs an API key: make one in HomeHoard → **Home Assistant** and
-paste it into **API token** in the integration.
+paste it into **API key** in the integration.
 
 ## MCP server — the easy voice & chat path (Assist / LLMs)
 
@@ -312,7 +312,7 @@ do these steps in this order.
 > **Warning:** MCP tools can **change** your inventory, and the API key is the only protection. If clients outside your LAN can
 > reach the port, put it behind TLS (a reverse proxy). If a key leaks, revoke it in the key list.
 
-1. **Make an MCP key.** In HomeHoard → **Home Assistant → API tokens**, make a key with **Scope = MCP only**. Copy it now,
+1. **Make an MCP key.** In HomeHoard → **Home Assistant → API keys**, make a key with **Scope = MCP only**. Copy it now,
    because HomeHoard shows it only once. The REST API refuses MCP keys. Make one key for each client, so that you can revoke
    one and keep the others.
    - For a client that must not change anything, set **Access = Read only**. Such a key can also only read (GET) on the REST API.
@@ -365,7 +365,7 @@ again with their usual password. API keys, hidden items and the vault passphrase
   Home Assistant backup still includes attachments and the key files.
 
 **Download a copy at any time:** open **Database → Download full backup**. You get a ZIP with a database copy and all attachments
-(built-in SQLite only). Only the owner of the first household can do this, signed in as a person: API keys are refused. If you have
+(built-in SQLite only). Only an owner of the first household can do this, signed in as a person: API keys are refused. If you have
 hidden items, unlock the vault first, because the copy includes them. For a standalone Docker install, `scripts/backup.py` in the
 repository makes a similar copy (`python scripts/backup.py --data-dir /data --out <dir>`).
 

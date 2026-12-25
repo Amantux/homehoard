@@ -46,6 +46,8 @@ a hash for each package. The image and CI install that file with `--require-hash
 32 characters or more, or the app does not start. If you do not set it, HomeHoard makes a key
 once and saves it in `<HBOX_DATA_DIR>/.secret_key`.
 
+**`HBOX_CORS_ORIGINS`:** set it only if a different website must call the API.
+
 **`HBOX_PROXY_HOPS`:** set it if you use a reverse proxy (nginx, Traefik, a Cloudflare
 tunnel). At `0`, all visitors have the address of the proxy, so the sign-in limits treat them
 as one person. Ten wrong passwords for an email, from anyone, then pause sign-in with that

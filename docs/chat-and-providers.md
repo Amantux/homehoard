@@ -104,7 +104,7 @@ delta, then sends the final event. Adapters override it with real token streamin
 
 ### The difference between the apps
 
-- **HomeHoard:** one configuration for all households (an `AppSetting` key-value store). Only the
+- **HomeHoard:** one configuration for all households (an `AppSetting` key-value store). Only an
   owner of the first household can change it, because all households use the same provider.
 - **myMeal / Edibl:** one configuration for each household. myMeal uses `settings_access`. Edibl
   adds the UI values in `assistant._cfg()`.
@@ -208,10 +208,10 @@ sufficient for one household. For more streams, use `gthread` or `gevent` worker
 ## 7. Streaming or POST
 
 One setting decides this. The default is **classic POST**. In HomeHoard, change it in **Tools →
-Chat → Stream chat responses by default**. There is no setting for each browser.
+Chat → Show chat replies while the AI writes them**. There is no setting for each browser.
 
 - `GET /settings/chat` — any member can read it.
-- `PUT /settings/chat` — only the owner of the first household can change it.
+- `PUT /settings/chat` — only an owner of the first household can change it.
 
 If streaming is on, the frontend calls `streamPost('/chat/stream', …)` and adds each delta to the
 answer. If not, it calls `api.post('/chat', …)`.

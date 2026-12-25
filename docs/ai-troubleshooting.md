@@ -24,7 +24,7 @@ paths are under `/api/v1`.
 ## 0. Quick triage (decision order)
 
 1. Is no provider selected? → **T-01**.
-2. Do calls fail with "not fully configured"? → **T-02**.
+2. Do calls fail because the provider settings are not complete? → **T-02**.
 3. Can the app not connect to a local model server? → **T-03**, **T-04**, **T-05**.
 4. Does enrichment or import-by-name find nothing? → **T-10**.
 5. Does a job stay `pending`? → **T-20**. Does a job show `error`? → **T-22**.
@@ -36,15 +36,15 @@ paths are under `/api/v1`.
 
 ## Provider setup
 
-### T-01 — No AI provider configured
-- **Symptom:** Chat returns HTTP **503** "No AI provider configured". `POST /jobs/<kind>` ends with `status:"error"` and `error:"No AI provider configured…"`. Enrichment writes only raw snippets (T-11).
+### T-01 — No AI provider is set
+- **Symptom:** Chat returns HTTP **503** "No AI provider is set" (other apps and older versions: "No AI provider configured"). A categorize or cluster job ends with `status:"error"` and the same text. Enrichment writes only raw snippets (T-11).
 - **Apps:** all.
 - **Cause:** `AI_PROVIDER` (HomeHoard/myMeal) or `llm_provider` (Edibl) is blank.
 - **Fix:** Set a provider in the app: HomeHoard **Tools → AI provider**, Edibl/myMeal **Settings**. Or set the env var `<PREFIX>_AI_PROVIDER` to `ollama`, `openai` or `claude` (HomeHoard and myMeal also accept `ollama_cloud`). Edibl uses `<PREFIX>_LLM_PROVIDER` and also accepts `anthropic` and `homeassistant`.
 - **Verify:** `GET /settings/ai` (HomeHoard) shows a `provider`. Run the job again → `status:"done"`.
 
-### T-02 — Provider selected but "not fully configured"
-- **Symptom:** The error "provider '<x>' is selected but not fully configured (missing API key, host, or model)".
+### T-02 — The provider settings are not complete
+- **Symptom:** The error "The settings of the AI provider '<x>' are not complete" (other apps and older versions: "selected but not fully configured").
 - **Apps:** all.
 - **Cause:** A required field is missing. **openai/claude** need an API key. **ollama** needs a host and a model.
 - **Fix:** Enter the missing field.
@@ -67,8 +67,8 @@ paths are under `/api/v1`.
   - Ollama: `http://<host>:11434/v1`
 - **Verify:** In HomeHoard, select **List models**. It shows the models of the server. Then run a job.
 
-### T-04 — Base URL rejected (422 "base URL host is not allowed")
-- **Symptom:** You save the base URL and get **422** "base URL host is not allowed" or "must be http or https".
+### T-04 — The app refuses the base URL (422)
+- **Symptom:** You save the base URL and get **422** "the host in the base URL is not allowed" or "the base URL must start with http:// or https://" (older versions: "base URL host is not allowed", "base URL must be http or https").
 - **Apps:** all (HomeHoard checks on save and on the model list; Edibl/myMeal accept any host).
 - **Cause:** The SSRF guard blocks **link-local and cloud-metadata** addresses (`169.254.x.x`, `fe80::`, IPv4-mapped equivalents), so that the server cannot call internal metadata endpoints.
 - **Fix:** Use a loopback or LAN address (`http://localhost:1234/v1`, `http://192.168.x.x:1234/v1`). Do not use `169.254.*`.
@@ -184,7 +184,7 @@ paths are under `/api/v1`.
 
 ## Chat assistant
 
-### T-40 — Chat returns 503 "No AI provider configured"
+### T-40 — Chat returns 503 "No AI provider is set"
 - **Symptom:** The chat panel shows a setup message or 503.
 - **Apps:** all.
 - **Cause:** The same as **T-01**.
@@ -202,10 +202,10 @@ paths are under `/api/v1`.
 
 ## Provider config permissions & platform
 
-### T-50 — You cannot change the AI provider (403 "instance admin privileges required")
-- **Symptom:** `GET/PUT /settings/ai` returns **403**, and the app does not show the provider card.
+### T-50 — You cannot change the AI provider (403)
+- **Symptom:** `GET/PUT /settings/ai` returns **403** "Only an owner of the first household on this server can do this" (older versions: "instance admin privileges required"), and the app does not show the provider card.
 - **Apps:** HomeHoard.
-- **Cause:** All households share the AI provider, so only the **owner of the first household** can change it. This is the oldest household with an owner who can sign in (on a standalone install, the person who registered first). Edibl/myMeal have a provider **for each household**.
+- **Cause:** All households share the AI provider, so only an **owner of the first household** can change it. This is the oldest household with an owner who can sign in (on a standalone install, the person who registered first). Edibl/myMeal have a provider **for each household**.
 - **Fix:** Sign in as that owner, or set the provider with env vars.
 - **Verify:** That owner sees the AI provider card and can save.
 
@@ -216,11 +216,11 @@ paths are under `/api/v1`.
 - **Fix:** Build again with the current requirements (`openai` 1.55.3 or newer, `anthropic` 0.42.0 or newer). An Ollama-only install does not load these SDKs.
 - **Verify:** Select OpenAI or Claude and run a job. It completes.
 
-### T-52 — A saved API key does not clear, or "Disabled" goes back to an env provider
-- **Symptom:** You leave the key blank or select "Disabled", but the old value comes back.
+### T-52 — A saved API key does not clear, or "Off" goes back to an env provider
+- **Symptom:** You leave the key blank or select "Off", but the old value comes back.
 - **Apps:** HomeHoard.
 - **Cause:** A blank field means "no change", so it never deletes a saved key. The app uses the add-on or env value if no value is saved.
-- **Fix:** To turn AI off, select **Disabled** in the provider list. This also overrides the env value. To delete a saved key, select **Clear saved key**.
+- **Fix:** To turn AI off, select **Off** in the provider list. This also overrides the env value. To delete a saved key, select **Delete saved key**.
 - **Verify:** `GET /settings/ai` shows `provider:""` and `apiKeySet:false`.
 
 ---
