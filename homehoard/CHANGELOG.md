@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- The report row registry now serves the alert digest and the inventory report side by side with the due-soon checkout section, so both keep building their rows the same way.
+- **Reports and digests share one row contract.** Inventory report rows and alert
+  digest rows (overdue lends, warranties expiring soon, overdue maintenance) are
+  now built, validated and serialized by a single shared report-row registry:
+  every row carries a status, a plain-language summary and a direct action link,
+  and a report may carry an optional extras bag that the UI passes through
+  verbatim. A row that does not resolve to a real item of your household is
+  rejected before it can reach a response. What you see on screen is unchanged —
+  same numbers, same labels.
+
 ## 1.1.62
 
 - Maintenance release.
@@ -159,7 +171,6 @@
   notification that checks the item in through the existing check-in route. Ambiguous
   names stay text-only, and the three-button cap is shared with Bought/Done.
 
-- The report row registry now serves the alert digest and the inventory report side by side with the due-soon checkout section, so both keep building their rows the same way.
 - **See what is due back before it is overdue.** An item checked out with a due
   date in the next three days now shows a **Due soon** badge with that date on
   the **Checkouts** page, and the daily digest (and so its Home Assistant
@@ -272,14 +283,6 @@
   now carries a whole-days-overdue count (`daysOverdue`) on every checked-out
   item — 0 when not overdue — so the daily digest can show "3d overdue" and
   rank the most overdue items.
-- **Reports and digests share one row contract.** Inventory report rows and alert
-  digest rows (overdue lends, warranties expiring soon, overdue maintenance) are
-  now built, validated and serialized by a single shared report-row registry:
-  every row carries a status, a plain-language summary and a direct action link,
-  and a report may carry an optional extras bag that the UI passes through
-  verbatim. A row that does not resolve to a real item of your household is
-  rejected before it can reach a response. What you see on screen is unchanged —
-  same numbers, same labels.
 
 ## 1.1.55
 
