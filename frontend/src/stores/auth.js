@@ -42,9 +42,21 @@ export const useAuth = defineStore('auth', {
         // leave `ha` unknown; the server still enforces everything
       }
     },
+    // The server answers "registered" whether or not the email already had an
+    // account, so it can't be used to find out who has one here. Then signing in
+    // fails only when it did, with a different password: say that, without
+    // claiming the account exists, instead of a bare "invalid credentials".
     async register(payload) {
       await api.post('/users/register', payload)
-      await this.login(payload.email, payload.password)
+      try {
+        await this.login(payload.email, payload.password)
+      } catch (e) {
+        if (e?.status !== 401) throw e
+        const err = new Error("You couldn't be signed in with that email and password. "
+          + 'If you have registered with this email before, sign in with that password instead.')
+        err.signInInstead = true
+        throw err
+      }
     },
     // The server rejected our token (a 401; api.js has already cleared it).
     // Unlike logout() this does not navigate: the open view stays mounted and

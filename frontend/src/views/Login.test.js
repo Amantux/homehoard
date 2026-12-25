@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
   setToken: vi.fn(),
 }))
 
+const { api } = await import('../api')
 const { useAuth } = await import('../stores/auth')
 const Login = (await import('./Login.vue')).default
 
@@ -82,5 +83,60 @@ describe('Login', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(auth.register).toHaveBeenLastCalledWith({ email: 'me@example.com', password: 'hunter22', name: 'Sam' })
+  })
+
+  async function openRegister() {
+    await wrapper.findAll('a').find((a) => a.text().includes('Register')).trigger('click')
+    await flushPromises()
+  }
+
+  it('asks for the setup code only when the server says the first account is unclaimed', async () => {
+    auth.register = vi.fn(async () => {})
+    api.get.mockResolvedValueOnce({ setupCodeRequired: true })
+    await mountAt('/login')
+    await openRegister()
+    expect(api.get).toHaveBeenCalledWith('/users/register/status')
+    expect(wrapper.text()).toContain('container log')
+    expect(wrapper.text()).toContain('.setup_code')
+    expect(wrapper.text()).not.toContain('Invitation code')
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await wrapper.get('input[autocomplete="one-time-code"]').setValue(' ABCD-EFGH ')
+    await fillAndSubmit()
+    expect(auth.register).toHaveBeenCalledWith({ email: 'me@example.com', password: 'hunter22',
+      name: 'Sam', setupCode: 'ABCD-EFGH' })
+  })
+
+  it('shows no setup code field otherwise', async () => {
+    api.get.mockResolvedValueOnce({ setupCodeRequired: false })
+    await mountAt('/login')
+    await openRegister()
+    expect(wrapper.find('input[autocomplete="one-time-code"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Invitation code')
+  })
+
+  it('shows the field if the server asks for the code after all', async () => {
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    const err = new Error('the setup code is missing or wrong')
+    err.fields = { setupCode: 'Enter the setup code from the container log' }
+    auth.register = vi.fn(async () => { throw err })
+    await mountAt('/login')
+    await openRegister()
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await fillAndSubmit()
+    expect(wrapper.find('input[autocomplete="one-time-code"]').exists()).toBe(true)
+  })
+
+  it('after a registration that cannot sign in, switches to sign-in with the message', async () => {
+    const err = new Error('If you have registered with this email before, sign in with that password instead.')
+    err.signInInstead = true
+    auth.register = vi.fn(async () => { throw err })
+    await mountAt('/login')
+    await openRegister()
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await fillAndSubmit()
+    expect(wrapper.get('[role="alert"]').text()).toContain('sign in with that password')
+    expect(wrapper.get('button[type="submit"]').text()).toBe('Sign in')
+    expect(wrapper.get('input[type="email"]').element.value).toBe('me@example.com')
+    expect(wrapper.get('input[type="password"]').element.value).toBe('')
   })
 })

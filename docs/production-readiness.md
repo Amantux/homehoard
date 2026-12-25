@@ -46,7 +46,7 @@ Requires infrastructure decisions HomeHoard intentionally avoids today:
 | Backup + **executed** restore verify | ✅ | `docs/disaster-recovery.md` |
 | SQLite durability (WAL/FK/timeout) | ✅ | `extensions.py`; tested |
 | Bounded outbound (SSRF guard) | ✅ | `_url_is_safe`; `test_security.py` |
-| Rate limiting | ✅ (in-memory) | Flask-Limiter; per-worker (documented) |
+| Rate limiting | ✅ | Flask-Limiter in memory, per worker, for bursts; failed sign-ins, password re-checks, the setup code and vault guesses also counted in the database (shared, survive restarts) |
 | External monitoring/alerting | ⚠️ | app exposes `/ready`; wiring is operator-side |
 | Offsite scheduled backups | ❌ | on-demand only (P2) |
 | DB replication / HA | ❌ (N/A ≤ Tier B) | single SQLite |

@@ -174,7 +174,9 @@ rm -f "$HBOX_DATA_DIR/backups/.backup-in-progress"
 # create_all() is a safe no-op. Mint the stable integration API key in the SAME
 # process (race-free — no second create_all) whenever a machine client needs
 # it: under the HA Supervisor (the integration), or in hardened mode with the
-# MCP server on (its outbound calls need a REST key).
+# MCP server on (its outbound calls need a REST key). Standalone with sign-in
+# on and no account yet, it also prints the one-time setup code the first
+# registration needs (app/setup_code.py).
 MINT_TOKEN=false
 if [ -n "${SUPERVISOR_TOKEN:-}" ]; then MINT_TOKEN=true; fi
 if [ "${RESOLVED_DISABLE_AUTH}" != "true" ] && [ "${RESOLVED_MCP_ENABLED}" = "true" ]; then
@@ -190,6 +192,9 @@ from app import create_app
 app = create_app()
 uri = app.config['SQLALCHEMY_DATABASE_URI']
 print('HomeHoard: database backend =', 'sqlite' if uri.startswith('sqlite') else 'postgresql')
+from app.setup_code import announce
+with app.app_context():
+    announce()
 if os.environ.get('MINT_TOKEN') == 'true':
     from app.integration_token import ensure_integration_token
     ensure_integration_token(app)"

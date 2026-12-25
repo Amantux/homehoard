@@ -85,6 +85,18 @@ Required in production (auth enabled): **`HBOX_SECRET_KEY`** (≥32 random bytes
 the app refuses to boot otherwise). Recommended: `HBOX_PROXY_HOPS`, optionally
 `HBOX_CORS_ORIGINS`.
 
+**Behind a reverse proxy (nginx, Traefik, a Cloudflare tunnel) set
+`HBOX_PROXY_HOPS`.** Left at `0`, every visitor arrives from the proxy's address,
+so the sign-in limits treat them as one person: ten wrong passwords for an email
+from anyone pause that email's sign-in for everyone, for a minute at a time.
+Failed sign-ins are counted in the database (shared by workers, kept across
+restarts). To clear every sign-in pause at once, delete the `login:%` rows of
+the `vault_attempts` table, e.g. on the default SQLite database:
+
+```bash
+docker compose exec homehoard python3 -c "import sqlite3; c = sqlite3.connect('/data/homehoard.db'); c.execute(\"DELETE FROM vault_attempts WHERE scope_key LIKE 'login:%'\"); c.commit()"
+```
+
 Configuration is validated at startup, before the database is opened or a port
 is bound: every problem is reported at once and the container refuses to start.
 Check a deployment without starting it — this also prints which settings are

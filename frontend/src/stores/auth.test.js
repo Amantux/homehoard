@@ -43,3 +43,28 @@ describe('auth.logout', () => {
     expect(getToken()).toBe(null)
   })
 })
+
+describe('auth.register', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('explains a sign-in that fails after "registered" without saying the account exists', async () => {
+    const auth = useAuth()
+    const wrong = Object.assign(new Error('invalid credentials'), { status: 401 })
+    auth.login = vi.fn(async () => { throw wrong })
+    const err = await auth.register({ email: 'a@b.c', password: 'pw', name: 'A' }).catch((e) => e)
+    expect(api.post).toHaveBeenCalledWith('/users/register', { email: 'a@b.c', password: 'pw', name: 'A' })
+    expect(err.signInInstead).toBe(true)
+    expect(err.message).not.toMatch(/invalid credentials|wrong password|already (registered|exists)/i)
+    expect(err.message).toMatch(/sign in/i)
+  })
+
+  it('passes any other failure through unchanged', async () => {
+    const auth = useAuth()
+    const down = Object.assign(new Error("Can't reach HomeHoard."), { status: 0 })
+    auth.login = vi.fn(async () => { throw down })
+    await expect(auth.register({ email: 'a@b.c', password: 'pw', name: 'A' })).rejects.toBe(down)
+  })
+})

@@ -23,8 +23,11 @@ services:
       # Left unset, sign-up is open only until the FIRST account exists, then
       # closes by itself (invitations keep working). Whoever registers first is
       # the permanent instance admin, so create your account right after the
-      # first `docker compose up -d`. Set HBOX_ALLOW_REGISTRATION=true in your
-      # .env to keep sign-up open, or false to refuse it from the start.
+      # first `docker compose up -d`. That first registration asks for a
+      # one-time setup code, printed in the log while no account exists
+      # (`docker compose logs homehoard | grep "setup code"`) and kept in
+      # /data/.setup_code until it is used. Set HBOX_ALLOW_REGISTRATION=true in
+      # your .env to keep sign-up open, or false to refuse it from the start.
       HBOX_ALLOW_REGISTRATION: "${HBOX_ALLOW_REGISTRATION:-}"
       # Trusted reverse-proxy hop count. 0 = direct exposure (don't trust
       # X-Forwarded-For — it's spoofable). Set to 1+ ONLY if a real proxy

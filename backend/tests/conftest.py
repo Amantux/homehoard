@@ -1,8 +1,23 @@
 import pytest
 
-from app import create_app
+from app import create_app, setup_code
 from app.config import Config
 from app.extensions import db
+
+_REAL_SETUP_CODE_APPLIES = setup_code.applies
+
+
+@pytest.fixture(autouse=True)
+def _no_setup_code(monkeypatch):
+    """Nearly every test registers a first account on a standalone app with sign-in
+    on, which outside tests takes the one-time setup code (app/setup_code.py).
+    Tests of that code ask for `setup_code_on`."""
+    monkeypatch.setattr(setup_code, "applies", lambda: False)
+
+
+@pytest.fixture()
+def setup_code_on(monkeypatch):
+    monkeypatch.setattr(setup_code, "applies", _REAL_SETUP_CODE_APPLIES)
 
 
 @pytest.fixture()
