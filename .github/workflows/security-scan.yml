@@ -50,9 +50,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          # Same Python as the image (Dockerfile: python:3.14-slim) so the
+          # Same Python as the image (Dockerfile: python:3.15-slim) so the
           # lock's environment markers evaluate as they do in production.
-          python-version: "3.14"
+          python-version: "3.15"
       # Installing the scanner is separate from running it: a finding is
       # advisory, but "the tool could not run" is silent non-coverage, so it
       # fails the job on scheduled runs (PRs stay advisory so a PyPI hiccup
