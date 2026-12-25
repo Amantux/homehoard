@@ -448,6 +448,8 @@ def _param_values(w):
         # A completeness gap: the hidden item lacks some of these facts, so each narrows the
         # list to a set that would include it.
         "missing": [f.lower() for f in COMPLETENESS_FIELDS],
+        # The hidden item expires soon, so this narrows the list to a set including it.
+        "expiring": ["true"],
     }
 
 
@@ -566,6 +568,7 @@ def _vault_world(c, app):
         binId=box["id"], labelIds=[label["id"], secret_label["id"]], serialNumber=MARK,
         modelNumber=MARK, manufacturer=MARK, purchaseFrom=MARK, purchasePrice="999.00",
         purchaseDate="2026-01-15", warrantyExpires=soon, warrantyDetails=MARK,
+        expiresOn=soon,  # every expiry surface (digest, HA, ?expiring=) must miss it
         barcode="5012345678900", quantity=1, minQuantity=50, parentId=parent["id"],
         fields=[{"name": f"{MARK} field", "type": "text", "textValue": f"{MARK} value"}])
     sid = secret["id"]

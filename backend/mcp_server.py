@@ -757,6 +757,14 @@ def warranties_expiring() -> list:
 
 
 @mcp.tool()
+def items_expiring() -> list:
+    """Items that have expired or expire within 30 days (food, medicine, any item
+    with an expiry date), soonest first, each with its date and whether it has
+    already expired."""
+    return _get("/ha/summary").get("expiringSoon", {}).get("items", [])
+
+
+@mcp.tool()
 def maintenance_due() -> list:
     """Scheduled maintenance that's due or overdue, per item."""
     return _get("/ha/summary").get("maintenance", {}).get("entries", [])
@@ -868,7 +876,7 @@ READ_TOOLS = frozenset({
     "where_is", "search_inventory", "get_item", "get_bin_contents",
     "get_location_contents", "list_checkouts", "suggest_placement",
     "inventory_statistics", "inventory_value", "warranties_expiring", "maintenance_due",
-    "whats_running_low",
+    "whats_running_low", "items_expiring",
     # Deliberately absent: merge_duplicate_items (deletes a row, even its preview
     # step mints a confirm token) and undo_merge (recreates one) are writes.
 })

@@ -232,6 +232,7 @@ def _apply(item: Item, data: dict):
         "purchaseDate": "purchase_date",
         "soldDate": "sold_date",
         "warrantyExpires": "warranty_expires",
+        "expiresOn": "expires_on",
     }.items():
         if key in data:
             setattr(item, attr, _parse_dt(data[key]))
@@ -340,6 +341,14 @@ def list_items():
         if clause is not None:
             q = q.filter(clause)
 
+    # ?expiring=true: the dashboard's "expired or expiring" row lands here —
+    # the same clause the digest and HA summary use, soonest first.
+    expiring = args.get("expiring", "false").lower() == "true"
+    if expiring:
+        from ..services.alerts import expiring_clause
+        from ..services.report_dates import today_local
+        q = q.filter(expiring_clause(today_local(current_group())))
+
     total = q.count()
 
     order_col = {
@@ -356,6 +365,8 @@ def list_items():
     # Item.id (unique) as a tie-breaker: order_col alone (e.g. non-unique name) makes
     # paginated OFFSET/LIMIT results non-deterministic — rows can repeat or vanish
     # across pages when sort keys collide.
+    if expiring and "orderBy" not in args:
+        order_col, descending = Item.expires_on, False
     q = q.order_by(order_col.desc() if descending else order_col.asc(), Item.id.asc())
     # Eager-load everything item_summary touches, so the list is a constant number of
     # queries instead of N+1 across attachments/holdings/labels/location/bin per row.

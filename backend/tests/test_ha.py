@@ -46,6 +46,26 @@ def test_summary_maintenance_overdue(auth_client):
     assert s["maintenance"]["entries"][0]["overdue"] is True
 
 
+def test_summary_lists_items_expiring_within_the_digest_window(auth_client):
+    """The dashboard's expiring-soon row reads the same helper the notifier
+    digest calls, so the two can never disagree about what is expiring."""
+    in_window = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    outside = (datetime.utcnow() + timedelta(days=45)).date().isoformat()
+    passed = (datetime.utcnow() - timedelta(days=2)).date().isoformat()
+    milk = _item(auth_client, "Milk", expiresOn=in_window)
+    _item(auth_client, "Ham", expiresOn=outside)
+    yogurt = _item(auth_client, "Yogurt", expiresOn=passed)
+
+    rows = auth_client.get("/api/v1/ha/summary").get_json()["expiringSoon"]
+
+    # The expired one stays listed (and leads), flagged; 45 days out does not.
+    assert rows["count"] == 2 and rows["expired"] == 1
+    assert rows["items"] == [
+        {"id": yogurt["id"], "name": "Yogurt", "expires": passed, "expired": True},
+        {"id": milk["id"], "name": "Milk", "expires": in_window, "expired": False},
+    ]
+
+
 def test_calendar_events(auth_client):
     item = auth_client.post("/api/v1/items", json={"name": "TV"}).get_json()
     exp = (datetime.utcnow() + timedelta(days=40)).isoformat()

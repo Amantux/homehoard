@@ -30,6 +30,7 @@ const allLabels = ref([])
 const pickedLabels = ref([])
 const minQuantity = ref(null)
 const targetQuantity = ref(null)
+const expiresOn = ref('') // ISO date from the date input; '' = no expiry
 const locationId = ref('')
 const binId = ref('')
 const code = ref('')
@@ -175,6 +176,7 @@ function resetPerItem() {
   trackConsumable.value = false
   minQuantity.value = null
   targetQuantity.value = null
+  expiresOn.value = ''
   pickedLabels.value = []
   suggestions.value = []
   parsedPlace.value = ''
@@ -197,6 +199,7 @@ async function submit(stay = false) {
         labelIds: pickedLabels.value,
         minQuantity: trackConsumable.value && minQuantity.value !== '' ? Number(minQuantity.value) : null,
         targetQuantity: trackConsumable.value && targetQuantity.value !== '' ? Number(targetQuantity.value) : null,
+        expiresOn: expiresOn.value || null,
         binId: binId.value || null,
         locationId: binId.value ? null : (locationId.value || null),
       })
@@ -294,18 +297,24 @@ async function submit(stay = false) {
         <input type="number" min="1" v-model.number="quantity" @keyup.enter="submit(true)" /></label>
 
       <!-- Consumable tracking inline: without this, every consumable cost an
-           open-the-item detour to set its threshold (measured: 3.2 req/item). -->
+           open-the-item detour to set its threshold (measured: 3.2 req/item).
+           The expiry date rides here for ANY item — it is not consumable-only,
+           it just shares the row so the two date/number fields sit together. -->
       <label v-if="kind === 'item'" class="row" style="gap:6px;align-items:center;font-size:0.9rem">
         <input type="checkbox" v-model="trackConsumable" />
         Track as consumable (restock reminder)
       </label>
-      <div v-if="kind === 'item' && trackConsumable" class="row wrap" style="gap:10px">
-        <label class="field" style="max-width:150px">
+      <div v-if="kind === 'item'" class="row wrap" style="gap:10px">
+        <label v-if="trackConsumable" class="field" style="max-width:150px">
           <span>Restock at (min)</span>
           <input type="number" min="0" v-model.number="minQuantity" /></label>
-        <label class="field" style="max-width:150px">
+        <label v-if="trackConsumable" class="field" style="max-width:150px">
           <span>Top up to (target)</span>
           <input type="number" min="0" v-model.number="targetQuantity" /></label>
+        <label class="field" style="max-width:170px"
+               title="When this item expires — it gets an “expires in Nd” badge and joins the expiring-soon digest.">
+          <span>Expires on</span>
+          <input type="date" v-model="expiresOn" /></label>
       </div>
 
       <!-- Labels ride the create; both create flows previously required the

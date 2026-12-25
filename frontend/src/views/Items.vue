@@ -3,7 +3,7 @@ import { ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
-import { money } from '../format'
+import { money, expiryBadge } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -27,6 +27,9 @@ const q = ref(route.query.q || '')
 // Data-completeness gap filter (?missing=<gap> from the Report's completeness
 // card): narrows the list to the items lacking that key fact.
 const missing = ref(route.query.missing || '')
+// ?expiring=true (the dashboard's "expired or expiring" row): only items that
+// have expired or expire within 30 days, soonest first.
+const expiring = ref(route.query.expiring === 'true')
 const locationFilter = ref('')
 const labelFilter = ref('')
 const orderBy = ref('name')
@@ -39,11 +42,16 @@ const pageSize = 24
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasFilters = computed(
-  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value),
+  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value
+    || expiring.value),
 )
 // The active completeness gap (?missing= from a Report link), if any — shown
 // next to the list so the filter is never implicit.
 const missingLabel = computed(() => COMPLETENESS_LABELS[missing.value] || missing.value)
+
+// "expired" / "expires in Nd" badge for a list row; null when there is no
+// expiry or it is more than 30 days out.
+const expiry = (i) => expiryBadge(i.expiresOn)
 
 // --- Bulk selection -------------------------------------------------------
 // Selection is scoped to the items currently loaded (this page). A filter
@@ -87,6 +95,7 @@ function setView(v) {
 function resetFilters() {
   q.value = ''
   missing.value = ''
+  expiring.value = false
   locationFilter.value = ''
   labelFilter.value = ''
   includeArchived.value = false
@@ -96,10 +105,12 @@ async function fetchItems() {
   const params = new URLSearchParams()
   if (q.value) params.set('q', q.value)
   if (missing.value) params.set('missing', missing.value)
+  if (expiring.value) params.set('expiring', 'true')
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
-  params.set('orderBy', orderBy.value)
+  // The expiring filter sorts soonest-first server-side unless a sort was picked.
+  if (!expiring.value || orderBy.value !== 'name') params.set('orderBy', orderBy.value)
   params.set('page', page.value)
   params.set('pageSize', pageSize)
   const res = await api.get('/items?' + params.toString())
@@ -295,7 +306,7 @@ async function deleteSelected() {
 }
 
 let timer
-watch([q, missing, locationFilter, labelFilter, orderBy, includeArchived], () => {
+watch([q, missing, expiring, locationFilter, labelFilter, orderBy, includeArchived], () => {
   clearSelection()
   page.value = 1
   clearTimeout(timer)
@@ -307,6 +318,7 @@ api.get('/me').then((me) => { isOwner.value = !!me.isOwner }).catch(() => {})
 watch(page, load)
 watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
 watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.value = v || '' } })
+watch(() => route.query.expiring, (v) => { expiring.value = v === 'true' })
 
 </script>
 
@@ -359,6 +371,7 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
     <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
             title="Forgot the passphrase? This deletes the hidden items."
             @click="resetVault">Reset vault</button>
+    <span v-if="expiring" class="chip" title="Showing items that have expired or expire within 30 days — clear to see all items">Expired or expiring</span>
     <span v-if="missing" class="chip" :title="`Showing items missing this key fact — clear to see all items`">{{ missingLabel }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
   </div>
@@ -410,6 +423,9 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
                  :aria-label="'Select ' + i.name" @change="toggle(i.id)" />
         </label>
         <ItemCard :item="i" />
+        <div v-if="expiry(i)" class="grid-expiry">
+          <span class="badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
+        </div>
       </div>
     </div>
 
@@ -435,6 +451,7 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
             </td>
             <td>
               <router-link :to="'/items/' + i.id" @click.stop><strong>{{ i.name }}</strong></router-link>
+              <span v-if="expiry(i)" class="badge" :class="expiry(i).tone" style="margin-left:6px;white-space:nowrap">{{ expiry(i).text }}</span>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the
@@ -478,3 +495,9 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
     </EmptyState>
   </div>
 </template>
+
+<style scoped>
+/* The expiry badge rides under the grid card, clear of the select checkbox
+   and the card's own link layer. */
+.grid-expiry { margin-top: 6px; }
+</style>
