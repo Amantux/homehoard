@@ -110,3 +110,32 @@ def test_ci_python_installs_are_pinned():
     assert "--upgrade pip" not in wf
     assert not re.search(r"pip install (pytest|pyyaml)\b(?!==)", wf)
     assert "pip install pyyaml\n" not in wf
+
+
+def _job(wf: str, name: str) -> str:
+    start = wf.index(f"\n  {name}:\n")
+    nxt = re.search(r"\n  [a-z][a-z-]*:\n", wf[start + 1:])
+    return wf[start: start + 1 + nxt.start()] if nxt else wf[start:]
+
+
+def test_release_publishing_is_behind_the_release_environment():
+    # HH-03
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    for job in ("docker-build", "merge-manifest", "release"):
+        assert re.search(r"\n    environment: release\n", _job(wf, job)), job
+
+
+def test_bump_version_waits_for_the_config_job():
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    needs = re.search(r"needs: \[([^\]]*)\]", _job(wf, "bump-version")).group(1)
+    assert "config" in [n.strip() for n in needs.split(",")]
+    assert "\n  config:\n" in wf
+
+
+def test_branch_protection_check_is_scheduled_read_only_and_fails_when_unprotected():
+    wf = (ROOT / ".github/workflows/branch-protection-check.yml").read_text()
+    assert "schedule:" in wf
+    assert re.search(r"permissions:\n  contents: read\n", wf)
+    assert "write" not in wf.split("jobs:")[0]
+    assert "required_status_checks" in wf and "sys.exit(1)" in wf
+    assert "-X" not in wf and "--method" not in wf  # never mutates settings

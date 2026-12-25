@@ -625,7 +625,7 @@ jobs:
     if: >
       github.event_name == 'push' &&
       !startsWith(github.event.head_commit.message, 'chore: bump version')
-    needs: [backend-tests, frontend-build, validate-addon, lint, smoke, integration-tests, postgres-schema]
+    needs: [backend-tests, config, frontend-build, validate-addon, lint, smoke, integration-tests, postgres-schema]
     outputs:
       new_version: ${{ steps.bump.outputs.new_version }}
       bump_sha: ${{ steps.commit.outputs.sha }}
@@ -690,6 +690,9 @@ jobs:
   # and got cancelled. ubuntu-24.04-arm is a free native arm64 runner for public
   # repos, so both arches build in minutes.
   docker-build:
+    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
+    # or a wait timer to the 'release' environment (see docs/release-gate.md).
+    environment: release
     permissions:
       contents: read
       packages: write   # pushes per-arch images to GHCR
@@ -735,6 +738,9 @@ jobs:
           cache-to: type=gha,mode=max,scope=build-${{ matrix.arch }}
 
   merge-manifest:
+    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
+    # or a wait timer to the 'release' environment (see docs/release-gate.md).
+    environment: release
     permissions:
       contents: read
       packages: write       # pushes the multi-arch manifest to GHCR
@@ -786,6 +792,9 @@ jobs:
   # only runs once the image is published, so a release always has a matching
   # ghcr image + integration source.
   release:
+    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
+    # or a wait timer to the 'release' environment (see docs/release-gate.md).
+    environment: release
     permissions:
       contents: write   # creates the GitHub release
     name: GitHub release (HACS)
