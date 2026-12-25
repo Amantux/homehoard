@@ -636,11 +636,16 @@ def migrate_postgres():
         return jsonify({"error": str(e)}), 409
     except DbCopyError as e:
         return jsonify({"error": str(e)}), 400
-    except Exception as e:  # noqa: BLE001 — surface connection/other failures to the user
-        # Sanitize: a psycopg connection error echoes the DSN back, which carries
-        # the target Postgres PASSWORD. Redact before it reaches the response.
+    except Exception as e:  # noqa: BLE001 — never hand driver text to the client
+        # A connection error names the host and port it tried (an internal port probe
+        # for anyone who can call this) and echoes the DSN. Log it redacted, answer fixed.
+        from ..logging_setup import request_id_var
         from ..services.ai.base import safe_upstream_detail
-        return jsonify({"error": f"Migration failed: {safe_upstream_detail(e)}"}), 400
+        current_app.logger.warning("migrate/postgres failed: %s", safe_upstream_detail(e))
+        return jsonify({"error": "Migration failed: could not connect to or write to the "
+                                 "target database. Check the URL and credentials; details "
+                                 "are in the HomeHoard log.",
+                        "requestId": request_id_var.get()}), 400
     report["next"] = ("Data copied. Set HBOX_DATABASE_URL to this Postgres URL and "
                       "restart HomeHoard to run on it.")
     return jsonify(report)
