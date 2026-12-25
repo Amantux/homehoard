@@ -144,7 +144,7 @@ manual configuration needed.
 [![Start setting up HomeHoard integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=homehoard)
 
 The add-on opens from the sidebar (Ingress, no separate login), stores data in
-`/share/homehoard`, and builds for **aarch64** (Raspberry Pi 5) and amd64.
+the add-on's private `/data` volume, and builds for **aarch64** (Raspberry Pi 5) and amd64.
 
 #### Connecting a **standalone** HomeHoard (auth enabled)
 

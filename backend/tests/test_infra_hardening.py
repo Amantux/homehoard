@@ -139,3 +139,13 @@ def test_branch_protection_check_is_scheduled_read_only_and_fails_when_unprotect
     assert "write" not in wf.split("jobs:")[0]
     assert "required_status_checks" in wf and "sys.exit(1)" in wf
     assert "-X" not in wf and "--method" not in wf  # never mutates settings
+
+
+def test_addon_does_not_map_share_and_documents_manager_role():
+    # HH-21: nothing uses /share, so the add-on must not request it.
+    import yaml
+
+    cfg = yaml.safe_load((ROOT / "homehoard/config.yaml").read_text())
+    assert "map" not in cfg
+    assert cfg["hassio_role"] == "manager"  # still required by use_shared_postgres
+    assert "python:3.11" not in (ROOT / "homehoard/apparmor.txt").read_text()

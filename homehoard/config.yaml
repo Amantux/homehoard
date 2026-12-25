@@ -51,10 +51,12 @@ ports:
   7766/tcp: null
 ports_description:
   7766/tcp: HomeHoard MCP (SSE) — set mcp_expose_external + mint an MCP key before mapping
-map:
-  - share:rw
-# hassio_api + the manager role let the app read the Supervisor add-on list and
-# discovery messages, so it can find the Shared PostgreSQL add-on to auto-provision.
+# No `map:` on purpose: the app keeps everything under /data and never reads or
+# writes /share, so the add-on does not request read-write access to it.
+# hassio_api + the manager role are needed ONLY by the optional use_shared_postgres
+# feature, which lists sibling add-ons to find the Shared PostgreSQL add-on (the
+# default role can read only /addons/self). With use_shared_postgres off (the
+# default) the app never lists add-ons, but the add-on still holds the role.
 hassio_api: true
 hassio_role: manager
 options:
