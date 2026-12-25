@@ -30,7 +30,7 @@ calculates warranty and maintenance data on each request.
 ## Data flows
 
 - **Read/write inventory:** browser → gunicorn → SQLAlchemy → SQLite (parameterized).
-- **Attachments:** upload → a UUID file name in `/data/attachments`. A download needs a
+- **Attachments:** upload → `/data/attachments`, with a UUID in front of the file name. A download needs a
   sign-in and works only for the same household.
 - **HA sensors/calendar:** HA integration polls `/ha/summary` + `/ha/calendar`.
 - **HA voice/chat:** HA MCP Client → `:7766/sse` → MCP tools → local `/api/v1`.
