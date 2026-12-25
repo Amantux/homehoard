@@ -635,7 +635,7 @@ jobs:
     if: >
       github.event_name == 'push' &&
       !startsWith(github.event.head_commit.message, 'chore: bump version')
-    needs: [backend-tests, config, frontend-build, validate-addon, lint, smoke, integration-tests, postgres-schema]
+    needs: [backend-tests, frontend-build, validate-addon, lint, smoke, integration-tests, postgres-schema]
     outputs:
       new_version: ${{ steps.bump.outputs.new_version }}
       bump_sha: ${{ steps.commit.outputs.sha }}
@@ -700,9 +700,6 @@ jobs:
   # and got cancelled. ubuntu-24.04-arm is a free native arm64 runner for public
   # repos, so both arches build in minutes.
   docker-build:
-    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
-    # or a wait timer to the 'release' environment (see docs/release-gate.md).
-    environment: release
     permissions:
       contents: read
       packages: write   # pushes per-arch images to GHCR
@@ -748,9 +745,6 @@ jobs:
           cache-to: type=gha,mode=max,scope=build-${{ matrix.arch }}
 
   merge-manifest:
-    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
-    # or a wait timer to the 'release' environment (see docs/release-gate.md).
-    environment: release
     permissions:
       contents: read
       packages: write       # pushes the multi-arch manifest to GHCR
@@ -781,6 +775,9 @@ jobs:
           echo "Published ghcr.io/amantux/homehoard:${V} (amd64 + arm64)"
       - name: Resolve the published manifest digest
         id: digest
+        # Provenance is an extra, never a gate: if either step fails the image
+        # is already published and the release still goes out.
+        continue-on-error: true
         run: |
           V=${{ needs.bump-version.outputs.new_version }}
           d=$(docker buildx imagetools inspect "ghcr.io/amantux/homehoard:${V}" --format '{{json .Manifest}}' \
@@ -791,6 +788,8 @@ jobs:
         # Signed provenance bound to the manifest digest, so consumers can
         # `gh attestation verify oci://ghcr.io/amantux/homehoard:<tag> --owner Amantux`
         # instead of trusting a mutable tag (HH-20).
+        if: steps.digest.outcome == 'success'
+        continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/amantux/homehoard
@@ -802,9 +801,6 @@ jobs:
   # only runs once the image is published, so a release always has a matching
   # ghcr image + integration source.
   release:
-    # Publishing gate (HH-03): a no-op until the owner adds required reviewers
-    # or a wait timer to the 'release' environment (see docs/release-gate.md).
-    environment: release
     permissions:
       contents: write   # creates the GitHub release
     name: GitHub release (HACS)

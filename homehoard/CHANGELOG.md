@@ -90,8 +90,7 @@ those are marked **Changed**.
 **Maintenance**
 
 - The image installs hash-locked Python dependencies and releases carry build
-  provenance. CI scanners are pinned and no longer skip silently. Publishing a
-  release can be gated behind an owner approval (`docs/release-gate.md`).
+  provenance. CI scanners are pinned and no longer skip silently.
 
 ## 1.1.64
 

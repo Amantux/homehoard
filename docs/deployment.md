@@ -15,10 +15,6 @@ On every push to `main` (gating jobs must pass before release):
 6. **bump-version** → **docker-build (amd64+arm64)** → **merge-manifest** →
    **release** (GitHub release for HACS; image `ghcr.io/amantux/homehoard:<ver>`).
 
-Publishing (`docker-build`, `merge-manifest`, `release`) runs in the `release`
-GitHub environment, which can require an owner approval; see
-[release-gate.md](release-gate.md).
-
 **Blocking vs advisory:** jobs 1–5 block the release. The separate
 `security-scan` workflow (CodeQL, pip-audit, npm audit, Trivy, gitleaks, SBOM) is
 **advisory** — results go to the Security tab; it never blocks a release, so an
