@@ -1138,6 +1138,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     DELETE,PUT      /items/<item_id>/attachments/<attachment_id>
     POST            /items/<item_id>/checkin
     PATCH,POST      /items/<item_id>/checkout
+    DELETE,POST     /items/<item_id>/checkout/snooze
     POST            /items/<item_id>/describe
     POST            /items/<item_id>/holdings
     POST            /items/<item_id>/maintenance
