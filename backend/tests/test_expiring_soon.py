@@ -366,3 +366,22 @@ def test_the_digests_restock_rows_flag_expiry_against_the_digests_own_day(auth_c
     assert low["AA batteries"]["isExpiringSoon"] is False
     assert low["Milk"]["isExpiringSoon"] is True
     assert {r["name"] for r in digest["expiringSoon"]} == {"Milk"}
+
+
+def test_an_empty_restock_row_carries_no_expiry_flag(auth_client, app):
+    """Only stock that is there can go off: the digest leaves an item with
+    nothing left out of its expiring set, so its restock row (on hand 0, the
+    most urgent buy) must not wear an "expired" badge for stock it no longer
+    has. The date still travels, for the record."""
+    gid = _gid(app)
+    with app.app_context():
+        item = Item(name="Milk", group_id=gid, quantity=0, min_quantity=2,
+                    expires_on=_midnight(TODAY - timedelta(days=3)))
+        db.session.add(item)
+        db.session.commit()
+        state = restock_state(item, now=NOW)
+        digest = alert_digest(gid, now=NOW)
+
+    assert state["isExpiringSoon"] is False
+    assert state["expiresOn"] == (TODAY - timedelta(days=3)).isoformat()
+    assert digest["counts"]["expiringSoon"] == 0

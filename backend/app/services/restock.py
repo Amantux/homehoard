@@ -38,9 +38,12 @@ def restock_state(item, now=None) -> dict | None:
     need = round(max(goal - on_hand, 1), 4)
     # The digest's own rule and window (report_dates.expiry_state against the
     # household's local today, the stored day never shifted): already expired
-    # counts too — the digest lists it, so the row must flag it.
+    # counts too — the digest lists it, so the row must flag it. And only stock
+    # that is there can go off: an empty row (on hand 0) is not flagged, exactly
+    # as alerts.expiring_clause leaves it out of the digest.
     expires_on = item.expires_on
     today = today_local(item.group_id, now=now)
+    has_stock = item.quantity is None or item.quantity > 0
     # Sold or archived: the household no longer keeps it, so nothing is low.
     is_low = on_hand <= threshold and not item.archived and item.sold_date is None
     state = {
@@ -52,7 +55,7 @@ def restock_state(item, now=None) -> dict | None:
         "suggestedQuantity": num(need),
         "isLow": is_low,
         "expiresOn": expires_on.date().isoformat() if expires_on else None,
-        "isExpiringSoon": expiry_state(
+        "isExpiringSoon": has_stock and expiry_state(
             expires_on, EXPIRING_SOON_DAYS, today) is not None,
         # Reported even while the snooze is live: the purchase route validates
         # against this state, and a snoozed row the user buys from must still
