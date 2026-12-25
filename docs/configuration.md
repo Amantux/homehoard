@@ -59,7 +59,7 @@ docker compose run --rm app python3 -m app.config_check
 | `HBOX_SECRET_KEY` | string | `_(empty)_` | **yes** | — | JWT signing key. Blank = generated once and persisted in DATA_DIR. Deliberately has no add-on option: it must never be minted per boot, which would log every user out and void every API token. Supports `HBOX_SECRET_KEY_FILE`. |
 | `HBOX_JWT_HOURS` | enum/int | `72` | no | — | How long an issued token stays valid, in hours. |
 | `HBOX_DISABLE_AUTH` | boolean | `false` | no | `disable_auth` | Bind every request to a single local user. ONLY safe behind an authenticating proxy such as Home Assistant ingress. |
-| `HBOX_ALLOW_REGISTRATION` | boolean | `true` | no | `allow_registration` | Allow anyone who can reach the app to create an account. |
+| `HBOX_ALLOW_REGISTRATION` | boolean | `true` | no | `allow_registration` | Allow anyone who can reach the app to create an account. Left at the default, registration closes by itself once the first account exists (invitations keep working); set it to true explicitly to keep it open. |
 | `HBOX_MIN_PASSWORD_LENGTH` | enum/int | `8` | no | — | Minimum password length enforced on register / change-password. |
 
 ### Network & proxy

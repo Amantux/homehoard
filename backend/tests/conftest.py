@@ -15,6 +15,9 @@ def app(tmp_path):
         RATELIMIT_ENABLED = False
         PROXY_HOPS = 0
         WORKER_ENABLED = False  # tests drive job functions directly, no poller thread
+        # Set explicitly, so registration stays open past the first account (left
+        # at the default it closes itself: see test_registration_lifecycle.py).
+        ALLOW_REGISTRATION = True
 
     app = create_app(TestConfig)
     yield app

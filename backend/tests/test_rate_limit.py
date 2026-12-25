@@ -22,6 +22,7 @@ def limited_client(tmp_path):
         RATELIMIT_STORAGE_URI = "memory://"
         PROXY_HOPS = 0
         WORKER_ENABLED = False
+        ALLOW_REGISTRATION = True  # explicit: several households register below
 
     app = create_app(RateLimitedConfig)
     yield app.test_client()

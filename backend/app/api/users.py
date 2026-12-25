@@ -74,27 +74,60 @@ def _password_ok(password: str):
     return True, None
 
 
+# Where an operator's own choice comes from (settings registry provenance), as
+# opposed to the declared default or the add-on's built-in default.
+_EXPLICIT_SOURCES = frozenset({"env", "file", "ha_option", "override"})
+
+
+def _registration_open(with_invitation: bool) -> bool:
+    """Self-registration is open when ALLOW_REGISTRATION is on and either the
+    operator set it explicitly, or no real account exists yet (the first one
+    sets the install up). An invitation is the owner's say-so, so it works even
+    once registration has closed itself — not when the operator turned it off."""
+    if not current_app.config["ALLOW_REGISTRATION"]:
+        return False
+    settings = current_app.config.get("SETTINGS")
+    source = settings.sources.get("ALLOW_REGISTRATION") if settings else None
+    if source in _EXPLICIT_SOURCES or with_invitation:
+        return True
+    # Synthetic accounts (the shared local user the integration token is bound
+    # to, HA ingress users) exist from the first boot and don't count.
+    real = (db.session.query(User.id)
+            .filter(User.ha_user_id.is_(None), User.email != DEFAULT_EMAIL)
+            .first())
+    return real is None
+
+
+# The same answer whether or not the email was already registered, so register
+# can't be used to find out who has an account here.
+_REGISTERED = {"message": "registered: sign in to continue"}
+
+
 @bp.post("/users/register")
 @limiter.limit("5 per minute")
 def register():
-    if not current_app.config["ALLOW_REGISTRATION"]:
+    data = json_body()
+    token = data.get("token")
+    if not _registration_open(bool(token)):
         return jsonify({"error": "registration disabled"}), 403
 
-    data = json_body()
     email = clean_email(data.get("email"))
     name = clean_name(data.get("name"))
     password = data.get("password") or ""
     ok, err = _password_ok(password)
     if not ok:
         return err
-    if db.session.query(User).filter_by(email=email).first():
-        return jsonify({"error": "email already registered"}), 409
 
-    token = data.get("token")
+    invitation = None
     if token:
         invitation = _valid_invitation(token)
         if invitation is None:
             return jsonify({"error": "invalid or expired invitation token"}), 422
+    if db.session.query(User).filter_by(email=email).first():
+        hash_password(password)  # spend what a real registration spends
+        return jsonify(_REGISTERED), 201
+
+    if invitation is not None:
         # Consume a use atomically: only one concurrent registration can win the
         # last use (UPDATE ... WHERE uses > 0 → 0 rows means we lost the race).
         consumed = (
@@ -123,7 +156,7 @@ def register():
     )
     db.session.add(user)
     db.session.commit()
-    return jsonify(user_out(user)), 201
+    return jsonify(_REGISTERED), 201
 
 
 @bp.post("/users/login")
