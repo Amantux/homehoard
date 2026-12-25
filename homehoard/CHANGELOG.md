@@ -9,6 +9,16 @@
   alert notification carries the same per-record links, plus a low-stock list
   with a link per item.
 
+## 1.1.64
+
+- Maintenance release.
+
+## 1.1.63
+
+- Maintenance: the Home Assistant integration tests pin `habluetooth`, whose
+  version 10 stopped every one of them before it started. Nothing in the app
+  changes.
+
 ## 1.1.62
 
 - Maintenance release.
@@ -222,6 +232,12 @@
   could start or end its warning a day early or late. Both now follow one
   local-day rule: a warranty turns "expiring" and then "expired" on the day
   you actually see it, and the Report page and the digest always agree.
+- **Screen readers now hear the status, and every status has words.** Colored
+  chips, dots and badges on the dashboard, the inventory report and the Home
+  Assistant card always sit beside a visible plain-language label, and each of
+  those surfaces carries a polite live region that announces its summary as soon
+  as it loads — the Home Assistant card now speaks its online/offline status too.
+  Color stays the secondary signal.
 - **Choose your label size when printing QR labels, and get that size.**
   **Tools → QR label sheet** now offers three layouts: address labels 3 across
   (63.5×38.1 mm), small labels 4 across (50.8×25.4 mm) and large labels 2
