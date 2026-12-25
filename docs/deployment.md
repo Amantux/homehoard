@@ -51,17 +51,23 @@ than the image's 3.14. Moving to `requirements.in` + a compiled `requirements.tx
 would touch the Dockerfile, CI, the audit and relock script and still resolve on
 the wrong interpreter, so the workflow route was chosen. (Source-read, not trialled.)
 
-**Caveat: CI does not re-run on the lock commit by default.** Events caused by the
-built-in `GITHUB_TOKEN` do not start workflows, so the PR's checks stay on the
-pre-lock commit. Either
-- add a fine-grained token with `Contents: write` on this repo only as a
-  **Dependabot** secret named `RELOCK_PUSH_TOKEN` (Settings, Secrets, Dependabot);
-  the push is then made as that user and CI re-runs; or
-- push any commit / close-and-reopen from a user account, or comment
-  `@dependabot recreate` (which also re-triggers the relock).
+**Caveat: without `RELOCK_PUSH_TOKEN` the lock commit has no CI.** Events caused by
+the built-in `GITHUB_TOKEN` do not start workflows, so the new head commit has no
+checks at all, and `main` has no required status checks, so such a PR can be
+merged untested. Before merging a relocked PR either
+- add a fine-grained token with `Contents: write` on this repo only as a secret
+  named `RELOCK_PUSH_TOKEN`; create it under **both** Actions and Dependabot
+  secrets (GitHub's docs are ambiguous about which store a `pull_request_target`
+  run on a Dependabot PR reads; the placement is unverified). The push is then
+  made as that user and CI re-runs; or
+- close and reopen the PR from a user account so CI runs on the head commit.
+
+`@dependabot recreate` does not help without the token: it makes a new Dependabot
+commit that is red (stale lock), and the relock again pushes with `GITHUB_TOKEN`,
+which starts no CI.
 
 If the branch was edited by a human, Dependabot stops rebasing it; use
-`@dependabot recreate`. The merge to `main` still runs the full gate
+`@dependabot recreate` (with the token, so CI runs). The merge to `main` still runs the full gate
 regardless, and the main-branch release pipeline is unchanged.
 
 ## Configuration model

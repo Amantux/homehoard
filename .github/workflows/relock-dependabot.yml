@@ -94,7 +94,7 @@ jobs:
 
       - name: Commit the lock onto the Dependabot branch and push
         env:
-          # RELOCK_PUSH_TOKEN (a Dependabot secret) is optional. A push made with
+          # RELOCK_PUSH_TOKEN (create under both Actions and Dependabot secrets) is optional. A push made with
           # GITHUB_TOKEN does not start new workflow runs, so without it the CI
           # checks do not re-run on the lock commit (docs/deployment.md).
           PUSH_TOKEN: ${{ secrets.RELOCK_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
