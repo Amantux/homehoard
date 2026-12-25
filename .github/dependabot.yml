@@ -1,6 +1,9 @@
 version: 2
 updates:
-  # Python backend
+  # Python backend. This bumps backend/requirements.txt (the human-edited
+  # input). The image installs backend/requirements.lock (hash-locked), so after
+  # merging/rebasing a bump run `sh tools/relock.sh` and commit the lock; the
+  # backend test test_lock_matches_requirements_txt... fails until you do.
   - package-ecosystem: "pip"
     directory: "/backend"
     schedule:

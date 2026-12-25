@@ -49,3 +49,64 @@ def test_scheduled_runs_fail_when_a_scanner_could_not_run():
     # Each downloader branches on the schedule event and exits non-zero.
     assert wf.count('"$GITHUB_EVENT_NAME" = "schedule"') >= 2
     assert "continue-on-error: ${{ github.event_name != 'schedule' }}" in wf
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _lock_entries() -> dict[str, tuple[str, int]]:
+    """{normalised name: (version, number of hashes)} from requirements.lock."""
+    out: dict[str, tuple[str, int]] = {}
+    text = (ROOT / "backend/requirements.lock").read_text()
+    for block in re.split(r"\n(?=[A-Za-z0-9][A-Za-z0-9._-]*==)", text):
+        m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)", block)
+        if m:
+            out[_norm(m.group(1))] = (m.group(2), len(re.findall(r"--hash=sha256:[0-9a-f]{64}", block)))
+    return out
+
+
+def test_image_installs_only_hash_locked_requirements():
+    # HH-20
+    df = _dockerfile()
+    assert "pip install --no-cache-dir --require-hashes -r backend/requirements.lock" in df
+    assert "-r backend/requirements.txt" not in df
+
+
+def test_lock_matches_requirements_txt_and_every_entry_has_hashes():
+    # A Dependabot bump of requirements.txt must be followed by `sh tools/relock.sh`;
+    # this fails until it is, so the image never silently keeps the old pin.
+    lock = _lock_entries()
+    assert len(lock) > 40
+    for name, (_ver, n) in lock.items():
+        assert n >= 1, f"{name} has no hashes"
+    for line in (ROOT / "backend/requirements.txt").read_text().splitlines():
+        m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^\s#]+)", line)
+        if m:
+            assert lock.get(_norm(m.group(1)), (None,))[0] == m.group(3), (
+                f"requirements.lock is stale for {m.group(1)}; run: sh tools/relock.sh"
+            )
+
+
+def test_binary_packages_carry_hashes_for_both_architectures():
+    # Wheels for amd64 and aarch64 are separate files with separate hashes; a
+    # lock resolved for one arch only would break the other's image build.
+    lock = _lock_entries()
+    for pkg in ("psycopg-binary", "bcrypt", "pillow", "pydantic-core"):
+        assert lock[pkg][1] >= 4, (pkg, lock[pkg])
+
+
+def test_provenance_attestation_is_pinned_and_least_privilege():
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert re.search(r"actions/attest-build-provenance@[0-9a-f]{40} # v\d", wf)
+    job = wf[wf.index("  merge-manifest:"):wf.index("  release:")]
+    assert "id-token: write" in job and "attestations: write" in job
+    head = wf[:wf.index("\njobs:")]
+    assert "id-token" not in head and "attestations" not in head  # never workflow-wide
+
+
+def test_ci_python_installs_are_pinned():
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "--upgrade pip" not in wf
+    assert not re.search(r"pip install (pytest|pyyaml)\b(?!==)", wf)
+    assert "pip install pyyaml\n" not in wf
