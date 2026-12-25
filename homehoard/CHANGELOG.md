@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.68
+
+- Maintenance release.
+
 ## 1.1.67
 
 **Fixed**
