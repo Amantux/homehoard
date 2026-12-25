@@ -10,9 +10,13 @@ never touches them.
 Scopes, each mirroring an in-memory bucket in api/users.py:
 
 * ``login:acct:`` the client address + the email tried. 10 failures, then a
-  lockout of 1 minute doubling to an hour. Keyed with the address, like the
+  1-minute pause, never a growing lockout. Keyed with the address, like the
   in-memory bucket, so a stranger can't lock the owner out of their own account
-  from somewhere else. A correct sign-in clears it.
+  from somewhere else. But the server can see one address for everyone (a
+  reverse proxy with PROXY_HOPS unset, a shared NAT): a lockout that grew, or
+  that one guess after its expiry renewed, would let anyone there keep the owner
+  out with a request every few minutes, past restarts. A pause takes 10 fresh
+  failures a minute, the old in-memory cost. A correct sign-in clears it.
 * ``login:addr:`` the client address alone: 40 failures, then a 1-minute pause.
   Caps spraying one password across many emails.
 * ``login:peer:`` the TCP peer, only with PROXY_HOPS>0 (where the client address
@@ -20,8 +24,9 @@ Scopes, each mirroring an in-memory bucket in api/users.py:
   1-minute pause. Through a real proxy that peer is everyone, hence a pause and
   never a growing lockout, or one attacker could keep the whole house out.
 * ``login:reauth:`` one user: wrong current passwords on change-password and on
-  an email change. Same policy as an account. A session can mint another
-  session, so the budget is the person's.
+  an email change. 10 failures, then a lockout of 1 minute doubling to an hour.
+  A session can mint another session, so the budget is the person's; only their
+  own sessions can trip it, so it may grow.
 
 None of the address scopes is cleared by a correct sign-in, or an attacker with
 one real account could reset them at will.
@@ -53,7 +58,8 @@ from .vault_attempts import Policy, _now, bump, clear, is_locked
 _LOGGER = logging.getLogger("homehoard.auth")
 
 _PAUSE = timedelta(minutes=1)
-ACCOUNT = Policy(10, max_lock=timedelta(hours=1), forget_after=timedelta(days=1))
+ACCOUNT = Policy(10, max_lock=_PAUSE, first_lock=_PAUSE, forget_after=_PAUSE)
+REAUTH = Policy(10, max_lock=timedelta(hours=1), forget_after=timedelta(days=1))
 ADDRESS = Policy(40, max_lock=_PAUSE, first_lock=_PAUSE, forget_after=_PAUSE)
 PEER = Policy(60, max_lock=_PAUSE, first_lock=_PAUSE, forget_after=_PAUSE)
 
@@ -139,7 +145,7 @@ def reauth_locked(user_id) -> bool:
 
 
 def reauth_failed(user_id) -> None:
-    _write(lambda: bump(_reauth_key(user_id), ACCOUNT, _now()))
+    _write(lambda: bump(_reauth_key(user_id), REAUTH, _now()))
 
 
 def reauth_succeeded(user_id) -> None:

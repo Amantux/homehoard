@@ -93,6 +93,29 @@ def test_a_stranger_cannot_lock_the_owner_out_from_elsewhere(client):
     assert _login(client, addr="10.0.0.5", password="password").status_code == 200
 
 
+def _shift_clock(monkeypatch, by):
+    from app.services import vault_attempts
+
+    later = vault_attempts._now() + by
+    monkeypatch.setattr(vault_attempts, "_now", lambda: later)
+    monkeypatch.setattr(login_attempts, "_now", lambda: later)
+
+
+def test_one_address_for_everyone_only_pauses_the_owner(client, monkeypatch):
+    """Behind a proxy with PROXY_HOPS unset (or a shared NAT) the attacker and the
+    owner are one address. Ten wrong passwords may pause the owner's sign-in, but
+    one more guess after the pause must not lock them out again: that would keep
+    them out with a request every few minutes, past restarts."""
+    for _ in range(login_attempts.ACCOUNT.threshold):
+        assert _login(client).status_code == 401
+    assert _login(client, password="password").status_code == 429
+    limiter.reset()
+    _shift_clock(monkeypatch, login_attempts.ACCOUNT.max_lock + timedelta(seconds=1))
+    assert _login(client).status_code == 401  # the attacker's next guess
+    limiter.reset()
+    assert _login(client, password="password").status_code == 200
+
+
 def test_spraying_from_one_address_is_capped_after_a_restart(client, monkeypatch):
     monkeypatch.setattr(login_attempts, "ADDRESS", Policy(
         4, max_lock=timedelta(minutes=1), first_lock=timedelta(minutes=1),
@@ -155,7 +178,7 @@ def test_change_password_guesses_survive_a_restart(client):
                           json={"current": current, "new": "new-password-1"},
                           headers={"Authorization": tok}).status_code
 
-    for _ in range(login_attempts.ACCOUNT.threshold):
+    for _ in range(login_attempts.REAUTH.threshold):
         assert guess("wrong") == 400
     limiter.reset()
     assert guess("password") == 429
@@ -163,7 +186,7 @@ def test_change_password_guesses_survive_a_restart(client):
 
 def test_email_change_guesses_share_the_same_budget(client):
     tok = _login(client, password="password").get_json()["token"]
-    for _ in range(login_attempts.ACCOUNT.threshold):
+    for _ in range(login_attempts.REAUTH.threshold):
         r = client.put("/api/v1/users/self",
                        json={"email": "n@o.com", "currentPassword": "wrong"},
                        headers={"Authorization": tok})
