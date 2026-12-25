@@ -328,8 +328,8 @@ def inventory_payload(db, group_id) -> dict:
 def digest_payload(db, group_id) -> dict:
     """The attention digest report: what needs attention right now, for one group.
 
-    The digest itself — overdue lends, warranties expiring soon, overdue
-    maintenance, consumables running low — is owned by
+    The digest itself — overdue lends, warranties expiring soon, items expired
+    or expiring, overdue maintenance, consumables running low — is owned by
     :func:`app.services.alerts.alert_digest` and already consumed by the notifier
     dispatch and the HA summary sensor, so this report cannot disagree with them.
     The builder adds the report envelope (``generatedAt`` / ``currency``) and
@@ -345,6 +345,9 @@ def digest_payload(db, group_id) -> dict:
         "counts": digest["counts"],
         "overdueCheckouts": digest["overdueCheckouts"],
         "warrantyExpiringSoon": digest["warrantyExpiringSoon"],
+        # counts already carried expiringSoon; its rows (with their reasons)
+        # ride along so the report's sections and counts agree.
+        "expiringSoon": digest["expiringSoon"],
         "maintenanceOverdue": digest["maintenanceOverdue"],
         "text": digest["text"],
     }

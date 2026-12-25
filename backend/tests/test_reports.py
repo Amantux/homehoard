@@ -444,6 +444,21 @@ def test_attention_digest_report_reuses_alert_logic(auth_client, app, gid):
     assert {e["name"] for e in r["warrantyExpiringSoon"]} == {"Drill"}
 
 
+def test_attention_digest_report_carries_the_expiring_rows_its_counts_name(auth_client, app, gid):
+    """counts.expiringSoon came through from the digest; its rows must too, or
+    the report says "1" with nothing to show for it."""
+    with app.app_context():
+        db.session.add(Item(name="Milk", group_id=gid,
+                            expires_on=utcnow().replace(tzinfo=None) + timedelta(days=3)))
+        db.session.commit()
+
+    r = auth_client.get("/api/v1/reports/attention").get_json()
+
+    assert r["counts"]["expiringSoon"] == 1
+    (row,) = r["expiringSoon"]
+    assert row["name"] == "Milk" and row["reason"]["rule"] == "item_expiring_soon"
+
+
 def test_completeness_report_flags_missing_facts(auth_client, app, gid):
     with app.app_context():
         db.session.add(Item(name="Drill", group_id=gid, quantity=1))
