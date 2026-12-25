@@ -1,14 +1,16 @@
 import logging
 from datetime import datetime, timezone
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from ..timeutil import as_utc, utcnow
 from ..auth import (
+    DEFAULT_EMAIL,
     create_token,
     current_user,
     hash_password,
     login_required,
+    max_session_age,
     no_api_key,
     verify_password,
 )
@@ -155,7 +157,19 @@ def login():
 @login_required
 @no_api_key  # or a read-only key trades itself for a session that can do anything
 def refresh():
-    token = create_token(current_user())
+    # A refreshed token keeps the original sign-in time, so renewing can't keep a
+    # (possibly stolen) session alive forever. No JWT (ingress / open mode) means
+    # this request is a fresh sign-in.
+    payload = g.get("jwt_payload") or {}
+    original = payload.get("oiat", payload.get("iat"))
+    if isinstance(original, (int, float)):
+        original = int(original)
+        started = datetime.fromtimestamp(original, timezone.utc)
+        if utcnow() >= started + max_session_age():
+            return jsonify({"error": "this sign-in is too old to renew: sign in again"}), 401
+    else:
+        original = None
+    token = create_token(current_user(), original_issue=original)
     return jsonify({"token": f"Bearer {token}", "expiresAt": None})
 
 
@@ -168,8 +182,12 @@ def logout():
     from ..backup_guard import BackupInProgress
     from ..services import vault
     try:
-        vault.lock_all_for_user(current_user().id)
+        # Signing out ends every session of this user, a stolen copy of this
+        # token included: any JWT issued before now is refused (see auth.py).
+        current_user().sessions_valid_after = utcnow()
+        vault.lock_all_for_user(current_user().id)  # commits both
     except BackupInProgress:
+        db.session.rollback()
         # Logout is exempt from the backup write-pause so a user can always
         # sign out, but it can't close an unlock then. A browser discarding its token
         # ends that session anyway; an HA or open-mode identity reads on through it
@@ -186,7 +204,9 @@ def get_self():
 
 @bp.put("/users/self")
 @login_required
-@no_api_key  # with no password asked, a key could change the email the owner signs in with
+@no_api_key  # a key could change the email the owner signs in with
+# The current password is a guess here like on /users/login, so the budget is the person's.
+@limiter.limit("10 per minute;60 per hour", key_func=lambda: f"user:{current_user().id}")
 def update_self():
     data = json_body()
     user = current_user()
@@ -197,7 +217,20 @@ def update_self():
     # (``ha:<id>`` / local) users whose address clean_email would refuse.
     if "email" in data and not (isinstance(raw_email, str)
                                 and raw_email.strip().lower() == user.email):
+        # The email is the sign-in name, so changing it takes the password: a
+        # borrowed session must not be able to take the account over. Accounts
+        # with no usable password (HA ingress users, the shared local user) sign
+        # in some other way and have no login email to change.
+        if user.ha_user_id or user.email == DEFAULT_EMAIL:
+            db.session.rollback()
+            return jsonify({"error": "this account signs in through Home Assistant, "
+                                     "so it has no email to change"}), 403
         new_email = clean_email(raw_email)
+        current = data.get("currentPassword")
+        if not isinstance(current, str) or not verify_password(current, user.password_hash):
+            db.session.rollback()
+            return jsonify({"error": "enter your current password to change your email",
+                            "fields": {"currentPassword": "Current password is incorrect"}}), 400
         if new_email != user.email:
             taken = (
                 db.session.query(User)

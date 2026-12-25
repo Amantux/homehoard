@@ -19,6 +19,9 @@ class User(IDMixin, TimestampMixin, db.Model):
     # Set on a password change; a JWT issued (iat) before it is refused, so the
     # change signs out every other session. NULL = never changed.
     password_changed_at: Mapped[str] = mapped_column(DateTime, nullable=True)
+    # Bumped on sign-out; a JWT issued before it is refused, so signing out also
+    # ends every copy of the user's sessions. NULL = never signed out.
+    sessions_valid_after: Mapped[str] = mapped_column(DateTime, nullable=True)
 
     group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id"))
     group = relationship("Group", back_populates="users")

@@ -13,7 +13,7 @@ import functools
 import logging
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import jwt
 from flask import current_app, g, request, jsonify
@@ -50,9 +50,28 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user: User) -> str:
+# A session renewed through /users/refresh can live this long from the original
+# sign-in, and no longer (or JWT_EXPIRES, if an operator configured that longer).
+MAX_SESSION_AGE = timedelta(days=30)
+
+
+def max_session_age() -> timedelta:
+    return max(MAX_SESSION_AGE, current_app.config["JWT_EXPIRES"])
+
+
+def create_token(user: User, original_issue: int | None = None) -> str:
+    """A login JWT. ``oiat`` is the original sign-in (whole seconds), carried
+    unchanged across refreshes so a chain of them can't outlive max_session_age();
+    ``ims`` is the issue instant in milliseconds, which sign-out compares against
+    (``iat`` has whole-second precision)."""
     now = datetime.now(timezone.utc)
-    payload = {"sub": user.id, "iat": now, "exp": now + current_app.config["JWT_EXPIRES"]}
+    exp = now + current_app.config["JWT_EXPIRES"]
+    if original_issue is None:
+        original_issue = int(now.timestamp())
+    else:
+        exp = min(exp, datetime.fromtimestamp(original_issue, timezone.utc) + max_session_age())
+    payload = {"sub": user.id, "iat": now, "exp": exp, "oiat": original_issue,
+               "ims": int(now.timestamp() * 1000)}
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
 
 
@@ -88,6 +107,20 @@ def _user_from_jwt(token: str):
         # Fail closed: a token with no usable iat can't prove it postdates the change.
         if not isinstance(iat, (int, float)) or iat < int(changed.timestamp()):
             return None
+    signed_out = as_utc(user.sessions_valid_after)
+    if signed_out is not None:
+        # Millisecond precision, so a sign-in right after a sign-out still works
+        # while the token that signed out (and every older one) does not. A
+        # token from before `ims` existed falls back to the start of its iat second.
+        issued_ms = payload.get("ims")
+        if not isinstance(issued_ms, int):
+            iat = payload.get("iat")
+            if not isinstance(iat, (int, float)):
+                return None
+            issued_ms = int(iat) * 1000
+        if issued_ms <= int(signed_out.timestamp() * 1000):
+            return None
+    g.jwt_payload = payload
     return user
 
 
@@ -360,6 +393,7 @@ def _resolve_current_user():
     # it on EVERY path (JWT, ingress, open mode too) so nothing carries over
     # from an earlier resolution in the same context.
     g.pop("vault_credential", None)
+    g.pop("jwt_payload", None)
     # Only an API key can be read-only; it overwrites this. JWT, ingress and the
     # open-mode fallback are explicitly write.
     g.token_access = "write"
