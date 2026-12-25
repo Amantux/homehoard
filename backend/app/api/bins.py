@@ -10,7 +10,7 @@ from ._scoping import get_owned_or_404
 from ._validation import list_limit, json_body
 from ..schemas.serializers import bin_out, bin_summary, item_summary
 from ..services.holdings import resync_item, primary_holding, resync_bin_holdings
-from ..services import vault
+from ..services import thumbnails, vault
 from .lookup import location_path_str
 
 bp = Blueprint("bins", __name__)
@@ -127,11 +127,17 @@ def delete_bin(bin_id):
             item.notes = f"{item.notes}\nWas in {place} until that was deleted.".strip()
     for h in list(b.holdings):
         h.bin_id = None
-    db.session.delete(b)
+    docs = thumbnails.documents_of(b)
+    paths = [d.path for d in docs]
+    with db.session.no_autoflush:
+        for d in docs:
+            db.session.delete(d)
+        db.session.delete(b)
     db.session.flush()
     for item in affected:
         resync_item(item)
     db.session.commit()
+    thumbnails.unlink_files(paths)  # after the commit, so a failed delete keeps its files
     return "", 204
 
 

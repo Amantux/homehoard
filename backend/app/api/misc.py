@@ -544,6 +544,22 @@ def generate_thumbnails():
     return jsonify(thumbnails.backfill(current_group().id))
 
 
+@bp.post("/actions/sweep-orphan-files")
+@owner_required
+@no_api_key
+def sweep_orphan_files():
+    """Remove uploaded files no Document row points at (left behind by item/bin
+    deletes before those removed their files). Instance admin only: the attachments
+    folder is shared by every household. Idempotent; a file that has a row is never
+    touched."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
+    from ..services import thumbnails
+
+    return jsonify(thumbnails.sweep_orphans(current_app.config["attachments_dir"]()))
+
+
 # --- Assets --------------------------------------------------------------
 @bp.get("/assets/<asset_id>")
 @login_required

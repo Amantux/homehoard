@@ -17,7 +17,7 @@ from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
 from .lookup import location_path_str
-from ..services import money
+from ..services import money, thumbnails
 from ..services import vault
 
 bp = Blueprint("items", __name__)
@@ -702,8 +702,16 @@ def delete_item(item_id):
         for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
             if vault.about_hidden(s, {item.id}):
                 db.session.delete(s)
-    db.session.delete(item)
+    # The files go with the item, but only once the delete has held (as in
+    # vault.destroy_hidden); a Document outlives its attachment, so it goes too.
+    docs = thumbnails.documents_of(item)
+    paths = [d.path for d in docs]
+    with db.session.no_autoflush:
+        for d in docs:
+            db.session.delete(d)
+        db.session.delete(item)
     db.session.commit()
+    thumbnails.unlink_files(paths)
     return "", 204
 
 
