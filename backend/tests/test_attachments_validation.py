@@ -92,3 +92,38 @@ def test_downloading_a_link_is_a_404_not_a_crash(auth_client):
                              json={"url": "https://youtu.be/dQw4w9WgXcQ"}).get_json()
 
     assert auth_client.get(f"/api/v1/items/{item['id']}/attachments/{video['id']}").status_code == 404
+
+
+def test_generic_update_cannot_retype_a_file_as_video(auth_client):
+    """HH-23: only the video routes vet a video, so the generic PUT can't make one."""
+    item = _item(auth_client)
+    a = _att(auth_client, item)
+    url = f"/api/v1/items/{item['id']}/attachments/{a['id']}"
+    assert auth_client.put(url, json={"type": "video"}).status_code == 422
+
+
+def test_generic_update_cannot_retype_a_video(auth_client):
+    item = _item(auth_client)
+    r = auth_client.post(f"/api/v1/items/{item['id']}/videos",
+                         data={"file": (io.BytesIO(b"\x00\x00"), "c.mp4"), "title": "c"},
+                         content_type="multipart/form-data")
+    assert r.status_code == 201, r.get_data(as_text=True)
+    vid = r.get_json()
+    url = f"/api/v1/items/{item['id']}/attachments/{vid['id']}"
+    assert auth_client.put(url, json={"type": "photo"}).status_code == 422
+    assert auth_client.put(url, json={"type": "video"}).status_code == 200  # unchanged is fine
+
+
+def test_stream_mime_comes_from_the_stored_extension_not_the_title(auth_client):
+    """An .html upload typed "video" at upload, then titled "a.mp4", must not stream."""
+    item = _item(auth_client)
+    r = auth_client.post(
+        f"/api/v1/items/{item['id']}/attachments",
+        data={"file": (io.BytesIO(b"<script>1</script>"), "evil.html"), "type": "video"},
+        content_type="multipart/form-data")
+    assert r.status_code == 201
+    att = r.get_json()["attachments"][0]
+    put = auth_client.put(f"/api/v1/items/{item['id']}/attachments/{att['id']}",
+                          json={"title": "a.mp4"})
+    assert put.status_code == 200
+    assert auth_client.get(f"/api/v1/videos/{att['id']}/stream").status_code == 404
