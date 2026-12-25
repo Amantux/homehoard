@@ -26,10 +26,10 @@ class Refusal(str, Enum):
 # ever comes from the sidecar's own text.
 _COPY = {
     Refusal.PORT_PUBLISHED: (
-        "Port 7766 is published in the add-on's Network tab, but MCP has no key "
+        "Port {port} is published in the add-on's Network tab, but MCP has no key "
         "protecting it, so it would be open to your whole network.",
         "Turn on mcp_expose_external and create an MCP API key, or turn on "
-        "mcp_require_key, or unpublish port 7766 in the add-on's Network tab. "
+        "mcp_require_key, or unpublish port {port} in the add-on's Network tab. "
         "Then restart the add-on."),
     Refusal.KEYLESS_BIND: (
         "Sign-in is on, but MCP is set to accept keyless requests on a "
@@ -82,6 +82,6 @@ def read_refusal(data_dir: str) -> Refusal | None:
         return None
 
 
-def describe(code: Refusal) -> dict:
-    what, fix = _COPY[code]
+def describe(code: Refusal, port: int = 7766) -> dict:
+    what, fix = (t.replace("{port}", str(port)) for t in _COPY[code])
     return {"code": code.value, "message": what, "fix": fix}
