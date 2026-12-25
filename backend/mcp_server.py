@@ -1350,7 +1350,21 @@ def _host_mapped_refusal(network, port: int, *, external: bool, require_key: boo
             f"mcp_require_key) and mint an MCP key.")
 
 
+def _refuse(code, message: str) -> None:
+    """Log why the sidecar will not serve, record the machine-readable code for
+    the app's settings page, and exit. Recording is best effort."""
+    from app import mcp_state
+    print(message, file=sys.stderr)
+    try:
+        mcp_state.record_refusal(_SETTINGS.data_dir, code)
+    except OSError as exc:
+        print(f"homehoard-mcp: could not record the refusal for the app "
+              f"({type(exc).__name__}).", file=sys.stderr)
+    sys.exit(1)
+
+
 if __name__ == "__main__":
+    from app.mcp_state import Refusal
     # Configure logging explicitly here: this process builds its Flask app
     # LAZILY (only when a key lookup needs the DB), so waiting for create_app
     # meant the sidecar produced no log file at all — its own startup and, from
@@ -1388,15 +1402,14 @@ if __name__ == "__main__":
         try:
             has_key = _mcp_key_exists()
         except Exception as exc:  # noqa: BLE001
-            print(f"ERROR: homehoard-mcp: could not verify an MCP key exists: {exc}. "
-                  "Refusing to serve.", file=sys.stderr)
-            sys.exit(1)
+            _refuse(Refusal.KEY_CHECK_FAILED,
+                    f"ERROR: homehoard-mcp: could not verify an MCP key exists: {exc}. "
+                    "Refusing to serve.")
         if not has_key:
-            print("ERROR: mcp_expose_external is on but no MCP-scoped API key exists. "
-                  "Mint one in the app (Tools -> API tokens, scope 'MCP'), then restart. "
-                  "Refusing to serve an unauthenticated external MCP endpoint.",
-                  file=sys.stderr)
-            sys.exit(1)
+            _refuse(Refusal.EXTERNAL_NEEDS_KEY,
+                    "ERROR: mcp_expose_external is on but no MCP-scoped API key exists. "
+                    "Mint one in the app (Tools -> API tokens, scope 'MCP'), then restart. "
+                    "Refusing to serve an unauthenticated external MCP endpoint.")
         print("homehoard-mcp: external exposure ON — every request must carry a valid "
               "MCP/Full API key.", file=sys.stderr)
     elif _require_key():
@@ -1431,13 +1444,21 @@ if __name__ == "__main__":
         host, under_supervisor=under_supervisor,
         auth_disabled=bool(_SETTINGS.DISABLE_AUTH), require_key=_require_key(),
         external=_expose_external(), server_token=server_token)
+    code = Refusal.KEYLESS_BIND
     if refusal is None and under_supervisor:
         refusal = _host_mapped_refusal(
             _supervisor_network(), port, external=_expose_external(),
             require_key=_require_key(), server_token=server_token)
+        code = Refusal.PORT_PUBLISHED
     if refusal:
-        print(refusal, file=sys.stderr)
-        sys.exit(1)
+        _refuse(code, refusal)
+
+    # Past every refusal: whatever an earlier run recorded no longer applies.
+    from app import mcp_state
+    try:
+        mcp_state.clear(_SETTINGS.data_dir)
+    except OSError:
+        pass
 
     _warn_if_rest_token_is_not_integration_token()
 
