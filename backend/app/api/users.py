@@ -21,6 +21,7 @@ from ..extensions import db, limiter
 from ..logsafe import mask_email, scrub
 from ..models import Group, GroupInvitation, User, hash_token
 from ..schemas.serializers import user_out
+from ..services import login_attempts
 from ._validation import clean_email, clean_name, json_body
 
 bp = Blueprint("users", __name__)
@@ -163,6 +164,10 @@ def register():
     return jsonify(_REGISTERED), 201
 
 
+def _too_many_failures():
+    return jsonify({"error": "too many failed attempts: wait a few minutes and try again"}), 429
+
+
 def _raw_peer_key() -> str:
     return "raw-peer:" + (_raw_peer() or "unknown")
 
@@ -186,6 +191,11 @@ def login():
     email = (data.get("username") or data.get("email") or
              request.form.get("username") or "").strip().lower()
     password = data.get("password") or request.form.get("password") or ""
+    # The shared, persistent count of failures (services/login_attempts.py): the
+    # decorators above are per worker and forget on restart. Keyed on the email
+    # tried, whether or not it has an account, so this says nothing about which do.
+    if login_attempts.locked(email):
+        return _too_many_failures()
     user = db.session.query(User).filter_by(email=email).first()
     # Always run a bcrypt verify (against a dummy hash when the user is missing)
     # so response time doesn't reveal whether the account exists.
@@ -193,9 +203,11 @@ def login():
     if not user or not valid:
         _LOGGER.warning("login failed for %s from %s", mask_email(email),
                         scrub(request.remote_addr))
+        login_attempts.failed(email)
         return jsonify({"error": "invalid credentials"}), 401
     _LOGGER.info("login ok for %s from %s", mask_email(email),
                  scrub(request.remote_addr))
+    login_attempts.succeeded(email)
     token = create_token(user)
     return jsonify(
         {
@@ -262,6 +274,7 @@ def get_self():
 def update_self():
     data = json_body()
     user = current_user()
+    reauthed = False
     if "name" in data:
         user.name = clean_name(data["name"])
     raw_email = data.get("email")
@@ -279,10 +292,15 @@ def update_self():
                                      "so it has no email to change"}), 403
         new_email = clean_email(raw_email)
         current = data.get("currentPassword")
+        if login_attempts.reauth_locked(user.id):
+            db.session.rollback()
+            return _too_many_failures()
         if not isinstance(current, str) or not verify_password(current, user.password_hash):
             db.session.rollback()
+            login_attempts.reauth_failed(user.id)
             return jsonify({"error": "enter your current password to change your email",
                             "fields": {"currentPassword": "Current password is incorrect"}}), 400
+        reauthed = True
         if new_email != user.email:
             taken = (
                 db.session.query(User)
@@ -293,6 +311,8 @@ def update_self():
                 return jsonify({"error": "email already in use"}), 409
             user.email = new_email
     db.session.commit()
+    if reauthed:
+        login_attempts.reauth_succeeded(user.id)
     return jsonify({"item": user_out(user)})
 
 
@@ -332,7 +352,11 @@ def delete_self():
 def change_password():
     data = json_body()
     user = current_user()
+    # Shared across workers and restarts, unlike the decorator (login_attempts.py).
+    if login_attempts.reauth_locked(user.id):
+        return _too_many_failures()
     if not verify_password(data.get("current", ""), user.password_hash):
+        login_attempts.reauth_failed(user.id)
         return jsonify({"error": "current password incorrect"}), 400
     ok, err = _password_ok(data.get("new", ""))
     if not ok:
@@ -343,4 +367,5 @@ def change_password():
     # keeps its session while every other session is signed out.
     user.password_changed_at = utcnow()
     db.session.commit()
+    login_attempts.reauth_succeeded(user.id)
     return jsonify({"token": f"Bearer {create_token(user)}"}), 200

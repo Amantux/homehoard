@@ -41,7 +41,8 @@ class VaultAttempt(IDMixin, db.Model):
     """Failed vault-passphrase guesses for one scope: ``user:<id>`` or
     ``group:<id>``. In the database, not the per-worker rate limiter, so the
     count is shared by every gunicorn worker and survives a restart. No foreign
-    keys: a row outliving its user or household is harmless and expires."""
+    keys: a row outliving its user or household is harmless and expires.
+    Failed sign-ins share the table under ``login:`` keys (services/login_attempts.py)."""
     __tablename__ = "vault_attempts"
 
     scope_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)

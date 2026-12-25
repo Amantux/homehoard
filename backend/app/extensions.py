@@ -39,7 +39,10 @@ def _sqlite_pragmas(dbapi_conn, _record):
 # opt in via @limiter.limit(...).
 # No RATELIMIT_STORAGE_URI is set, so counters live in memory PER GUNICORN
 # WORKER: with `-w 2` (docker-entrypoint.sh) a client's effective limit is ×2.
-# The add-on ships no redis, so this is accepted rather than "fixed".
+# The add-on ships no redis, so this is accepted for burst limits; the guesses
+# that matter (failed sign-ins, password re-checks, vault passphrases, the setup
+# code) are also counted in the database: services/login_attempts.py and
+# vault_attempts.py.
 _LOGIN_PATH = "/users/login"
 _REGISTER_PATH = "/users/register"
 
