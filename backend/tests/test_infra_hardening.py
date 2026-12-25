@@ -149,3 +149,21 @@ def test_addon_does_not_map_share_and_documents_manager_role():
     assert "map" not in cfg
     assert cfg["hassio_role"] == "manager"  # still required by use_shared_postgres
     assert "python:3.11" not in (ROOT / "homehoard/apparmor.txt").read_text()
+
+
+def test_compose_closes_registration_by_default():
+    # HH-13: a published port must not let the first visitor become instance admin.
+    compose = (ROOT / "docker-compose.yml").read_text()
+    assert 'HBOX_ALLOW_REGISTRATION: "${HBOX_ALLOW_REGISTRATION:-false}"' in compose
+    assert 'HBOX_ALLOW_REGISTRATION: "true"' not in compose
+
+
+def test_dockerignore_excludes_env_files():
+    lines = {ln.strip() for ln in (ROOT / ".dockerignore").read_text().splitlines()}
+    assert {".env", ".env.*"} <= lines
+
+
+def test_ha_validate_workflow_is_read_only_at_workflow_level():
+    wf = (ROOT / ".github/workflows/ha-validate.yml").read_text()
+    top = wf.split("\njobs:")[0]
+    assert re.search(r"^permissions:\n  contents: read\n", top, re.M)

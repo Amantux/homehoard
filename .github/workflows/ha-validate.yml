@@ -15,6 +15,10 @@ on:
     # merge can fail months later without a single commit. Catch that.
     - cron: "0 4 * * 1"
 
+# Least privilege by default (HH-24); jobs below only read the checkout.
+permissions:
+  contents: read
+
 jobs:
   hassfest:
     name: hassfest (Home Assistant integration manifest)

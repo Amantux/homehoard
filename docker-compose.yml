@@ -20,7 +20,12 @@ services:
       # Set to "true" ONLY when running behind Home Assistant ingress / a trusted
       # authenticating proxy — it disables authentication entirely.
       HBOX_DISABLE_AUTH: "false"
-      HBOX_ALLOW_REGISTRATION: "true"
+      # Closed by default: this port is published on all interfaces, and whoever
+      # registers first becomes the permanent instance admin (backups of every
+      # household, AI provider settings). To create the FIRST account, set
+      # HBOX_ALLOW_REGISTRATION=true in your .env, `docker compose up -d`,
+      # register, then remove it (or set it back to false) and `up -d` again.
+      HBOX_ALLOW_REGISTRATION: "${HBOX_ALLOW_REGISTRATION:-false}"
       # Trusted reverse-proxy hop count. 0 = direct exposure (don't trust
       # X-Forwarded-For — it's spoofable). Set to 1+ ONLY if a real proxy
       # (nginx/Traefik) sits in front and sets XFF.
