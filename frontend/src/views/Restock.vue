@@ -5,6 +5,8 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import RowReason from '../components/RowReason.vue'
+import { headerFor } from '../utils/reason'
 import { useLoader } from '../components/useLoader'
 
 // One tap writes stock with no confirmation, so the row under the pointer must be
@@ -37,6 +39,9 @@ const { loading, error, reload: load, refresh } = useLoader(async () => {
 })
 
 const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
+// The "What counts here" line, phrased from the rules the rows actually carry;
+// null (no header) while the list is loading, empty, or reason-free.
+const header = computed(() => headerFor(rows.value))
 const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${r.suggestedQuantity}`)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
@@ -157,6 +162,7 @@ async function undoBought(r) {
     <span v-if="lowCount" class="badge warn">{{ lowCount }} low</span>
     <div class="grow"></div>
   </div>
+  <p v-if="header" class="muted counts-header">{{ header }}</p>
 
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
@@ -169,7 +175,10 @@ async function undoBought(r) {
       <tbody>
         <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
             @click="router.push('/items/' + r.id)">
-          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
+          <td>
+            <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <RowReason :reason="r.reason" :row="r" />
+          </td>
           <td>{{ r.onHand }}</td>
           <td class="roomy-only">{{ r.threshold }}</td>
           <td class="roomy-only">
@@ -200,6 +209,8 @@ async function undoBought(r) {
    The bottom margin clears the chat button (fixed, 24px up and 56px tall), which
    would otherwise sit on the last row's button at full scroll. */
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
+/* The header line sits tight under the title and above the list. */
+.counts-header { margin: -14px 0 14px; }
 .restock-table .badge { white-space: nowrap; }
 .restock-table tr.done td { color: var(--muted); }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */

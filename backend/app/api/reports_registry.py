@@ -23,6 +23,7 @@ from ..extensions import db
 from ..models import Group, Item
 from ..schemas.serializers import iso, num
 from ..services import money
+from ..services import reasons
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
@@ -75,6 +76,24 @@ def _warranty_status(i, group, now) -> str:
     return "active"
 
 
+def _warranty_reason(i, status):
+    """The structured reason for a warranty-flagged row, or None.
+
+    Built from the status ``_warranty_status`` just set and the same stored
+    calendar day it compared: expiring rows carry the window and the expiry
+    date, expired rows the expiry date. The other statuses carry no reason —
+    this report lists every item, so there is no selection rule to report.
+    """
+    if status == "expired":
+        return reasons.make_reason(
+            reasons.WARRANTY_EXPIRED, expires=i.warranty_expires.date().isoformat())
+    if status == "expiring":
+        return reasons.make_reason(
+            reasons.WARRANTY_EXPIRING_SOON, days=_EXPIRING_SOON_DAYS,
+            expires=i.warranty_expires.date().isoformat())
+    return None
+
+
 def _items(gid):
     # Eager-load what _row() touches (location, labels, attachments) so the whole-
     # inventory report is a handful of queries, not N+1 across every item.
@@ -87,6 +106,7 @@ def _items(gid):
 
 
 def _row(i, group, now):
+    status = _warranty_status(i, group, now)
     r = {
         "id": i.id,
         "name": i.name,
@@ -99,9 +119,14 @@ def _row(i, group, now):
         "quantity": num(i.quantity) or 1,
         "lineValue": _value(i),
         "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, group, now),
+        "warrantyStatus": status,
         "imageId": next((a.document_id for a in i.attachments if a.primary), None),
     }
+    reason = _warranty_reason(i, status)
+    if reason is not None:
+        # Optional, present only on warranty-flagged rows; built from the very
+        # status and stored day that set the flag.
+        r["reason"] = reason
     # Data-completeness: which key facts this item actually has. Derived from the
     # item itself so the flags and the row can never disagree, and so _row stays
     # the single owner of the per-item shape.

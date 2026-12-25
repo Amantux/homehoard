@@ -14,7 +14,7 @@ from sqlalchemy import func
 
 from ..extensions import db
 from ..models import Item, ItemHolding
-from . import vault
+from . import reasons, vault
 
 
 def restock_state(item) -> dict | None:
@@ -30,16 +30,23 @@ def restock_state(item) -> dict | None:
     # target doesn't reach beyond it. Never a nonsensical zero/negative ask.
     goal = target if target > threshold else threshold + 1
     need = round(max(goal - on_hand, 1), 4)
-    return {
+    # Sold or archived: the household no longer keeps it, so nothing is low.
+    is_low = on_hand <= threshold and not item.archived and item.sold_date is None
+    state = {
         "id": item.id,
         "name": item.name,
         "onHand": num(on_hand),
         "threshold": num(threshold),
         "target": num(target),
         "suggestedQuantity": num(need),
-        # Sold or archived: the household no longer keeps it, so nothing is low.
-        "isLow": on_hand <= threshold and not item.archived and item.sold_date is None,
+        "isLow": is_low,
     }
+    if is_low:
+        # Explain the row with the very values that made it low. num() is
+        # value-preserving, so the params equal the onHand/threshold on the row.
+        state["reason"] = reasons.make_reason(
+            reasons.BELOW_MINIMUM, min=num(threshold), current=num(on_hand))
+    return state
 
 
 def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:

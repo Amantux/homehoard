@@ -58,6 +58,15 @@ report-shaped rows:
   `vault.never_hidden` / `vault.readable` (`backend/app/services/vault.py`). Digest /
   HA surfaces that outlive the session use `never_hidden` or pass
   `include_hidden=False` explicitly.
+- **Row reasons (added after this inventory was taken):** a rule-flagged row may
+  carry an optional `reason: {rule, params}` built by
+  `backend/app/services/reasons.py::make_reason` where the flag is computed —
+  `below_minimum` (restock rows, also passed through by the digest and HA
+  summary), `warranty_expiring_soon` (digest, HA summary, inventory report),
+  `warranty_expired` (inventory report), `overdue_checkout` and
+  `maintenance_overdue` (digest, HA summary). Never free text; unflagged rows omit
+  the key. The SPA phrases it in `frontend/src/utils/reason.js`.
+  `SOURCE_RULES` in `reasons.py` is the source → rule map.
 
 ## 3. Per-report inventories
 
