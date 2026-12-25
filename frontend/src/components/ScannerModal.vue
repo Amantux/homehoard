@@ -1,28 +1,9 @@
-<script>
-import { prefetchZxing, resetZxing } from './zxingPrefetch'
-
-const ZXING_TIMEOUT_MS = 15000
-export const LOAD_ERROR = "Couldn't load the scanner. Check your connection and retry."
-class ScannerLoadError extends Error {}
-
-function loadZxing() {
-  let timer
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      resetZxing() // a hung request shouldn't be reused by Retry
-      reject(new ScannerLoadError('timeout'))
-    }, ZXING_TIMEOUT_MS)
-  })
-  const load = prefetchZxing().catch(() => { throw new ScannerLoadError('import failed') })
-  return Promise.race([load, timeout]).finally(() => clearTimeout(timer))
-}
-</script>
-
 <script setup>
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
+import { LOAD_ERROR, useCameraScanner } from '../composables/useCameraScanner'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps({ initialMode: { type: String, default: '' } })
@@ -31,9 +12,6 @@ const router = useRouter()
 const ui = useUI()
 
 const video = ref(null)
-const status = ref('starting') // starting | scanning | error
-const error = ref('')
-const engine = ref('')
 const manual = ref('')
 // open | checkout | checkin | onboard — what to do with each code as it comes in
 const mode = ref(props.initialMode || 'open')
@@ -50,19 +28,13 @@ const added = ref([])         // running session list: [{id, name}]
 const banner = ref(null)      // { ok, text } transient feedback
 let bannerTID = null
 
-let stream = null
-let raf = null
-let detector = null
-let zxingControls = null
-let zxingReader = null
 let navigating = false
-let lastCode = ''
-let lastAt = 0
-let busy = false
-// Set on unmount. Every await in the camera start path re-checks it, because a
-// getUserMedia/zxing start that resolves after close would otherwise leave the
-// camera running with nothing left to stop it.
-let disposed = false
+// The camera, its engines and the debounce are shared with the stocktake page.
+const { status, error, engine, start, stop: stopCamera, onCode } = useCameraScanner({
+  video,
+  handle,
+  onError: (e) => flash(false, e.message || 'Something went wrong'),
+})
 const linkError = ref('')
 
 const MODES = [
@@ -73,11 +45,6 @@ const MODES = [
   { id: 'newbin', label: 'New bin' },
 ]
 
-function tokenFromText(text) {
-  const m = String(text).match(/\/t\/([^/?#\s]+)/)
-  return m ? decodeURIComponent(m[1]) : String(text).trim()
-}
-
 function flash(ok, text) {
   banner.value = { ok, text }
   try { if (ok && navigator.vibrate) navigator.vibrate(40) } catch (e) { /* noop */ }
@@ -85,39 +52,9 @@ function flash(ok, text) {
   bannerTID = setTimeout(() => { banner.value = null }, 3000)
 }
 
-function stopCamera() {
-  if (raf) cancelAnimationFrame(raf)
-  raf = null
-  detector = null
-  try { zxingControls?.stop() } catch (e) { /* noop */ }
-  zxingControls = null
-  if (stream) stream.getTracks().forEach((t) => t.stop())
-  stream = null
-}
-
 function close() {
   stopCamera()
   emit('close')
-}
-
-// Every detected code funnels through here. Continuous: the camera keeps
-// running; we debounce the same code so one barcode isn't processed 30×/s.
-async function onCode(text, format) {
-  const code = tokenFromText(text)
-  if (!code || navigating) return
-  const now = Date.now()
-  if (code === lastCode && now - lastAt < 2500) return
-  lastCode = code
-  lastAt = now
-  if (busy) return
-  busy = true
-  try {
-    await handle(code, format)
-  } catch (e) {
-    flash(false, e.message || 'Something went wrong')
-  } finally {
-    busy = false
-  }
 }
 
 // 1D symbologies carry a product barcode (UPC/EAN/…); 2D codes (QR/DataMatrix)
@@ -126,6 +63,7 @@ const ONE_D = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39',
   'code_93', 'codabar', 'itf']
 
 async function handle(code, format) {
+  if (navigating) return
   // Look-up mode is a single jump to whatever the code points at.
   if (mode.value === 'open') {
     navigating = true
@@ -248,74 +186,6 @@ const targetSel = computed({
   },
 })
 
-const NATIVE_FORMATS = [
-  'qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e',
-  'code_128', 'code_39', 'code_93', 'codabar', 'itf', 'data_matrix',
-]
-
-async function startNative() {
-  const supported = await window.BarcodeDetector.getSupportedFormats()
-  if (disposed) return
-  const formats = NATIVE_FORMATS.filter((f) => supported.includes(f))
-  if (!formats.length) throw new Error('no formats')
-  detector = new window.BarcodeDetector({ formats })
-  const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
-  if (disposed) { s.getTracks().forEach((t) => t.stop()); return }
-  stream = s
-  video.value.srcObject = stream
-  await video.value.play()
-  if (disposed) { stopCamera(); return }
-  engine.value = 'native'
-  loopNative()
-}
-async function loopNative() {
-  if (!detector || !video.value) return
-  try {
-    const codes = await detector.detect(video.value)
-    if (codes.length) onCode(codes[0].rawValue, codes[0].format)
-  } catch (e) { /* frame not ready */ }
-  raf = requestAnimationFrame(loopNative)
-}
-
-async function startZxing() {
-  const { BrowserMultiFormatReader } = await loadZxing()
-  if (disposed) return
-  zxingReader = new BrowserMultiFormatReader()
-  engine.value = 'zxing'
-  const controls = await zxingReader.decodeFromConstraints(
-    { video: { facingMode: 'environment' } },
-    video.value,
-    (result) => { if (result) onCode(result.getText()) },
-  )
-  if (disposed) { try { controls.stop() } catch (e) { /* noop */ } return }
-  zxingControls = controls
-}
-
-async function start() {
-  status.value = 'starting'
-  error.value = ''
-  try {
-    if ('BarcodeDetector' in window) {
-      try { await startNative() } catch (e) {
-        stopCamera() // release a stream the native path got before failing
-        if (disposed) return
-        await startZxing()
-      }
-    } else {
-      await startZxing()
-    }
-    if (disposed) return
-    status.value = 'scanning'
-  } catch (e) {
-    if (disposed) return
-    status.value = 'error'
-    if (e instanceof ScannerLoadError) error.value = LOAD_ERROR
-    else if (e.name === 'NotAllowedError') error.value = 'Camera permission was denied.'
-    else if (!window.isSecureContext) error.value = 'Camera needs HTTPS. Use manual entry below, or open HomeHoard over HTTPS / Home Assistant.'
-    else error.value = 'Could not start the camera: ' + (e.message || e.name)
-  }
-}
-
 onMounted(async () => {
   start()
   try {
@@ -325,10 +195,6 @@ onMounted(async () => {
   } catch (e) {
     linkError.value = "Couldn't load bins and locations — linking is unavailable."
   }
-})
-onBeforeUnmount(() => {
-  disposed = true
-  stopCamera()
 })
 </script>
 
