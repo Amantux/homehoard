@@ -8,8 +8,8 @@ services:
       # Exposure is TOGGLEABLE via HBOX_MCP_BIND (set it in your .env):
       #   unset / 127.0.0.1  → published on the host's LOOPBACK only (safe default;
       #                        reachable by an HA instance on THIS host, not the LAN)
-      #   0.0.0.0            → published on ALL interfaces (LAN) — only do this
-      #                        with HBOX_MCP_SERVER_TOKEN set (see below)
+      #   0.0.0.0            → published on ALL interfaces (LAN) — clients need
+      #                        an MCP API key (see below)
       # To not run MCP at all, set HBOX_MCP_ENABLED=false (the process won't start).
       - "${HBOX_MCP_BIND:-127.0.0.1}:7766:7766"
     environment:
@@ -41,8 +41,13 @@ services:
       # --- MCP server (Home Assistant / LLM tool endpoint) ---
       # Run the MCP server? (default true). Set false to disable it entirely.
       HBOX_MCP_ENABLED: "${HBOX_MCP_ENABLED:-true}"
-      # REQUIRED if you set HBOX_MCP_BIND=0.0.0.0 (LAN-exposed): a bearer token
-      # the MCP endpoint then demands. Leave unset only for loopback-only use.
+      # Authentication is on in this file, so every MCP request must carry an
+      # MCP- or Full-scoped API key by default (mint one in the app: API tokens,
+      # scope MCP) — on loopback too. Inside the container the server binds
+      # 0.0.0.0, because the published port above forwards to the container's
+      # interface, not its loopback; HBOX_MCP_BIND decides who reaches it.
+      # HBOX_MCP_KEY_REQUIRED=false serves keyless, and the server then refuses
+      # to start unless HBOX_MCP_SERVER_TOKEN is set (a bearer token it demands).
       # HBOX_MCP_SERVER_TOKEN: "${HBOX_MCP_SERVER_TOKEN}"
     volumes:
       - homehoard-data:/data

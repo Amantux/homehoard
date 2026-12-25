@@ -1109,7 +1109,78 @@ def _expose_external() -> bool:
 
 
 def _require_key() -> bool:
-    return bool(_SETTINGS.MCP_KEY_REQUIRED)
+    # Effective value: unset follows authentication (HH-02), explicit wins.
+    return bool(_SETTINGS.mcp_key_required)
+
+
+def _is_loopback_bind(host: str) -> bool:
+    import ipaddress
+    h = (host or "").strip().strip("[]").lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _keyless_bind_refusal(host: str, *, under_supervisor: bool, auth_disabled: bool,
+                          require_key: bool, external: bool, server_token: str) -> str | None:
+    """Why the server must not start, or None. Outside the Supervisor there is
+    no trusted container network: a non-loopback bind that serves domain tools
+    to keyless callers while REST demands a login would hand owner access to
+    anything that reaches the port (HH-02). The container keeps binding 0.0.0.0
+    because Docker's published port forwards to the container interface, not
+    its loopback — so the safe default is a required key, enforced here."""
+    if under_supervisor or auth_disabled or require_key or external or server_token:
+        return None
+    if _is_loopback_bind(host):
+        return None
+    return (f"ERROR: homehoard-mcp: authentication is on but HBOX_MCP_KEY_REQUIRED "
+            f"is false and the MCP server binds {host}, so any client reaching "
+            f"the port would act as the household owner without a key. Refusing "
+            f"to serve. Unset HBOX_MCP_KEY_REQUIRED (it then follows "
+            f"authentication), set HBOX_MCP_SERVER_TOKEN, or bind "
+            f"HBOX_MCP_HOST=127.0.0.1.")
+
+
+def _supervisor_network():
+    """The add-on's ``network`` port map from the Supervisor, or None if it
+    could not be read (the caller logs and carries on). One attempt, short
+    timeout: this must never hold up the MCP server's start."""
+    import urllib.request
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not token:
+        return None
+    req = urllib.request.Request("http://supervisor/addons/self/info",
+                                 headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read() or b"{}").get("data") or {}
+    except Exception as exc:  # noqa: BLE001 - best effort; the caller degrades
+        print(f"homehoard-mcp: could not read the add-on's port mapping from the "
+              f"Supervisor ({type(exc).__name__}); not checking whether the MCP "
+              f"port is published.", file=sys.stderr)
+        return None
+    network = data.get("network")
+    return network if isinstance(network, dict) else {}
+
+
+def _host_mapped_refusal(network, port: int, *, external: bool, require_key: bool,
+                         server_token: str) -> str | None:
+    """Why the add-on must not serve MCP, or None. The HA network is trusted;
+    a port mapped in the Network tab makes the keyless endpoint reachable from
+    the LAN too. ``mcp_expose_external`` exists exactly for that case (HH-02).
+    A key-required or server-token endpoint is never open, so it is allowed."""
+    if not network or external or require_key or server_token:
+        return None
+    if not network.get(f"{port}/tcp"):
+        return None
+    return (f"ERROR: homehoard-mcp: port {port}/tcp is published in the add-on's "
+            f"Network tab but mcp_expose_external is off, so the keyless MCP "
+            f"endpoint would be open to your LAN. Refusing to serve. Either clear "
+            f"the port mapping, or turn on mcp_expose_external (or "
+            f"mcp_require_key) and mint an MCP key.")
 
 
 if __name__ == "__main__":
@@ -1164,7 +1235,8 @@ if __name__ == "__main__":
     elif _require_key():
         # Not fail-closed like external exposure: the endpoint is internal and
         # already denies every keyless request, so it is never open — but say
-        # loudly why every client is getting 401.
+        # loudly why every client is getting 401. Unset, this follows
+        # authentication (HH-02), so say which it was.
         try:
             has_key = _mcp_key_exists()
         except Exception as exc:  # noqa: BLE001
@@ -1176,13 +1248,29 @@ if __name__ == "__main__":
                   "every MCP request will be refused. Mint one in the app (Tools -> "
                   "API tokens, scope 'MCP') and give it to your MCP clients.",
                   file=sys.stderr)
-        print("homehoard-mcp: mcp_require_key ON — every request must carry a valid "
-              "MCP/Full API key, on every network.", file=sys.stderr)
+        why = ("mcp_require_key is on" if _SETTINGS.sources.get("MCP_KEY_REQUIRED",
+                                                                "default") != "default"
+               else "authentication is enabled and mcp_require_key is unset")
+        print(f"homehoard-mcp: keys required ({why}) — every request must carry a "
+              "valid MCP/Full API key, on every network.", file=sys.stderr)
     elif not server_token:
         print("NOTE: the MCP endpoint is open to the Home Assistant network so Assist "
               "works without setup. If you publish port %s in the add-on's Network tab "
               "it becomes reachable from your LAN too — set mcp_expose_external (and "
               "mint an MCP key) before doing that." % port, file=sys.stderr)
+
+    under_supervisor = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    refusal = _keyless_bind_refusal(
+        host, under_supervisor=under_supervisor,
+        auth_disabled=bool(_SETTINGS.DISABLE_AUTH), require_key=_require_key(),
+        external=_expose_external(), server_token=server_token)
+    if refusal is None and under_supervisor:
+        refusal = _host_mapped_refusal(
+            _supervisor_network(), port, external=_expose_external(),
+            require_key=_require_key(), server_token=server_token)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        sys.exit(1)
 
     _warn_if_rest_token_is_not_integration_token()
 
