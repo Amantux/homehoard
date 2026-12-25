@@ -32,7 +32,10 @@ const missing = ref(route.query.missing || '')
 const expiring = ref(route.query.expiring === 'true')
 const locationFilter = ref('')
 const labelFilter = ref('')
-const orderBy = ref('name')
+// The dropdown always says how the list is sorted, and that is always what is
+// sent: the expiring filter starts on "Expiry date" (soonest first), and
+// picking "Name" there really sorts by name.
+const orderBy = ref(expiring.value ? 'expiresOn' : 'name')
 const includeArchived = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
 const isOwner = ref(false)
@@ -109,8 +112,7 @@ async function fetchItems() {
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
-  // The expiring filter sorts soonest-first server-side unless a sort was picked.
-  if (!expiring.value || orderBy.value !== 'name') params.set('orderBy', orderBy.value)
+  params.set('orderBy', orderBy.value)
   params.set('page', page.value)
   params.set('pageSize', pageSize)
   const res = await api.get('/items?' + params.toString())
@@ -319,6 +321,13 @@ watch(page, load)
 watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
 watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.value = v || '' } })
 watch(() => route.query.expiring, (v) => { expiring.value = v === 'true' })
+// "Expiry date" is offered only with the expiring filter (every row then has a
+// date): turning the filter on starts it soonest first unless a sort was
+// picked, and turning it off falls back from a sort that is no longer offered.
+watch(expiring, (on) => {
+  if (on && orderBy.value === 'name') orderBy.value = 'expiresOn'
+  if (!on && orderBy.value === 'expiresOn') orderBy.value = 'name'
+})
 
 </script>
 
@@ -353,6 +362,7 @@ watch(() => route.query.expiring, (v) => { expiring.value = v === 'true' })
       <option value="createdAt">Newest</option>
       <option value="updatedAt">Recently updated</option>
       <option value="purchasePrice">Price</option>
+      <option v-if="expiring" value="expiresOn">Expiry date</option>
     </select>
     <label class="row" style="gap:6px;font-size:0.85rem">
       <input type="checkbox" v-model="includeArchived" /> Archived

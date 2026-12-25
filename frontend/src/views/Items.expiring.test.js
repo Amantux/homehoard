@@ -65,11 +65,42 @@ describe('Items expiring filter', () => {
     return wrapper
   }
 
-  it('asks the list API for the expiring set, without forcing a name sort', async () => {
+  const listUrls = () => api.get.mock.calls.map((c) => c[0]).filter((u) => u.startsWith('/items?'))
+  const sortSelect = () => wrapper.find('select[aria-label="Sort by"]')
+
+  it('asks the list API for the expiring set, soonest first, and the dropdown says so', async () => {
+    api.get.mockClear()
     await mountItems('/items?expiring=true')
-    const url = api.get.mock.calls.map((c) => c[0]).find((u) => u.startsWith('/items?'))
+    const url = listUrls()[0]
     expect(url).toContain('expiring=true')
-    expect(url).not.toContain('orderBy=')
+    expect(url).toContain('orderBy=expiresOn')
+    expect(sortSelect().element.value).toBe('expiresOn')
+    expect(sortSelect().find('option[value="expiresOn"]').text()).toBe('Expiry date')
+  })
+
+  it('sorts by name when Name is picked on the expiring list (the dropdown is never a lie)', async () => {
+    vi.useFakeTimers()
+    try {
+      await mountItems('/items?expiring=true')
+      api.get.mockClear()
+      await sortSelect().setValue('name')
+      vi.advanceTimersByTime(300)
+      await flushPromises()
+      const url = listUrls().at(-1)
+      expect(url).toContain('expiring=true')
+      expect(url).toContain('orderBy=name')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers Expiry date only with the filter, and falls back to Name when it is cleared', async () => {
+    await mountItems('/items?expiring=true')
+    const clear = wrapper.findAll('button').find((b) => b.text().includes('Clear filters'))
+    await clear.trigger('click')
+    await flushPromises()
+    expect(sortSelect().element.value).toBe('name')
+    expect(sortSelect().findAll('option').map((o) => o.element.value)).not.toContain('expiresOn')
   })
 
   it('shows the active filter, and Clear filters removes it', async () => {

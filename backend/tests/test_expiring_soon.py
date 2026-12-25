@@ -385,3 +385,22 @@ def test_an_empty_restock_row_carries_no_expiry_flag(auth_client, app):
     assert state["isExpiringSoon"] is False
     assert state["expiresOn"] == (TODAY - timedelta(days=3)).isoformat()
     assert digest["counts"]["expiringSoon"] == 0
+
+
+def test_items_list_expiring_filter_honours_a_picked_sort(auth_client):
+    """The list's sort dropdown sends what it shows: orderBy=expiresOn is
+    soonest first, orderBy=name really sorts by name on the expiring set, and
+    a list sorted by expiry outside the filter puts undated items last."""
+    from app.timeutil import utcnow
+    today = utcnow().date()
+    _item(auth_client, "Apples", expiresOn=(today + timedelta(days=9)).isoformat())
+    _item(auth_client, "Zucchini", expiresOn=(today + timedelta(days=4)).isoformat())
+    _item(auth_client, "Couch")
+
+    def names(query):
+        return [i["name"] for i in auth_client.get(f"/api/v1/items?{query}").get_json()["items"]]
+
+    assert names("expiring=true&orderBy=expiresOn") == ["Zucchini", "Apples"]
+    assert names("expiring=true") == ["Zucchini", "Apples"]  # the default, unchanged
+    assert names("expiring=true&orderBy=name") == ["Apples", "Zucchini"]
+    assert names("orderBy=expiresOn") == ["Zucchini", "Apples", "Couch"]

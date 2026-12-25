@@ -357,6 +357,7 @@ def list_items():
         "updatedAt": Item.updated_at,
         "purchasePrice": Item.purchase_price,
         "assetId": Item.asset_id,
+        "expiresOn": Item.expires_on,
     }.get(args.get("orderBy", "name"), Item.name)
     descending = args.get("order", "asc").lower() == "desc" or (
         args.get("orderBy") in ("createdAt", "updatedAt")
@@ -367,7 +368,10 @@ def list_items():
     # across pages when sort keys collide.
     if expiring and "orderBy" not in args:
         order_col, descending = Item.expires_on, False
-    q = q.order_by(order_col.desc() if descending else order_col.asc(), Item.id.asc())
+    order = order_col.desc() if descending else order_col.asc()
+    if order_col is Item.expires_on:
+        order = order.nulls_last()  # an item with no date sorts after every dated one
+    q = q.order_by(order, Item.id.asc())
     # Eager-load everything item_summary touches, so the list is a constant number of
     # queries instead of N+1 across attachments/holdings/labels/location/bin per row.
     q = q.options(
