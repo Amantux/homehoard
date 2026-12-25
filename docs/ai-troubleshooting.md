@@ -1,243 +1,252 @@
 # AI features — troubleshooting guide (TSG)
 
-Covers the shared AI stack across **HomeHoard**, **Edibl**, and **myMeal**: the
-provider picker, the chat assistant, background enrichment, and "AI organize"
-(auto-categorize + cluster) with its review queue.
+This guide is for the AI features of **HomeHoard**, **Edibl** and **myMeal**: the provider
+settings, the chat assistant, AI descriptions (enrichment), and "AI organize" (auto-categorize and
+cluster) with its review queue.
 
 ## How to use this guide (for humans and LLMs)
 
-Each issue is a fixed schema so it can be matched and acted on programmatically:
+Each issue has the same fields:
 
-- **ID** — stable identifier (`T-##`).
-- **Symptom** — what the user observes (error text, HTTP status, or behavior).
-- **Apps** — which apps it applies to.
-- **Cause** — the underlying reason.
-- **Fix** — the concrete action.
-- **Verify** — how to confirm it's resolved.
+- **ID** — a fixed identifier (`T-##`).
+- **Symptom** — what you see (error text, HTTP status or behavior).
+- **Apps** — the apps that the issue applies to.
+- **Cause** — why it occurs.
+- **Fix** — what to do.
+- **Verify** — how to check the fix.
 
-To match a report: read the **Symptom** lines top-to-bottom; the first match wins.
-Where a setting differs per app, substitute the env prefix and UI location from the
-**App reference** table at the end. All API paths are under `/api/v1`.
+Read the **Symptom** lines from top to bottom and use the first match. If a setting is different
+for each app, use the env prefix and location from the **App reference** table at the end. All API
+paths are under `/api/v1`.
 
 ---
 
 ## 0. Quick triage (decision order)
 
-1. Is a provider selected at all? → **T-01**.
-2. Provider selected but calls fail with "not fully configured"? → **T-02**.
-3. Using a local SLM and it can't connect? → **T-03**, **T-04**, **T-05**.
-4. Enrichment / import-by-name finds nothing? → **T-10**.
-5. A job stays `pending` forever? → **T-20**. A job shows `error`? → **T-22**.
-6. Categorize "applied 0 / queued everything"? → **T-30**. Nothing auto-applies? → **T-31**.
-7. Chat returns 503 / won't act? → **T-40**, **T-41**.
-8. Can't edit provider settings (403)? → **T-50**.
+1. Is no provider selected? → **T-01**.
+2. Do calls fail with "not fully configured"? → **T-02**.
+3. Can the app not connect to a local model server? → **T-03**, **T-04**, **T-05**.
+4. Does enrichment or import-by-name find nothing? → **T-10**.
+5. Does a job stay `pending`? → **T-20**. Does a job show `error`? → **T-22**.
+6. Does categorize apply 0 and queue everything? → **T-30**. Does it never apply a label? → **T-31**.
+7. Does chat return 503 or not use its tools? → **T-40**, **T-41**.
+8. Can you not change the provider settings (403)? → **T-50**.
 
 ---
 
 ## Provider setup
 
 ### T-01 — No AI provider configured
-- **Symptom:** Chat returns HTTP **503** "No AI provider configured"; `POST /jobs/<kind>` finishes with `status:"error"`, `error:"No AI provider configured…"`; enrichment does nothing.
+- **Symptom:** Chat returns HTTP **503** "No AI provider configured". `POST /jobs/<kind>` ends with `status:"error"` and `error:"No AI provider configured…"`. Enrichment writes only raw snippets (T-11).
 - **Apps:** all.
 - **Cause:** `AI_PROVIDER` (HomeHoard/myMeal) or `llm_provider` (Edibl) is blank.
-- **Fix:** Set a provider in the UI — HomeHoard **Tools → AI provider**, Edibl/myMeal **Settings** — or via the add-on option / env var (`<PREFIX>_AI_PROVIDER` = `ollama` | `openai` | `claude`; Edibl uses `<PREFIX>_LLM_PROVIDER`, and also accepts `anthropic`/`homeassistant`).
-- **Verify:** `GET /settings/ai` (HomeHoard) shows a non-empty `provider`; re-run the job → `status:"done"`.
+- **Fix:** Set a provider in the app: HomeHoard **Tools → AI provider**, Edibl/myMeal **Settings**. Or set the env var `<PREFIX>_AI_PROVIDER` to `ollama`, `openai` or `claude` (HomeHoard and myMeal also accept `ollama_cloud`). Edibl uses `<PREFIX>_LLM_PROVIDER` and also accepts `anthropic` and `homeassistant`.
+- **Verify:** `GET /settings/ai` (HomeHoard) shows a `provider`. Run the job again → `status:"done"`.
 
 ### T-02 — Provider selected but "not fully configured"
-- **Symptom:** Job/chat error "provider '<x>' is selected but not fully configured (missing API key, host, or model)".
+- **Symptom:** The error "provider '<x>' is selected but not fully configured (missing API key, host, or model)".
 - **Apps:** all.
-- **Cause:** The chosen provider is missing a required field: **openai/claude** need an API key; **ollama** needs a reachable host + model.
-- **Fix:** Provide the missing field. OpenAI-compatible **local** servers usually need no key — set a **base URL** instead (see T-03). Claude/OpenAI hosted need `<PREFIX>_ANTHROPIC_API_KEY` / `<PREFIX>_OPENAI_API_KEY`. Ollama needs `<PREFIX>_OLLAMA_URL`/`_HOST` + a pulled model.
-- **Verify:** `GET /settings/ai` shows `apiKeySet:true` (hosted) or a `baseUrl` (local); provider list marks it `available:true`.
+- **Cause:** A required field is missing. **openai/claude** need an API key. **ollama** needs a host and a model.
+- **Fix:** Enter the missing field.
+  - OpenAI or Claude: `<PREFIX>_OPENAI_API_KEY` or `<PREFIX>_ANTHROPIC_API_KEY`.
+  - Ollama: `<PREFIX>_OLLAMA_URL`/`_HOST` and a model that the server has.
+  - An OpenAI-compatible **local** server usually needs no key. Set its **base URL** (T-03).
+- **Verify:** `GET /settings/ai` shows `apiKeySet:true` (hosted) or a `baseUrl` (local). The provider list shows `available:true`.
 
 ---
 
 ## Local SLM (OpenAI-compatible)
 
-### T-03 — Point the app at a local model server (LM Studio / vLLM / llama.cpp / LocalAI)
-- **Symptom:** Want to use a local SLM but there's no "LM Studio" option.
+### T-03 — Use a local model server (LM Studio / vLLM / llama.cpp / LocalAI)
+- **Symptom:** You want to use a local model server, but the list has no "LM Studio" option.
 - **Apps:** all.
-- **Cause:** Local SLMs are reached through the **OpenAI-compatible** provider, not a dedicated option.
-- **Fix:** Choose provider **`openai`** and set the **base URL** to the server's OpenAI endpoint (usually ends in `/v1`), plus the model name. Examples: LM Studio `http://<host>:1234/v1`, vLLM/llama.cpp `http://<host>:8000/v1`, Ollama's OpenAI shim `http://<host>:11434/v1`. Env: `<PREFIX>_OPENAI_BASE_URL` (Edibl: `<PREFIX>_LLM_BASE_URL`). A key is optional for most local servers.
-- **Verify:** In HomeHoard's picker click **List models** — it should return the server's models. Then run a job.
+- **Cause:** Local servers use the **OpenAI-compatible** provider.
+- **Fix:** Select the provider **`openai`**. Set the **base URL** (it usually ends in `/v1`) and the model name. Most local servers need no key. The env var is `<PREFIX>_OPENAI_BASE_URL` (Edibl: `<PREFIX>_LLM_BASE_URL`). Examples:
+  - LM Studio: `http://<host>:1234/v1`
+  - vLLM or llama.cpp: `http://<host>:8000/v1`
+  - Ollama: `http://<host>:11434/v1`
+- **Verify:** In HomeHoard, select **List models**. It shows the models of the server. Then run a job.
 
 ### T-04 — Base URL rejected (422 "base URL host is not allowed")
-- **Symptom:** Saving the provider base URL returns **422** "base URL host is not allowed" or "must be http or https".
-- **Apps:** all (HomeHoard enforces on save + model probe; Edibl/myMeal accept any host).
-- **Cause:** SSRF guard blocks **link-local / cloud-metadata** addresses (`169.254.x.x`, `fe80::`, IPv4-mapped equivalents) to stop the server being pointed at internal metadata endpoints.
-- **Fix:** Use a normal loopback or LAN address (`http://localhost:1234/v1`, `http://192.168.x.x:1234/v1`) — those are allowed. Don't use `169.254.*`.
-- **Verify:** Re-save → 200; provider becomes active.
+- **Symptom:** You save the base URL and get **422** "base URL host is not allowed" or "must be http or https".
+- **Apps:** all (HomeHoard checks on save and on the model list; Edibl/myMeal accept any host).
+- **Cause:** The SSRF guard blocks **link-local and cloud-metadata** addresses (`169.254.x.x`, `fe80::`, IPv4-mapped equivalents), so that the server cannot call internal metadata endpoints.
+- **Fix:** Use a loopback or LAN address (`http://localhost:1234/v1`, `http://192.168.x.x:1234/v1`). Do not use `169.254.*`.
+- **Verify:** Save again → 200. The provider is active.
 
-### T-05 — Local server unreachable from the add-on container
-- **Symptom:** Job errors with a connection/timeout; **List models** returns empty.
+### T-05 — The add-on cannot reach the local server
+- **Symptom:** A job shows a connection error or timeout. **List models** is empty.
 - **Apps:** all.
-- **Cause:** The model server is bound to loopback (`127.0.0.1`) inside its own container/host, so the add-on container can't reach it; or wrong host/port.
-- **Fix:** Bind the model server to `0.0.0.0` and use the host's LAN name/IP (not `localhost`, which is the *add-on's* localhost). For Ollama: start it with `OLLAMA_HOST=0.0.0.0`. Confirm the port. myMeal has `GET /ai/discover-ollama` to probe common Ollama addresses.
-- **Verify:** `curl http://<host>:<port>/v1/models` from another machine returns data; **List models** populates.
+- **Cause:** The model server listens only on its own loopback (`127.0.0.1`), or the host or port is wrong.
+- **Fix:**
+  1. Let the model server listen on `0.0.0.0`. For Ollama, start it with `OLLAMA_HOST=0.0.0.0`.
+  2. Use the LAN name or IP of the host. Do not use `localhost`: that is the add-on itself.
+  3. Check the port. In myMeal, `GET /ai/discover-ollama` tries common Ollama addresses.
+- **Verify:** `curl http://<host>:<port>/v1/models` from another machine returns data. **List models** shows models.
 
 ---
 
 ## Enrichment & web search
 
 ### T-10 — Enrichment / "describe" / import-by-name finds nothing
-- **Symptom:** "AI descriptions" job finishes with `described:0`; per-item Describe returns **409/422**; myMeal import-by-name returns **503**.
+- **Symptom:** The "AI descriptions" job ends with `described:0`. Describe on one item returns **409/422**. myMeal import-by-name returns **503**.
 - **Apps:** HomeHoard (items), Edibl (products), myMeal (import-by-name).
-- **Cause:** Web search is **Ollama-cloud-only** (`ollama.com`) and needs its **own** key, *separate from the generation provider*. Without the search key there's nothing to search — even if a local/OpenAI/Claude provider is set.
-- **Fix:** Set the search key: `<PREFIX>_OLLAMA_SEARCH_KEY` (an ollama.com API key). The generation provider (which writes the description) can be anything; the *search* half always uses this key.
-- **Verify:** `GET /settings/ai` shows `hasSearchKey:true` (HomeHoard); re-run → `described > 0` when results exist.
+- **Cause:** Web search always uses **ollama.com** and needs its **own** key, separate from the AI provider. Without this key, the app cannot search.
+- **Fix:** Set `<PREFIX>_OLLAMA_SEARCH_KEY` to an ollama.com API key. You can use any provider to write the description.
+- **Verify:** `GET /settings/ai` shows `hasSearchKey:true` (HomeHoard). Run again → `described > 0` if the web has results.
 
 ### T-11 — Enrichment writes a raw snippet instead of a clean description
-- **Symptom:** Descriptions look like a copied web snippet, not synthesized prose.
+- **Symptom:** A description looks like text copied from a web page.
 - **Apps:** all.
-- **Cause:** A search key is set (so web search works) but **no generation provider** is configured, so synthesis falls back to the top search snippet.
-- **Fix:** Configure a provider (T-01). Then synthesis uses it.
-- **Verify:** Re-run → descriptions read as 1–2 synthesized sentences + keywords.
+- **Cause:** The search key is set, but **no AI provider** is available to write the description. The app then stores the text of the top search result.
+- **Fix:** Configure a provider (T-01).
+- **Verify:** Run again → a description has 1–2 sentences and keywords.
 
 ---
 
 ## Background jobs & the worker
 
 ### T-20 — A job stays `pending` and never runs
-- **Symptom:** `GET /jobs/<id>` stays `status:"pending"`; progress never moves.
+- **Symptom:** `GET /jobs/<id>` stays at `status:"pending"`.
 - **Apps:** all.
-- **Cause:** The background **worker poller** isn't running. It's disabled when `<PREFIX>_WORKER_ENABLED=false` (the default in the test suite) and when the app is imported without going through `create_app` (e.g. the MCP process).
-- **Fix:** Ensure `<PREFIX>_WORKER_ENABLED` is unset/true (default). In production the add-on runs `gunicorn -w 2`, and each worker starts one poller. If you run a custom single-process dev server, the poller still starts as long as WORKER_ENABLED isn't false.
-- **Verify:** The job moves to `running` then `done` within a few seconds; the log shows "job worker started".
+- **Cause:** The background **worker** does not run. `<PREFIX>_WORKER_ENABLED=false` turns it off. The test suite and the MCP process also run without it. In HomeHoard, jobs also wait during a Home Assistant backup.
+- **Fix:** Remove `<PREFIX>_WORKER_ENABLED` or set it to true (the default). The add-on runs `gunicorn -w 2`, and each worker process starts one job worker.
+- **Verify:** The job changes to `running`, then `done`. The log shows "job worker started".
 
-### T-21 — "A run is already active" / second click does nothing
-- **Symptom:** Clicking a job button again returns the same job (HTTP **202**) instead of starting a new one.
+### T-21 — A second click on a job does nothing
+- **Symptom:** You click a job button again and get the same job (HTTP **202**).
 - **Apps:** all.
-- **Cause:** By design there is **one active job per household + kind** (enforced by a partial-unique index). Re-enqueuing resumes the existing job.
-- **Fix:** Wait for the active job to finish, then run again. This is expected, not an error.
-- **Verify:** `GET /jobs?kind=<kind>` shows a single active job.
+- **Cause:** This is correct. Each household can have **one active job of each kind**. A second request returns the active job.
+- **Fix:** Wait until the job ends, then run it again.
+- **Verify:** `GET /jobs?kind=<kind>` shows one active job.
 
 ### T-22 — Job shows `status:"error"`
-- **Symptom:** `GET /jobs/<id>` → `status:"error"` with an `error` message.
+- **Symptom:** `GET /jobs/<id>` shows `status:"error"` and an `error` message.
 - **Apps:** all.
-- **Cause:** Usually provider unavailability (T-01/T-02) surfaced at run time, or "Web search isn't configured" for an enrich job (T-10). Per-item model failures are swallowed (best-effort) and do **not** error the whole job.
-- **Fix:** Read `error`, then apply the matching fix above.
-- **Verify:** Re-run → `status:"done"`.
+- **Cause:** Usually the provider is not available (T-01, T-02), or an enrich job has no search key (T-10). A model failure on one item does **not** stop the job.
+- **Fix:** Read `error` and use the fix that matches.
+- **Verify:** Run again → `status:"done"`.
 
-### T-23 — A long job appears to run twice / duplicates work
-- **Symptom:** Suspicion that a long-running job restarted.
+### T-23 — A long job appears to run twice
+- **Symptom:** You think that a long job started again.
 - **Apps:** all.
-- **Cause:** The stale-job reaper requeues a job stuck in `running` for >20 min with **no progress heartbeat** (assumed dead worker). A *live* job heartbeats each item and is never reaped.
-- **Fix:** None needed if the job is progressing. If a worker was actually killed mid-run, the requeue is correct recovery.
-- **Verify:** `updated_at` / `done` on the job advance while it runs.
+- **Cause:** If a `running` job shows **no progress for more than 20 minutes**, the app assumes that its worker stopped and puts the job back in the queue. A job that makes progress never starts again.
+- **Fix:** Do nothing while the job makes progress. If its worker did stop, the restart is correct.
+- **Verify:** `updated_at` and `done` increase while the job runs.
 
 ---
 
 ## Auto-categorize, cluster & review
 
-### T-30 — Categorize applied 0, queued everything (or queued a lot)
-- **Symptom:** Categorize result `applied:0, queued:N`; items sit in **Review**.
+### T-30 — Categorize applied 0 and queued many items
+- **Symptom:** The result is `applied:0, queued:N`, and items wait in **Review**.
 - **Apps:** all.
-- **Cause:** This is the **confidence gate** working as designed. A label/tag/category is auto-applied **only** when (a) the model's confidence ≥ threshold **and** (b) it matches something that already exists (an existing label/tag; a known Edibl category). New labels/tags are **never** auto-created, and low-confidence guesses always go to review.
-- **Fix:** Nothing is broken — review the queue and accept the good ones (your accept/reject choices train later runs). To auto-apply more, either lower `<PREFIX>_AI_CONFIDENCE_THRESHOLD` (default `0.8`, range 0–1) or pre-create the labels/tags you expect so matches can auto-apply.
-- **Verify:** Lower the threshold and re-run → `applied` rises for confident, existing-label matches.
+- **Cause:** This is correct. The app applies a label, tag or category only if (a) the confidence of the model is at or above the limit **and** (b) the label or tag exists, or the Edibl category is known. All other suggestions go to review.
+- **Fix:** Review the queue and accept the good suggestions. Later runs use your decisions as examples. To apply more automatically, make the labels first, or decrease `<PREFIX>_AI_CONFIDENCE_THRESHOLD` (default `0.8`, range 0–1).
+- **Verify:** Run again → `applied` increases for confident matches to existing labels.
 
-### T-31 — Nothing ever auto-applies, even obvious matches
-- **Symptom:** Even clearly-correct labels always land in review.
+### T-31 — The app never applies a label, even for clear matches
+- **Symptom:** Correct labels always go to review.
 - **Apps:** all (myMeal tags, HomeHoard labels, Edibl categories).
-- **Cause:** The proposed label/tag doesn't yet exist (new → always review), or (Edibl) the proposed category isn't in the built-in `CATEGORIES` set, or the threshold is too high.
-- **Fix:** Accept a few from the review queue to create the tags/labels; subsequent runs can then auto-apply matches. For Edibl, only canonical categories auto-apply (multi-word names are normalized, e.g. "dry goods" → "dry_goods"); anything else queues. Optionally lower the threshold.
-- **Verify:** After the tag/label exists, re-run → confident matches auto-apply.
+- **Cause:** The label or tag does not exist yet, the category is not in Edibl's `CATEGORIES` set, or the confidence limit is too high.
+- **Fix:** Accept some suggestions to make the labels or tags. Later runs can then apply them. Edibl applies only known categories (it changes "dry goods" to "dry_goods"). You can also decrease the limit.
+- **Verify:** When the label exists, run again → the app applies confident matches.
 
-### T-32 — Edibl: an item keeps getting re-scanned but nothing changes
-- **Symptom:** Same Edibl product re-processed on every categorize run.
+### T-32 — Edibl: each run processes the same item, but nothing changes
+- **Symptom:** Each categorize run processes the same Edibl product.
 - **Apps:** Edibl.
-- **Cause:** The model can only return `"other"` for it. `"other"` is Edibl's "uncategorized" sentinel and is **not** treated as a real categorization (so it's skipped, not applied). The product stays `category:"other"` and is eligible next run.
-- **Fix:** Expected — the AI genuinely can't categorize it. Set the category by hand, or add a *note* on the run to steer it. (This no longer accumulates duplicate review rows.)
-- **Verify:** Set a real category by hand → the product drops out of the categorize set.
+- **Cause:** The model answers `"other"`, which means "no category" in Edibl. The app does not apply it, so the next run tries the product again.
+- **Fix:** Set the category by hand, or add a *note* to the run to help the model.
+- **Verify:** After you set a category, the next run does not include the product.
 
-### T-33 — Review queue fills with duplicates of the same item
-- **Symptom:** The same item appears many times in **Review** after several runs.
-- **Apps:** all — should NOT happen on current versions.
-- **Cause:** A fixed bug where re-runs re-queued items that already had a pending suggestion.
-- **Fix:** Update to the current version; re-runs now skip items with a pending suggestion. Reject the duplicates once.
-- **Verify:** Run categorize twice → the pending count doesn't grow for already-queued items.
+### T-33 — The review queue has duplicates of the same item
+- **Symptom:** The same item is in **Review** many times after some runs.
+- **Apps:** all, old versions only.
+- **Cause:** Old versions queued an item again while it had a pending suggestion.
+- **Fix:** Update to the current version and reject the duplicates once.
+- **Verify:** Run categorize twice → the number of pending suggestions for those items does not increase.
 
-### T-34 — A per-run note or model override "did nothing"
-- **Symptom:** Setting the Note/Model fields on "AI organize" (or the enrich note/model on HomeHoard) had no visible effect.
+### T-34 — A note or model for one run has no visible effect
+- **Symptom:** The Note or Model field on "AI organize" or "AI descriptions" changes nothing.
 - **Apps:** all.
-- **Cause:** The note steers the prompt (subtle) and the model override only changes which model the **current provider** uses — it does **not** switch providers. Blank fields are ignored.
-- **Fix:** Enter a model the configured provider actually serves. To change providers, use the provider picker, not the per-run model field.
-- **Verify:** Job `params` echo the note/model (`GET /jobs/<id>` → `params`).
+- **Cause:** The note changes only the prompt, so its effect can be small. The Model field changes the model, **not** the provider. The app ignores blank fields.
+- **Fix:** Enter a model that the provider has. To use a different provider in HomeHoard, select it on **AI descriptions** or in **Tools → AI for background tasks**. In the other apps, change the provider setting.
+- **Verify:** `GET /jobs/<id>` → `params` shows the note and model.
 
-### T-35 — Accepting a cluster/family labels the wrong or too few items
-- **Symptom:** After "Accept & group/label", some expected members weren't tagged.
+### T-35 — Accepting a cluster/family labels too few items
+- **Symptom:** After "Accept & group/label", some items have no label.
 - **Apps:** all.
-- **Cause:** Members are re-checked at accept time and any that were deleted or belong to another household are dropped; clusters with fewer than 2 valid members are never proposed.
-- **Fix:** Expected safety behavior. Re-run cluster if the collection has changed.
-- **Verify:** The accept response reports `applied:<count>` of members actually tagged.
+- **Cause:** The app checks the items again when you accept, and skips items that someone deleted. It never suggests a cluster with fewer than 2 items.
+- **Fix:** This is correct. If your items changed, run cluster again.
+- **Verify:** The answer shows `applied:<count>`, the number of items.
 
 ---
 
 ## Chat assistant
 
 ### T-40 — Chat returns 503 "No AI provider configured"
-- **Symptom:** Chat panel shows a setup message or 503.
-- **Apps:** HomeHoard, Edibl, myMeal (all have chat).
-- **Cause:** Same as **T-01**.
+- **Symptom:** The chat panel shows a setup message or 503.
+- **Apps:** all.
+- **Cause:** The same as **T-01**.
 - **Fix:** Configure a provider.
 - **Verify:** Chat answers.
 
-### T-41 — Chat answers but never looks anything up / won't act
-- **Symptom:** Replies are generic; it doesn't call tools (search inventory, add stock, etc.).
+### T-41 — Chat answers but never uses its tools
+- **Symptom:** The answers are general. Chat does not search the inventory, add stock, etc.
 - **Apps:** all.
-- **Cause:** The selected model isn't **tool-calling capable** (common with small Ollama models). The loop degrades to plain answers.
-- **Fix:** Use a tool-capable model (recent Llama/Qwen tool variants, or a hosted OpenAI/Claude model). Edibl note: the `homeassistant` provider is completion-only and cannot use tools by design.
-- **Verify:** Ask "where is my drill?" (HomeHoard) — it should return a real location from your data.
+- **Cause:** The model **cannot call tools**. This is common with small Ollama models. The `homeassistant` provider in Edibl also cannot use tools.
+- **Fix:** Use a model that supports tools (recent Llama or Qwen tool variants, or an OpenAI or Claude model).
+- **Verify:** Ask "where is my drill?" (HomeHoard). The answer has a location from your data.
 
 ---
 
 ## Provider config permissions & platform
 
-### T-50 — Can't edit the AI provider (403 "instance admin privileges required")
-- **Symptom:** `GET/PUT /settings/ai` returns **403**; the provider card is hidden.
+### T-50 — You cannot change the AI provider (403 "instance admin privileges required")
+- **Symptom:** `GET/PUT /settings/ai` returns **403**, and the app does not show the provider card.
 - **Apps:** HomeHoard.
-- **Cause:** The AI provider config is **instance-wide** and editable only by the **founding household's owner** (the earliest-created group with an owner someone can sign in as, so on a standalone install whoever registered first), because it drives shared outbound calls. Edibl/myMeal store provider config **per household** instead.
-- **Fix:** Sign in as the founding owner, or set the provider via the add-on options / env instead of the UI.
-- **Verify:** As the founding owner, the AI provider card appears and saves.
+- **Cause:** All households share the AI provider, so only the **owner of the first household** can change it. This is the oldest household with an owner who can sign in (on a standalone install, the person who registered first). Edibl/myMeal have a provider **for each household**.
+- **Fix:** Sign in as that owner, or set the provider with env vars.
+- **Verify:** That owner sees the AI provider card and can save.
 
-### T-51 — Container crashes on startup with an httpx `proxies` TypeError
-- **Symptom:** `TypeError: Client.__init__() got an unexpected keyword argument 'proxies'` when the OpenAI/Anthropic provider is first used.
+### T-51 — Startup or first use fails with an httpx `proxies` TypeError
+- **Symptom:** `TypeError: Client.__init__() got an unexpected keyword argument 'proxies'` on the first use of the OpenAI/Anthropic provider.
 - **Apps:** all.
-- **Cause:** An old `openai`/`anthropic` SDK pinned below the httpx-0.28 compatibility floor.
-- **Fix:** Rebuild against current requirements (`openai>=1.55.3`, `anthropic>=0.42.0`). A pure-Ollama install is unaffected (those SDKs are lazy-imported).
-- **Verify:** Selecting OpenAI/Claude and running a job succeeds.
+- **Cause:** The `openai`/`anthropic` SDK is too old for httpx 0.28.
+- **Fix:** Build again with the current requirements (`openai` 1.55.3 or newer, `anthropic` 0.42.0 or newer). An Ollama-only install does not load these SDKs.
+- **Verify:** Select OpenAI or Claude and run a job. It completes.
 
-### T-52 — A saved API key can't be cleared / "Disabled" reverts to an env provider
-- **Symptom:** Choosing "Disabled" or leaving a key blank doesn't stick.
+### T-52 — A saved API key does not clear, or "Disabled" goes back to an env provider
+- **Symptom:** You leave the key blank or select "Disabled", but the old value comes back.
 - **Apps:** HomeHoard.
-- **Cause:** Blank UI values fall back to the add-on/env config. Explicit disable and key-clear are supported but distinct actions.
-- **Fix:** Use **Disabled** in the provider dropdown (it stores an explicit off that overrides env), and **Clear saved key** to remove a stored key. Re-entering a blank key never wipes a saved one (by design).
-- **Verify:** `GET /settings/ai` reflects `provider:""` and `apiKeySet:false`.
+- **Cause:** A blank field means "no change", so it never deletes a saved key. The app uses the add-on or env value if no value is saved.
+- **Fix:** To turn AI off, select **Disabled** in the provider list. This also overrides the env value. To delete a saved key, select **Clear saved key**.
+- **Verify:** `GET /settings/ai` shows `provider:""` and `apiKeySet:false`.
 
 ---
 
 ## App reference
 
-Substitute `<PREFIX>` and locations per app.
+Replace `<PREFIX>` and the locations with the values for your app.
 
 | | HomeHoard | Edibl | myMeal |
 |---|---|---|---|
 | Env prefix | `HBOX_` | `EDIBL_` | `MYMEAL_` |
-| Provider config | **Tools → AI provider** (instance-admin, founding owner) | **Settings** / add-on options (per household) | **Settings** / add-on options (per household) |
+| Provider config | **Tools → AI provider** (owner of the first household) | **Settings** / add-on options (per household) | **Settings** / add-on options (per household) |
 | Provider var | `HBOX_AI_PROVIDER` | `EDIBL_LLM_PROVIDER` | `MYMEAL_AI_PROVIDER` |
-| Providers | ollama, openai, claude | ollama, openai, anthropic, homeassistant | claude, openai, ollama, ollama_cloud |
+| Providers | ollama, ollama_cloud, openai, claude | ollama, openai, anthropic, homeassistant | claude, openai, ollama, ollama_cloud |
 | Base URL var | `HBOX_OPENAI_BASE_URL` | `EDIBL_LLM_BASE_URL` | `MYMEAL_OPENAI_BASE_URL` (`openai_base_url` add-on option) |
 | Web-search key | `HBOX_OLLAMA_SEARCH_KEY` | `EDIBL_OLLAMA_SEARCH_KEY` | `MYMEAL_OLLAMA_SEARCH_KEY` |
 | Confidence threshold | `HBOX_AI_CONFIDENCE_THRESHOLD` | `EDIBL_AI_CONFIDENCE_THRESHOLD` | `MYMEAL_AI_CONFIDENCE_THRESHOLD` |
 | Worker toggle | `HBOX_WORKER_ENABLED` | `EDIBL_WORKER_ENABLED` | `MYMEAL_WORKER_ENABLED` |
-| Chat | **Assistant** page | chat FAB (bottom-right) | chat widget |
+| Chat | chat button (bottom-right) | chat button (bottom-right) | chat widget |
 | Bulk AI job(s) | `enrich`, `categorize`, `cluster` | `enrich`, `categorize`, `cluster` | `nutrition`, `categorize`, `cluster` |
 | Categorize target | item labels (M2M) | product `category` (+ `family` for cluster) | recipe tags (M2M) |
 | Review page | **Review** (Utilities nav) | **Review** (Utilities nav) | **Review** (nav) |
 
-### Key invariants (so you don't chase non-bugs)
-- Web search is **always** Ollama-cloud (`ollama.com`) and needs its own key, independent of the generation provider.
-- New labels/tags are **never** auto-created; they always go to review.
-- One active background job per household + kind; re-enqueue resumes it.
-- Confidence threshold default is `0.8`; only existing labels/tags (and known Edibl categories) auto-apply.
-- Provider/model overrides are per-run on organize/enrich only, and never switch providers.
+### Rules that always apply
+- Web search always uses `ollama.com` and needs its own key, separate from the AI provider.
+- The app never makes a new label or tag without your review.
+- Each household has one active background job of each kind.
+- The default confidence limit is `0.8`. The app applies only existing labels/tags (and known Edibl categories).
+- A model that you enter for one run does not change the provider.
