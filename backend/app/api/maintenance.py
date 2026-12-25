@@ -55,6 +55,12 @@ def _spawn_next(entry: MaintenanceEntry) -> None:
     ))
 
 
+def _refuse_negative_cost(value) -> None:
+    """422 on a negative cost, the same rule items apply to prices (items._validate_money)."""
+    if money.is_negative(value):
+        abort(422, description="cost must not be negative")
+
+
 def _get_item(item_id) -> Item:
     item = get_owned_or_404(Item, item_id)
     if not vault.readable(item):
@@ -128,6 +134,7 @@ def list_entries(item_id):
 def create_entry(item_id):
     item = _get_item(item_id)
     data = json_body()
+    _refuse_negative_cost(data.get("cost"))
     entry = MaintenanceEntry(
         name=data.get("name", ""),
         description=data.get("description", ""),
@@ -168,6 +175,7 @@ def update_entry(item_id, entry_id):
     if "description" in data:
         entry.description = data["description"]
     if "cost" in data:
+        _refuse_negative_cost(data["cost"])
         entry.cost = money.to_money(data["cost"])
     if "scheduledDate" in data:
         entry.scheduled_date = _parse_dt(data["scheduledDate"])
