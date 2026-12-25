@@ -5,6 +5,7 @@ import { shortDate } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import EmptyState from '../components/EmptyState.vue'
+import McpStatusCard from '../components/McpStatusCard.vue'
 import { isIngress } from '../utils/bugReport'
 
 const ui = useUI()
@@ -134,6 +135,9 @@ const mcpUrl = computed(() => {
     Anyone who can reach this port is the household owner. Turn <code>disable_auth</code> off,
     or stop publishing the port.
   </div>
+
+  <!-- Owner-only: is the MCP sidecar serving, and if not, why and the fix -->
+  <McpStatusCard v-if="isOwner" />
 
   <!-- Add-on users: zero-config reassurance -->
   <div class="card info-card" style="margin-bottom:16px">
