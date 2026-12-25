@@ -51,6 +51,29 @@ def test_scheduled_runs_fail_when_a_scanner_could_not_run():
     assert "continue-on-error: ${{ github.event_name != 'schedule' }}" in wf
 
 
+def test_pip_audit_audits_the_lock_and_scheduled_runs_fail_when_it_cannot_complete():
+    wf = _security_scan()
+    job = wf[wf.index("  python-deps:"): wf.index("  npm-deps:")]
+    # The shipped pins (hash-locked file), not the re-resolved requirements.txt.
+    assert "pip-audit -r backend/requirements.lock --require-hashes" in job
+    assert "pip-audit -r backend/requirements.txt" not in job
+    assert 'python-version: "3.14"' in job  # same Python as the image
+    # Findings stay advisory; a report-less (incomplete) run fails on schedule.
+    assert "-f json -o pip-audit.json" in job
+    verify = job[job.index("Verify the audit completed"):]
+    assert "json.load(open(\"pip-audit.json\"))" in verify
+    assert "if: always() && steps.install.outcome == 'success'" in verify
+    assert "continue-on-error: ${{ github.event_name != 'schedule' }}" in verify
+    audit = job[job.index("name: pip-audit\n"): job.index("Verify the audit completed")]
+    assert "continue-on-error: true" in audit
+
+
+def test_relock_script_reads_the_image_tag_from_the_dockerfile():
+    script = (ROOT / "scripts/relock.sh").read_text()
+    assert "pip-compile" in script and "--generate-hashes" in script
+    assert "Dockerfile" in script and "docker run" in script
+
+
 def _norm(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
@@ -74,7 +97,7 @@ def test_image_installs_only_hash_locked_requirements():
 
 
 def test_lock_matches_requirements_txt_and_every_entry_has_hashes():
-    # A Dependabot bump of requirements.txt must be followed by `sh tools/relock.sh`;
+    # A Dependabot bump of requirements.txt must be followed by `scripts/relock.sh`;
     # this fails until it is, so the image never silently keeps the old pin.
     lock = _lock_entries()
     assert len(lock) > 40
@@ -84,7 +107,7 @@ def test_lock_matches_requirements_txt_and_every_entry_has_hashes():
         m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^\s#]+)", line)
         if m:
             assert lock.get(_norm(m.group(1)), (None,))[0] == m.group(3), (
-                f"requirements.lock is stale for {m.group(1)}; run: sh tools/relock.sh"
+                f"requirements.lock is stale for {m.group(1)}: run scripts/relock.sh and commit backend/requirements.lock"
             )
 
 
@@ -151,10 +174,10 @@ def test_addon_does_not_map_share_and_documents_manager_role():
     assert "python:3.11" not in (ROOT / "homehoard/apparmor.txt").read_text()
 
 
-def test_compose_closes_registration_by_default():
-    # HH-13: a published port must not let the first visitor become instance admin.
+def test_compose_leaves_registration_to_close_itself():
+    # HH-13: unset = open only until the first account exists (api/users.py).
     compose = (ROOT / "docker-compose.yml").read_text()
-    assert 'HBOX_ALLOW_REGISTRATION: "${HBOX_ALLOW_REGISTRATION:-false}"' in compose
+    assert 'HBOX_ALLOW_REGISTRATION: "${HBOX_ALLOW_REGISTRATION:-}"' in compose
     assert 'HBOX_ALLOW_REGISTRATION: "true"' not in compose
 
 

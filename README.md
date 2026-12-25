@@ -67,10 +67,10 @@ Three steps:
 
 1. **Create your household** — register from the sign-in page (**Sign in →
    Need an account? Register**); the household is created with it (API:
-   `POST /users/register`). The bundled `docker-compose.yml` ships with
-   registration **closed**; to create the first account set
-   `HBOX_ALLOW_REGISTRATION=true` in your `.env`, start it, register, then
-   remove the line and restart. Running behind the Home Assistant add-on, or with
+   `POST /users/register`). With the bundled `docker-compose.yml`, sign-up is open only until the
+   first account exists and then closes by itself, so register right after the
+   first start (set `HBOX_ALLOW_REGISTRATION=true` in your `.env` to keep it
+   open). Running behind the Home Assistant add-on, or with
    `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
    this step is done for you.
 2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
@@ -260,7 +260,8 @@ integration — so an **LLM-powered** Assist can call them directly. Everything
   `suggest_placement` (*"where should this go?"* — ranks bins/locations by where
   similar items already live)
 - **Act** — `check_out_item`, `check_in_item`, `set_checkout_details`,
-  `update_item` (edit details), `move_item` (into a bin/location)
+  `update_item` (edit details), `move_item` (into a bin/location),
+  `merge_duplicate_items` (preview, then confirm) and `undo_merge` (reverses a merge)
 
 > Adding and deleting items are intentionally **not** exposed to Home Assistant —
 > do that in the app. HA is for finding, checking out, editing, and moving.
@@ -608,6 +609,12 @@ pip install -r requirements.txt
 python seed.py          # optional demo data
 python run.py           # serves http://localhost:7745
 ```
+
+**Dependencies:** `backend/requirements.txt` is the human-edited input (and what
+Dependabot bumps); the image installs the hash-locked `backend/requirements.lock`.
+After changing `requirements.txt` (including a Dependabot PR), run
+`scripts/relock.sh` and commit `backend/requirements.lock` (needs Docker; it
+resolves on the image's own Python).
 
 Frontend (hot-reload dev server, proxies /api to :7745):
 
