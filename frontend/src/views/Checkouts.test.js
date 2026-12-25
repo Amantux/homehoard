@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
 }))
 
 const { api } = await import('../api')
+const { addDays, localToday } = await import('../utils/snooze')
 const Checkouts = (await import('./Checkouts.vue')).default
 
 // One checkout row as GET /api/v1/checkouts returns it: the server computes
@@ -85,5 +86,25 @@ describe('Checkouts due badges', () => {
     expect(due.find('.badge.warn').exists()).toBe(false)
     expect(due.find('.badge.danger').exists()).toBe(false)
     expect(due.text()).toBe('—')
+  })
+})
+describe('Checkouts snooze', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('offers a snooze on an overdue lend only, and posts a calendar day for it', async () => {
+    wrapper = await mountCheckouts([row({ id: 'late', name: 'Ladder', overdue: true }), row()])
+    expect(wrapper.find('button[aria-label="Snooze Drill"]').exists()).toBe(false)
+    // The answer is the item: its low-stock snooze (snoozedUntil) is not this
+    // list's, so the row must dim from checkoutSnoozedUntil alone.
+    api.post.mockResolvedValueOnce({ snoozedUntil: null, checkoutSnoozedUntil: '2099-01-02T00:00:00+00:00' })
+    await wrapper.find('button[aria-label="Snooze Ladder"]').trigger('click')
+    const day = addDays(localToday(), 30)
+    await wrapper.find('input[type="date"]').setValue(day)
+    await wrapper.findAll('button').find((b) => b.text() === 'Set').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: day })
+    expect(wrapper.find('tbody tr').classes()).toContain('snoozed')
   })
 })

@@ -18,7 +18,8 @@ from ..extensions import db
 from ..models import Item, ItemHolding
 from ..timeutil import to_local, utcnow
 from .alerts import EXPIRING_SOON_DAYS  # alerts imports restock only inside alert_digest: no cycle
-from . import vault
+from . import reasons, vault
+from .report_dates import is_snoozed, today_local
 
 
 def restock_state(item, now=None) -> dict | None:
@@ -29,7 +30,7 @@ def restock_state(item, now=None) -> dict | None:
     the digest's window, so a restock row can say how fresh the stock is."""
     if item.min_quantity is None:
         return None
-    from ..schemas.serializers import num  # local: schemas imports services
+    from ..schemas.serializers import iso, num  # local: schemas imports services
     on_hand = item.quantity or 0
     threshold = item.min_quantity
     target = item.target_quantity if item.target_quantity is not None else threshold
@@ -44,30 +45,48 @@ def restock_state(item, now=None) -> dict | None:
     # digest lists it, so the row must flag it.
     expires_on = item.expires_on
     today = to_local(now or utcnow()).date()
-    return {
+    # Sold or archived: the household no longer keeps it, so nothing is low.
+    is_low = on_hand <= threshold and not item.archived and item.sold_date is None
+    state = {
         "id": item.id,
         "name": item.name,
         "onHand": num(on_hand),
         "threshold": num(threshold),
         "target": num(target),
         "suggestedQuantity": num(need),
-        # Sold or archived: the household no longer keeps it, so nothing is low.
-        "isLow": on_hand <= threshold and not item.archived and item.sold_date is None,
+        "isLow": is_low,
         "expiresOn": expires_on.date().isoformat() if expires_on else None,
         "isExpiringSoon": (
             expires_on is not None
             and expires_on.date() <= today + timedelta(days=EXPIRING_SOON_DAYS)
         ),
+        # Reported even while the snooze is live: the purchase route validates
+        # against this state, and a snoozed row the user buys from must still
+        # clear. Push surfaces filter on the snooze in restock_suggestions().
+        "snoozedUntil": iso(item.snoozed_until),
     }
+    if is_low:
+        # Explain the row with the very values that made it low. num() is
+        # value-preserving, so the params equal the onHand/threshold on the row.
+        state["reason"] = reasons.make_reason(
+            reasons.BELOW_MINIMUM, min=num(threshold), current=num(on_hand))
+    return state
 
 
-def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
+def restock_suggestions(gid, *, include_hidden=None, include_snoozed=False,
+                        now=None) -> list[dict]:
     """Everything at/below its threshold, lowest first.
 
     Vault-aware via the standard query filter: an unlocked session sees its
     hidden consumables' needs, a locked one does not. The notifier digest must
     NOT pass include_hidden — it uses `never_hidden` semantics by calling this
     with the default in a request-less context, where visible() excludes.
+
+    Snoozed consumables drop out by default: the push surfaces (digest, HA
+    summary and its to-do entity) want the silence. The app's own lists
+    (GET /restock, the assistant) pass ``include_snoozed=True`` so a snoozed
+    row stays visible, carrying snoozedUntil, instead of vanishing. ``now`` is
+    injectable for testing, like alert_digest's.
     """
     q = vault.visible(
         db.session.query(Item).filter(
@@ -77,8 +96,11 @@ def restock_suggestions(gid, *, include_hidden=None) -> list[dict]:
         ),
         include_hidden=include_hidden,
     )
+    today = today_local(gid, now=now)
     out = []
     for item in q.all():
+        if not include_snoozed and is_snoozed(item.snoozed_until, today):
+            continue
         st = restock_state(item)
         if st is None or not st["isLow"]:
             continue

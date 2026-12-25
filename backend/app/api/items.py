@@ -12,7 +12,7 @@ from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Locatio
                       Attachment, MaintenanceEntry, CheckoutEntry, QrTag)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body
+from ._validation import json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
@@ -632,6 +632,9 @@ def restock_restocked(item_id):
                                "quantity HomeHoard can store")
     holding.quantity = total
     resync_item(item)
+    # Bought: the snooze ends with the purchase, in the same commit — a stale
+    # snooze must never mask the NEXT low-stock round.
+    item.snoozed_until = None
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),
@@ -643,10 +646,40 @@ def restock_restocked(item_id):
 def restock():
     """Consumables at/below their min threshold, with a suggested buy amount.
     The policy lives in services/restock.py, shared with the HA summary and the
-    notifier digest so all three agree on what "running low" means."""
+    notifier digest so all three agree on what "running low" means.
+
+    include_snoozed: this is the app's list — a snoozed row stays (the UI dims
+    it, from snoozedUntil) rather than vanishing; only the push surfaces drop it."""
     from ..services.restock import restock_suggestions
-    items = restock_suggestions(current_group().id)
+    items = restock_suggestions(current_group().id, include_snoozed=True)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.post("/items/<item_id>/snooze")
+@login_required
+def snooze_item(item_id):
+    """Quiet this item's LOW-STOCK attention until a calendar day. Body:
+    {"until": "YYYY-MM-DD"}, a day after the household's today; the row is back
+    ON that day. While it is snoozed the digest, the HA summary and the to-do
+    list go quiet on its low stock; /restock keeps it, carrying snoozedUntil.
+    A checkout has its own snooze (POST /items/<id>/checkout/snooze), so this
+    never quiets a late loan. Buying it, or a stock edit that takes it off the
+    list, ends the snooze too."""
+    item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    item.snoozed_until = snooze_until(json_body(), current_group())
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.delete("/items/<item_id>/snooze")
+@login_required
+def unsnooze_item(item_id):
+    """Clear the snooze. Idempotent: an item that is not snoozed answers the
+    same 200 with snoozedUntil null."""
+    item = _get(item_id)
+    item.snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
 
 
 @bp.post("/items")

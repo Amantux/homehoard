@@ -20,7 +20,7 @@ from ...models import CheckoutEntry, Item, Label, Location, QrTag
 from .base import AIProvider
 from .. import vault
 from ..holdings import lock_item
-from ...timeutil import as_utc, iso_utc, utcnow
+from ...timeutil import iso_utc, to_local, utcnow
 from ...logging_setup import request_id_var
 from ..jobs import JobError
 
@@ -345,17 +345,20 @@ def execute_tool(gid: str, name: str, args: dict):
 
     if name == "list_restock":
         from ..restock import restock_suggestions  # local: policy lives once
-        return restock_suggestions(gid)
+        # In-app answer, like GET /restock: a snoozed row is still low, and
+        # carries snoozedUntil so the assistant can say so.
+        return restock_suggestions(gid, include_snoozed=True)
 
     if name == "list_checkouts":
         from .. import vault  # local: the sibling branches shadow the module name
-        now = utcnow()
+        from ..report_dates import is_past_due  # local: one overdue rule
+        today = to_local(utcnow()).date()
         rows = (vault.visible(db.session.query(Item))
                 .filter(Item.group_id == gid, Item.checked_out.is_(True))
                 .order_by(Item.checked_out_at.asc()).all())
         return [{"id": i.id, "name": i.name, "to": i.checked_out_to or "",
                  "due": iso_utc(i.checkout_due),
-                 "overdue": bool(i.checkout_due and as_utc(i.checkout_due) < now)}
+                 "overdue": is_past_due(i.checkout_due, today)}
                 for i in rows]
 
     if name == "check_out_item":
@@ -381,6 +384,9 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out_to = person
         it.checked_out_at = utcnow()
         it.checkout_due = _parse_dt(args.get("due"))
+        # A new lend is a new round, as in POST /items/<id>/checkout: an old
+        # checkout snooze must never mask this one going overdue.
+        it.checkout_snoozed_until = None
         db.session.add(CheckoutEntry(action="out", person=person,
                                      due=it.checkout_due, item_id=it.id))
         db.session.flush()  # stage only — the request owns the single commit
@@ -399,6 +405,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out_to = ""
         it.checked_out_at = None
         it.checkout_due = None
+        it.checkout_snoozed_until = None  # back home: its checkout snooze ends too
         db.session.flush()
         return {"ok": True, "id": it.id, "checkedIn": it.name}
 

@@ -33,12 +33,28 @@ def resync_item(item) -> None:
     holdings = list(item.holdings)
     if not holdings:
         item.quantity = 0
+    else:
+        item.quantity = round(sum(h.quantity or 0 for h in holdings), 4)
+        # Primary = the largest holding; tie-broken by id so it's deterministic.
+        primary = min(holdings, key=lambda h: (-(h.quantity or 0), h.id or ""))
+        item.location_id = primary.location_id
+        item.bin_id = primary.bin_id
+    _end_restock_snooze_when_not_low(item)
+
+
+def _end_restock_snooze_when_not_low(item) -> None:
+    """A low-stock snooze belongs to the round it was set for. Once the item is
+    off the restock list (refilled through the form or a placement, its minimum
+    lowered, sold or archived) that round is over, so the snooze ends here —
+    every stock write recomputes through resync_item — and the next time it
+    runs low the digest and Home Assistant say so. A stale snooze must never
+    mask the next round."""
+    if item.snoozed_until is None:
         return
-    item.quantity = round(sum(h.quantity or 0 for h in holdings), 4)
-    # Primary = the largest holding; tie-broken by id so it's deterministic.
-    primary = min(holdings, key=lambda h: (-(h.quantity or 0), h.id or ""))
-    item.location_id = primary.location_id
-    item.bin_id = primary.bin_id
+    from .restock import restock_state  # local: restock is the one "is low" policy
+    state = restock_state(item)
+    if state is None or not state["isLow"]:
+        item.snoozed_until = None
 
 
 def ensure_holding(item) -> None:

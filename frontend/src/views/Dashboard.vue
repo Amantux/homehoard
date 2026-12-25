@@ -9,6 +9,7 @@ import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import GettingStartedChecklist from '../components/GettingStartedChecklist.vue'
+import RowReason from '../components/RowReason.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
@@ -105,9 +106,19 @@ const tiles = () => [
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
+        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:flex-start">
           <span class="badge danger">{{ attention.overdueLends.length }} {{ severityLabel('overdue') }}</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
+          <!-- Each lend names who has it and, under it, the rule that flagged it
+               ("Overdue by 4 days"). No "What counts here" header on this card:
+               its other lines are bare counts, so a header phrased from the lends
+               alone would describe a quarter of the card. -->
+          <span>
+            <span v-for="i in attention.overdueLends.slice(0, 3)" :key="i.id" style="display:block">
+              {{ i.to ? `${i.name} (${i.to})` : i.name }}
+              <RowReason :reason="i.reason" :row="i" />
+            </span>
+            <span v-if="attention.overdueLends.length > 3">…</span>
+          </span>
         </router-link>
         <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
           <span class="badge danger">{{ severityLabel('maintenanceOverdue') }}</span>

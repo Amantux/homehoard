@@ -6,7 +6,10 @@ import { shortDate } from '../format'
 import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import SnoozeControl from '../components/SnoozeControl.vue'
 import { useLoader } from '../components/useLoader'
+import { useSnooze } from '../components/useSnooze'
+import { isSnoozed } from '../utils/snooze'
 
 const router = useRouter()
 const ui = useUI()
@@ -15,6 +18,16 @@ const checkingIn = ref('') // item id with a pending check-in, so its button sho
 
 const { loading, error, reload: load } = useLoader(async () => {
   rows.value = (await api.get('/checkouts')).items
+})
+// An overdue lend you can't chase today (the borrower is away) can be snoozed:
+// the digest and Home Assistant go quiet on it, this list keeps it, dimmed.
+// Checking it in ends the snooze on the server. The checkout's own snooze: it
+// never quiets the item's low stock (that one lives on the Restock page).
+const { snoozing, snooze, clear } = useSnooze({
+  url: (r) => `/items/${r.id}/checkout/snooze`,
+  field: 'checkoutSnoozedUntil',
+  apply: (r, until) => { rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, snoozedUntil: until } : x)) },
+  onGone: () => load(),
 })
 
 // Overdue first — that is what someone opens this page to see.
@@ -54,9 +67,17 @@ async function checkIn(row) {
         <tr><th>Item</th><th>Who</th><th>Since</th><th>Due</th><th></th></tr>
       </thead>
       <tbody>
-        <tr v-for="r in sorted" :key="r.id" class="clickable"
+        <tr v-for="r in sorted" :key="r.id" class="clickable" :class="{ snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
-          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
+          <td>
+            <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <!-- Only an overdue lend nags, so only it (or one already snoozed)
+                 offers a snooze. @click.stop: acting must not also navigate. -->
+            <div v-if="r.overdue || isSnoozed(r.snoozedUntil)" @click.stop>
+              <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
+                             @snooze="snooze(r, $event)" @clear="clear(r)" />
+            </div>
+          </td>
           <td>{{ r.checkedOutTo || '—' }}</td>
           <td>{{ shortDate(r.checkedOutAt) }}</td>
           <td>

@@ -344,6 +344,32 @@ describe('Report inventory data-completeness', () => {
     wrapper = w
     expect(wrapper.text()).toContain('All key facts present')
   })
+
+  // ---- row reasons and the listing header ------------------------------------
+
+  it('explains a flagged row in a text line under its name', async () => {
+    // Frozen at 2026-12-09, so the 2026-12-20 expiry is 11 days out.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 9, 12, 0))
+    try {
+      const report = makeGapReport()
+      report.items = [
+        { ...report.items[0], warrantyStatus: 'expiring',
+          reason: { rule: 'warranty_expiring_soon', params: { days: 60, expires: '2026-12-20' } } },
+        ...report.items.slice(1),
+      ]
+      api.getReport.mockResolvedValue(report)
+      const { wrapper: w } = await mountReport('/reports/inventory')
+      wrapper = w
+      const rows = wrapper.find('table.items').findAll('tbody tr')
+      expect(rows[0].find('.row-reason').text()).toBe(
+        'Warranty expires in 11 days (within 60-day window)')
+      // A row without a reason renders exactly as before: no reason element.
+      expect(rows[1].find('.row-reason').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('Report inventory attention', () => {

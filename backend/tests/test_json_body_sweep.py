@@ -37,6 +37,7 @@ ROUTES = {
     "attachments": ("put", _attachment),
     "bins": ("post", lambda c: f"{H}/bins"),
     "chat": ("post", lambda c: f"{H}/chat"),
+    "checkout": ("post", lambda c: f"{H}/items/{_item(c)}/checkout/snooze"),
     "groups": ("put", lambda c: f"{H}/groups"),
     "holdings": ("post", lambda c: f"{H}/items/{_item(c)}/holdings"),
     "items": ("post", lambda c: f"{H}/items"),
