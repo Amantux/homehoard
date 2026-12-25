@@ -18,6 +18,7 @@ from .vault import VaultAttempt, VaultUnlock  # noqa: F401
 from .chat import ChatSession, ChatMessage  # noqa: F401
 from .job import Job  # noqa: F401
 from .ai_suggestion import AiSuggestion  # noqa: F401
+from .stocktake import Stocktake, StocktakeLine  # noqa: F401
 
 __all__ = [
     "VaultUnlock",
@@ -27,6 +28,8 @@ __all__ = [
     "ChatMessage",
     "Job",
     "AiSuggestion",
+    "Stocktake",
+    "StocktakeLine",
     "Group",
     "GroupInvitation",
     "User",

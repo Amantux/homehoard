@@ -567,6 +567,7 @@ def _register_blueprints(app):
     from .api.notifiers import bp as notifiers_bp
     from .api.qrtags import bp as qrtags_bp
     from .api.reports import bp as reports_bp
+    from .api.stocktakes import bp as stocktakes_bp
     from .api.suggestions import bp as suggestions_bp
     from .api.tokens import bp as tokens_bp
     from .api.users import bp as users_bp
@@ -589,6 +590,7 @@ def _register_blueprints(app):
         ha_bp,
         lookup_bp,
         checkout_bp,
+        stocktakes_bp,
         tokens_bp,
         reports_bp,
         chat_bp,

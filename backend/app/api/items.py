@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
 from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
-                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag)
+                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body, snooze_until
@@ -496,6 +496,10 @@ def merge_items(item_id):
         keep.checkout_entries.append(ce)
     for tag in tags:
         tag.item = keep
+    # And its stocktake lines: they are about placements that just moved, and would
+    # go with the source row, losing what was counted without a word.
+    for line in db.session.query(StocktakeLine).filter_by(item_id=source.id):
+        line.item = keep
     # Notes/details: keep's win; fill blanks from the source so data isn't lost.
     for attr in ("description", "notes", "manufacturer", "model_number",
                  "serial_number", "barcode"):
