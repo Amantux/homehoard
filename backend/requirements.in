@@ -15,7 +15,7 @@ passlib==1.9.6
 # bcrypt 5 raises on a secret over 72 bytes instead of ignoring the tail; app/auth.py's
 # bcrypt_secret() cuts every secret to the 72 bytes bcrypt reads, so hashes made
 # before the 72-byte limit still verify (tests/test_secret_strength.py).
-bcrypt==5.0.0
+bcrypt==5.1.0
 python-dotenv==1.2.4
 qrcode[pil]==8.3.1
 # Photo thumbnails (services/thumbnails.py). Already present transitively via
@@ -32,5 +32,5 @@ httpx==0.29.0
 # the anthropic SDK. A pure-Ollama install never imports these.
 # Both SDKs now send through httpx2 (their own dependency), not the httpx pinned
 # above; services/ai normalises their errors (any Exception) to ProviderError.
-anthropic==2.5.0
-openai==3.46.0
+anthropic==2.25.0
+openai==3.75.0
