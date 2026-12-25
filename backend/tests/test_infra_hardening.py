@@ -177,6 +177,27 @@ def test_every_workflow_action_is_pinned_to_a_commit_sha_with_a_version_comment(
                 assert re.search(r"@[0-9a-f]{40}\s+# ", line), f"{wf.name}: {line.strip()}"
 
 
+def _relock_run_lines(wf: str) -> list[str]:
+    """Every command line of every `run:` body (single- and multi-line), in order."""
+    out: list[str] = []
+    src = wf.splitlines()
+    i = 0
+    while i < len(src):
+        m = re.match(r"^(\s+)run:\s*(.*)$", src[i])
+        i += 1
+        if not m:
+            continue
+        indent, rest = len(m.group(1)), m.group(2).strip()
+        if rest and rest not in ("|", ">", "|-", ">-"):
+            out.append(rest)
+            continue
+        while i < len(src) and (not src[i].strip() or len(src[i]) - len(src[i].lstrip()) > indent):
+            if src[i].strip() and not src[i].strip().startswith("#"):
+                out.append(src[i].strip())
+            i += 1
+    return out
+
+
 def test_relock_workflow_is_dependabot_only_and_least_privilege():
     wf = _relock_wf()
     # Runs the base branch's copy with a write token, so the trigger and the
@@ -205,10 +226,25 @@ def test_relock_workflow_never_runs_code_from_the_pr_branch():
     # The PR head is never the checkout ref, and the only thing run from the
     # workspace is the base copy of scripts/relock.sh.
     assert "ref: ${{ github.event.pull_request.head" not in wf
-    runs = re.findall(r"^\s+run: (?:sh|bash|python3?|\./)\S*\s*(\S*)", wf, re.M)
-    assert runs == ["scripts/relock.sh"], runs
-    # The requirements file is vetted as data before it reaches pip-compile.
-    assert "://" in wf and "not relocking" in wf
+    lines = _relock_run_lines(wf)
+    # Before the head checkout only scripts/relock.sh (base copy) may be run.
+    head_i = next(i for i, l in enumerate(lines) if re.search(r"git checkout\b.*\$HEAD_SHA", l))
+    interp = re.compile(r"^(?:sh|bash|python3?|node|make|pip3?|source|\.|\./\S*|\S+\.(?:sh|py))\b|^(?:sh|bash|python3?)\s")
+    execs_before = [l for l in lines[:head_i] if interp.match(l)]
+    assert execs_before == ["sh scripts/relock.sh"], execs_before
+    # After the PR tree is checked out nothing may execute from it: only
+    # git plumbing and trivial shell. This covers the multi-line push step.
+    allowed = ("cp ", "git ", "echo ", "exit ", "fi", "if ", "set ", "auth=", "printf ",
+               "-c ", "-m ", "commit ", "push ", "backend/")
+    for l in lines[head_i + 1:]:
+        assert l.startswith(allowed) and not interp.match(l), f"runs code after the PR checkout: {l}"
+    # The requirements file is vetted as data before it reaches pip-compile:
+    # the head-commit file-set refusal and the option/URL grep, by exact text.
+    joined = "\n".join(lines)
+    assert r"grep -vxE 'backend/requirements\.(txt|lock)'" in joined
+    assert 'git diff --name-only "$HEAD_SHA~1" "$HEAD_SHA"' in joined
+    assert r"grep -nE '^[[:space:]]*-|://|[[:space:]]@[[:space:]]' " in joined
+    assert "not relocking" in joined and joined.count("exit 1") >= 2
     # No force push.
     assert "--force" not in wf and "push -f" not in wf
 
