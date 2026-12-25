@@ -168,7 +168,7 @@ class HomeHoardCard extends HTMLElement {
           <div class="row">
             <input id="q" placeholder="Item, bin, or location…" />
             <button id="locate">Where is it?</button>
-            <button class="sec" id="contents">What's inside?</button>
+            <button class="sec" id="contents">What is inside?</button>
           </div>
           <div class="answer" id="ans_find"></div>
         </div>

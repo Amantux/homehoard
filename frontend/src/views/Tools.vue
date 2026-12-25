@@ -496,7 +496,8 @@ const actions = [
 
   <div class="card">
     <h2>AI descriptions</h2>
-    <p class="muted">HomeHoard finds each item online (Ollama web search) and saves a short description. Search
+    <p class="muted">HomeHoard looks online (Ollama web search) for each item that has no description and saves a
+      short description. Search
       then uses this description too. This needs an Ollama web search key in the AI provider settings, the
       add-on options or <code>HBOX_OLLAMA_SEARCH_KEY</code>. You can leave this page while the task
       runs. For one item, use ✨ Describe on the item page.</p>
@@ -523,7 +524,7 @@ const actions = [
       </div>
       <ErrorState v-if="enrichResumeError" :message="enrichResumeError" @retry="resumeEnrich" />
       <button class="secondary" :disabled="enrichStarting || !!enrichResumeError" @click="startEnrich">
-        {{ enrichStarting ? 'Starting…' : '✨ Describe items without a description' }}</button>
+        {{ enrichStarting ? 'Starting…' : '✨ Describe items' }}</button>
     </div>
     <div v-else class="w-narrow">
       <div class="muted" style="font-size:0.85rem;margin-bottom:6px">

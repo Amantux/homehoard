@@ -51,7 +51,7 @@ onMounted(async () => {
 
 const suggestions = [
   'Where is my drill?',
-  "What's in the garage?",
+  'What is in the garage?',
   'Find my winter clothes',
   'Show my labels',
 ]
