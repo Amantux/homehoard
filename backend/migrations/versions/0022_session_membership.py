@@ -1,9 +1,13 @@
-"""users.sessions_valid_after — sign-out revokes the user's older sessions
+"""users.sessions_valid_after + vault_attempts — session and vault-guess lifecycle
 
 sessions_valid_after: a JWT issued before this instant is refused, so signing
 out also signs out a copy of the token someone else holds. Nullable on purpose:
 NULL means "never signed out", which is exactly today's behaviour, so this is a
 pure additive no-op on upgrade.
+
+vault_attempts: failed vault-passphrase guesses per user / per household, kept
+in the database so every gunicorn worker shares the count and a restart doesn't
+reset it. A new, empty table.
 
 Plain ``DateTime`` (naive UTC), matching every other timestamp column — see
 app/timeutil.py.
@@ -48,6 +52,17 @@ def _quote(name: str) -> str:
 def upgrade() -> None:
     if "sessions_valid_after" not in _columns("users"):
         op.add_column("users", sa.Column("sessions_valid_after", sa.DateTime(), nullable=True))
+    if "vault_attempts" not in _tables():
+        op.create_table(
+            "vault_attempts",
+            sa.Column("id", sa.String(length=36), primary_key=True),
+            sa.Column("scope_key", sa.String(length=80), nullable=False),
+            sa.Column("failures", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("last_failed_at", sa.DateTime(), nullable=True),
+            sa.Column("locked_until", sa.DateTime(), nullable=True),
+        )
+        op.create_index("ix_vault_attempts_scope_key", "vault_attempts", ["scope_key"],
+                        unique=True)
 
 
 def _drop_column(table: str, column: str) -> None:
@@ -68,4 +83,6 @@ def _drop_column(table: str, column: str) -> None:
 
 
 def downgrade() -> None:
+    if "vault_attempts" in _tables():
+        op.drop_table("vault_attempts")
     _drop_column("users", "sessions_valid_after")

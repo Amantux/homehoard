@@ -61,11 +61,16 @@ def _valid_invitation(token: str):
 
 def _password_ok(password: str):
     """(valid, error_response) for a candidate password."""
+    password = password if isinstance(password, str) else ""
     if len(password or "") < current_app.config["MIN_PASSWORD_LENGTH"]:
         n = current_app.config["MIN_PASSWORD_LENGTH"]
         return False, (jsonify({"error": f"password must be at least {n} characters"}), 422)
-    if len(password) > 4096:  # bound bcrypt input work
-        return False, (jsonify({"error": "password too long"}), 422)
+    # bcrypt reads only the first 72 bytes: refuse more rather than silently
+    # ignore the tail (which would let a different tail sign in).
+    if len(password.encode("utf-8")) > 72:
+        return False, (jsonify({"error": "password can be at most 72 bytes "
+                                         "(accented letters and emoji count as more than one)"}),
+                       422)
     return True, None
 
 

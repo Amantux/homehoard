@@ -235,7 +235,7 @@ def test_unlock_user_bucket_is_shared_across_logins(limited_client):
         "username": "v@v.com", "password": "password"}).get_json()["token"]
     tok_b = tok_b.split(" ", 1)[-1]
     assert tok_a != tok_b
-    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                                headers={"Authorization": f"Bearer {tok_a}"}).status_code == 200
 
     def unlock(tok, phrase="wrong"):
@@ -245,7 +245,7 @@ def test_unlock_user_bucket_is_shared_across_logins(limited_client):
     assert [unlock(tok_a) for _ in range(5)] == [403] * 5
     assert [unlock(tok_b) for _ in range(5)] == [403] * 5
     # B's credential bucket has 5 left; only the user bucket can refuse this.
-    assert unlock(tok_b, "right") == 429
+    assert unlock(tok_b, "right phrase") == 429
 
 
 def test_unlock_guesses_behind_ingress_are_limited(limited_client):
@@ -258,14 +258,14 @@ def test_unlock_guesses_behind_ingress_are_limited(limited_client):
                                    environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
                                    headers={"X-Remote-User-Id": who})
 
-    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                                environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
                                headers={"X-Remote-User-Id": "alice"}).status_code == 200
     for _ in range(10):
         assert unlock("alice", "wrong").status_code == 403
 
-    assert unlock("alice", "right").status_code == 429
-    assert unlock("bob", "right").status_code == 200
+    assert unlock("alice", "right phrase").status_code == 429
+    assert unlock("bob", "right phrase").status_code == 200
 
 
 def test_one_ha_users_chatting_does_not_use_up_anothers(limited_client, monkeypatch):
@@ -340,7 +340,7 @@ def test_a_forged_ha_user_gets_no_bucket_of_its_own(tmp_path, monkeypatch):
 def _owner_with_a_vault(c):
     token = _register_and_login(c, "o@o.com")
     headers = {"Authorization": f"Bearer {token}"}
-    assert c.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+    assert c.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                   headers=headers).status_code == 200
     return headers
 
@@ -385,7 +385,7 @@ def test_one_person_cannot_use_up_the_households_guesses(limited_client):
     answers = [_unlock(limited_client, key, "wrong") for key in keys for _ in range(10)]
 
     assert answers == [403] * 10 + [429] * 20
-    assert _unlock(limited_client, member, "right") == 200
+    assert _unlock(limited_client, member, "right phrase") == 200
 
 
 # ---- changing the passphrase is a guess at it too ----------------------------
@@ -402,7 +402,7 @@ def test_changing_the_passphrase_draws_on_the_guess_budget(limited_client):
     /vault/unlock: right answers it, and re-keys to a phrase of the caller's. Its own limit
     is per credential, which a fresh key gets round five guesses at a time."""
     token = _register_and_login(limited_client)
-    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                                headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
     def change(key, current):
@@ -416,8 +416,8 @@ def test_changing_the_passphrase_draws_on_the_guess_budget(limited_client):
     assert answers[:10] == [403] * 10
     assert set(answers[10:]) == {429}, answers
     # The right phrase gets no further, and it is one budget with the vault screen's.
-    assert change(_key(limited_client, token), "right") == 429
-    assert limited_client.post("/api/v1/vault/unlock", json={"phrase": "right"}, headers={
+    assert change(_key(limited_client, token), "right phrase") == 429
+    assert limited_client.post("/api/v1/vault/unlock", json={"phrase": "right phrase"}, headers={
         "Authorization": f"Bearer {_key(limited_client, token)}"}).status_code == 429
 
 
@@ -428,7 +428,7 @@ def test_setting_the_first_passphrase_guesses_nothing(limited_client):
     for _ in range(10):
         assert limited_client.post("/api/v1/vault/unlock", json={"phrase": "x"},
                                    headers=headers).status_code == 409
-    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "first"},
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "first phrase"},
                                headers=headers).status_code == 200
 
 
@@ -460,7 +460,7 @@ def _ingress(c, who, path, body):
 
 
 @pytest.mark.parametrize("path, body, limit", [
-    ("reset", {"confirm": True, "willDestroy": 0}, 5), ("passphrase", {"phrase": "x"}, 10)])
+    ("reset", {"confirm": True, "willDestroy": 0}, 5), ("passphrase", {"phrase": "x long enough"}, 10)])
 def test_someone_refused_a_vault_route_does_not_use_up_its_limit(limited_client, path, body,
                                                                    limit):
     """Behind ingress everyone shared one address, and the limit ran before the check, so a
@@ -503,7 +503,7 @@ def test_each_relayed_mcp_caller_has_its_own_unlock_attempts(limited_client):
     def household(email):
         tok = _register_and_login(limited_client, email)
         headers = {"Authorization": f"Bearer {tok}"}
-        assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+        assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                                    headers=headers).status_code == 200
         return limited_client.post("/api/v1/tokens", json={"name": "mcp", "scope": "mcp"},
                                    headers=headers).get_json()["token"]
@@ -518,17 +518,17 @@ def test_each_relayed_mcp_caller_has_its_own_unlock_attempts(limited_client):
     assert [unlock(stranger, "wrong") for _ in range(10)] == [403] * 10
     assert unlock(stranger, "wrong") == 429
 
-    assert unlock(operator, "right") == 200
+    assert unlock(operator, "right phrase") == 200
 
 
 def test_a_forged_acting_key_gets_no_guess_for_its_fresh_bucket(limited_client):
     """It keys the bucket, so one that can't be vouched for must not reach the phrase."""
     token = _register_and_login(limited_client)
     headers = {"Authorization": f"Bearer {token}"}
-    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right"},
+    assert limited_client.post("/api/v1/vault/passphrase", json={"phrase": "right phrase"},
                                headers=headers).status_code == 200
 
-    codes = [limited_client.post("/api/v1/vault/unlock", json={"phrase": "right"},
+    codes = [limited_client.post("/api/v1/vault/unlock", json={"phrase": "right phrase"},
                                  headers={**headers, "X-HBOX-Acting-Key": f"hh_forged{i}"}).status_code
              for i in range(12)]
 
