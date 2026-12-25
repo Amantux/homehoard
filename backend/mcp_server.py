@@ -69,7 +69,7 @@ READ_TOOLS = frozenset({
     "where_is", "search_inventory", "get_item", "get_bin_contents",
     "get_location_contents", "list_checkouts", "suggest_placement",
     "inventory_statistics", "inventory_value", "warranties_expiring", "maintenance_due",
-    "whats_running_low",
+    "whats_running_low", "items_expiring",
     # Deliberately absent: merge_duplicate_items (deletes a row, even its preview
     # step mints a confirm token) and undo_merge (recreates one) are writes.
 })
@@ -124,6 +124,7 @@ TOOL_CATALOG: dict[str, ToolMeta] = {
     "inventory_value": ToolMeta("Reports & upkeep", "Inventory value"),
     "warranties_expiring": ToolMeta("Reports & upkeep", "Warranties expiring"),
     "maintenance_due": ToolMeta("Reports & upkeep", "Maintenance due"),
+    "items_expiring": ToolMeta("Reports & upkeep", "Items expiring"),
     "hide_item": ToolMeta("Vault", "Hide an item", idempotent=True),
     # Not idempotent: every wrong passphrase counts toward the attempt limit.
     "unhide_items": ToolMeta("Vault", "Unlock the vault"),
@@ -993,6 +994,15 @@ def warranties_expiring(limit: int = 0) -> list:
     limit: most rows (0 = all). Each row: id, name, expires (YYYY-MM-DD).
     """
     return _capped(_get("/ha/summary").get("warrantiesExpiring", {}).get("items", []),
+                   limit)
+
+
+@_tool
+def items_expiring(limit: int = 0) -> list:
+    """List items that have expired or expire within 30 days (food, medicine, anything with an expiry date), soonest first.
+    limit: most rows (0 = all). Each row has the item id, name, its expiry date and whether it has already expired.
+    """
+    return _capped(_get("/ha/summary").get("expiringSoon", {}).get("items", []),
                    limit)
 
 

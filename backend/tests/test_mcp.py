@@ -21,6 +21,7 @@ def test_mcp_tools_registered():
         "suggest_placement",
         "inventory_value",
         "warranties_expiring",
+        "items_expiring",
         "maintenance_due",
         "describe_item",
     ):
@@ -28,3 +29,17 @@ def test_mcp_tools_registered():
     # Adding and deleting items are intentionally NOT exposed to Home Assistant.
     assert "create_item" not in tools
     assert "delete_item" not in tools
+
+
+def test_items_expiring_is_a_thin_read_only_wrapper(monkeypatch):
+    """Reads the HA summary's expiringSoon rows (REST owns the policy) and is on
+    the read-only allowlist, so a read key may ask what is about to go off."""
+    import mcp_server
+
+    rows = [{"id": "a", "name": "Milk", "expires": "2026-12-20", "expired": False}]
+    seen = []
+    monkeypatch.setattr(mcp_server, "_get",
+                        lambda path, params=None: seen.append(path) or {"expiringSoon": {"items": rows}})
+    assert mcp_server.items_expiring() == rows
+    assert seen == ["/ha/summary"]
+    assert "items_expiring" in mcp_server.READ_TOOLS

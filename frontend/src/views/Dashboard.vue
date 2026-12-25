@@ -27,8 +27,9 @@ const { loading, error, reload: load } = useLoader(async () => {
     api.get('/items?orderBy=createdAt&pageSize=6'),
     api.get('/locations'),
     // The HA summary already computes the "needs attention" set (overdue
-    // checkouts, warranties expiring, overdue maintenance) for the HA sensors —
-    // one endpoint, one policy, so the dashboard can never disagree with HA.
+    // checkouts, warranties expiring, items expiring, overdue maintenance) for
+    // the HA sensors — one endpoint, one policy, so the dashboard can never
+    // disagree with HA.
     api.get('/ha/summary'),
   ])
   stats.value = s
@@ -38,9 +39,13 @@ const { loading, error, reload: load } = useLoader(async () => {
   attention.value = {
     overdueLends,
     warranty30: ha.warrantiesExpiring?.days30 || 0,
+    expiringSoon: ha.expiringSoon?.count || 0,
+    expired: ha.expiringSoon?.expired || 0,
+    expiringNames: (ha.expiringSoon?.items || []).map((i) => i.name),
     maintOverdue: ha.maintenance?.overdue || 0,
     restock: ha.restock?.count || 0,
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
+      || (ha.expiringSoon?.count || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
   }
 })
@@ -53,7 +58,8 @@ const attentionDigest = computed(() => {
   const expiring = a.warranty30 || 0
   const maintenanceOverdue = a.maintOverdue || 0
   const low = a.restock || 0
-  const total = overdue + expiring + maintenanceOverdue + low
+  const goingOff = a.expiringSoon || 0
+  const total = overdue + expiring + maintenanceOverdue + low + goingOff
   if (!total) {
     return 'Attention digest: nothing needs attention'
   }
@@ -114,6 +120,11 @@ const tiles = () => [
         <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ severityLabel('warrantyExpiringSoon') }}</span>
           <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
+        </router-link>
+        <!-- Expired outranks expiring: the badge goes danger as soon as one has. -->
+        <router-link v-if="attention.expiringSoon" to="/items?expiring=true" class="row" style="gap:8px;align-items:center">
+          <span class="badge" :class="attention.expired ? 'danger' : 'warn'">{{ severityLabel(attention.expired ? 'expired' : 'expiringSoon') }}</span>
+          <span>{{ attention.expiringNames.slice(0, 3).join(', ') }}{{ attention.expiringSoon > 3 ? '…' : '' }} {{ attention.expired ? 'expired or expiring' : 'expiring' }} within 30 days</span>
         </router-link>
       </div>
     </div>

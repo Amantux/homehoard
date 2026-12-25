@@ -1,9 +1,11 @@
-"""The household alert digest — overdue lends, warranties expiring soon, overdue
-maintenance. One definition, consumed by the HA summary sensor and the notifier
-dispatch so the two never disagree about what counts as an alert.
+"""The household alert digest — overdue lends, warranties and items expiring
+soon, overdue maintenance. One definition, consumed by the HA summary sensor
+and the notifier dispatch so the two never disagree about what counts as an
+alert.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
 from ..extensions import db
@@ -19,6 +21,10 @@ WARRANTY_SOON_DAYS = 30
 # "due soon": nudge the borrower or extend the date before it goes overdue.
 CHECKOUT_DUE_SOON_DAYS = 3
 
+# Item expiry dates (expires_on) within this window are "expiring soon" too —
+# same concept, same window, so one number keeps both honest.
+EXPIRING_SOON_DAYS = 30
+
 
 def active_warranty_items(group_id):
     """Items with a future warranty expiry (excludes lifetime + sold)."""
@@ -32,6 +38,46 @@ def active_warranty_items(group_id):
         )
         .all()
     )
+
+
+def expiring_clause(today):
+    """SQL filter: expired, or expiring within EXPIRING_SOON_DAYS of `today`.
+
+    Already-expired stock stays in: for food or medicine "it went off" is the
+    more urgent half, and it leaves once someone acts (uses it up, archives it,
+    or clears/changes the date). Not sold, not archived, and something left
+    (quantity > 0): an empty carton cannot go off. No min-quantity precondition:
+    a perishable is worth flagging whether or not it is a tracked consumable.
+    Stored dates are UTC midnight, so "on or before the horizon day" is "before
+    the midnight after it"."""
+    after_horizon = datetime.combine(
+        today + timedelta(days=EXPIRING_SOON_DAYS + 1), datetime.min.time())
+    return and_(
+        Item.sold_date.is_(None),
+        Item.archived.is_(False),
+        or_(Item.quantity.is_(None), Item.quantity > 0),  # NULL: never counted
+        Item.expires_on.isnot(None),
+        Item.expires_on < after_horizon,
+    )
+
+
+def expiring_items(group_id, today):
+    """The expiring set (see expiring_clause), soonest first. The one definition
+    behind the digest, the HA summary and the dashboard. never_hidden: a
+    notification outlives the session (see vault.never_hidden)."""
+    return (
+        vault.never_hidden(db.session.query(Item))
+        .filter(Item.group_id == group_id, expiring_clause(today))
+        .order_by(Item.expires_on.asc(), Item.name.asc(), Item.id.asc())
+        .all()
+    )
+
+
+def expiring_row(i, today) -> dict:
+    """The wire shape of one expiring item (digest + HA summary)."""
+    day = i.expires_on.date()
+    return {"id": i.id, "name": i.name, "expires": day.isoformat(),
+            "expired": day < today}
 
 
 def open_maintenance(group_id):
@@ -83,6 +129,7 @@ def alert_digest(group_id, now=None):
         i for i in active_warranty_items(group_id)
         if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
+    expiring_soon = expiring_items(group_id, today)
     maintenance_overdue = [
         m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
     ]
@@ -129,6 +176,16 @@ def alert_digest(group_id, now=None):
         lines.append(
             f"Warranty expiring within {WARRANTY_SOON_DAYS} days "
             f"({len(warranty_soon)}): {names}")
+    if expiring_soon:
+        # Same shape as the warranty line, no tap-through link: the date is the
+        # whole message. Expired rows say so — "Milk — 2026-12-01" alone reads
+        # like a future date.
+        names = ", ".join(
+            f"{i.name} — " + ("expired " if i.expires_on.date() < today else "")
+            + i.expires_on.date().isoformat()
+            for i in expiring_soon[:10])
+        lines.append(f"Expired or expiring within {EXPIRING_SOON_DAYS} days "
+                     f"({len(expiring_soon)}): {names}")
     if maintenance_overdue:
         names = ", ".join(
             f"{m.name}" + (f" [{m.item.name}]" if m.item else "")
@@ -141,6 +198,7 @@ def alert_digest(group_id, now=None):
         "overdueCheckouts": len(overdue_checkouts),
         "checkoutDueSoon": len(checkout_due_soon),
         "warrantyExpiringSoon": len(warranty_soon),
+        "expiringSoon": len(expiring_soon),
         "maintenanceOverdue": len(maintenance_overdue),
     }
     return {
@@ -158,6 +216,7 @@ def alert_digest(group_id, now=None):
             {"id": i.id, "name": i.name,
              "expires": i.warranty_expires.date().isoformat()}
             for i in sorted(warranty_soon, key=lambda x: x.warranty_expires)],
+        "expiringSoon": [expiring_row(i, today) for i in expiring_soon],
         "maintenanceOverdue": [
             {"id": m.id, "name": m.name, "itemId": m.item_id,
              "scheduled": m.scheduled_date.date().isoformat()}

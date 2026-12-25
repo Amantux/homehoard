@@ -30,7 +30,7 @@ def _domain_names():
 
 def test_registry_and_catalog_list_the_same_tools():
     assert {t.name for t in _tools()} == _domain_names()
-    assert len(_domain_names()) == 25
+    assert len(_domain_names()) == 26
 
 
 def test_no_tool_or_argument_was_renamed_or_removed():
@@ -63,6 +63,7 @@ def test_no_tool_or_argument_was_renamed_or_removed():
         "inventory_value": [],
         "warranties_expiring": [],
         "maintenance_due": [],
+        "items_expiring": [],
         "describe_item": ["name_or_id"],
     }
     served = {t.name: t.inputSchema.get("properties", {}) for t in _tools()}
@@ -96,7 +97,7 @@ def test_the_read_key_allowlist_only_changes_on_purpose():
         "where_is", "search_inventory", "get_item", "get_bin_contents",
         "get_location_contents", "list_checkouts", "suggest_placement",
         "inventory_statistics", "inventory_value", "warranties_expiring",
-        "maintenance_due", "whats_running_low",
+        "maintenance_due", "whats_running_low", "items_expiring",
     }
 
 

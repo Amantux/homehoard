@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('./api', () => ({ api: { get: vi.fn() } }))
 
-const { shortDate, loadCurrency, currencySymbol } = await import('./format')
+const { shortDate, expiryBadge, loadCurrency, currencySymbol } = await import('./format')
 const { api } = await import('./api')
 
 describe('shortDate', () => {
@@ -15,6 +15,29 @@ describe('shortDate', () => {
   })
   it('returns a dash for empty values', () => {
     expect(shortDate(null)).toBe('—')
+  })
+})
+
+describe('expiryBadge', () => {
+  const now = new Date(2026, 11, 10) // local 10 Dec 2026
+  it('counts the days to a date inside the 30-day window', () => {
+    expect(expiryBadge('2026-12-20T00:00:00+00:00', now)).toEqual({ text: 'expires in 10d', tone: 'warn' })
+    expect(expiryBadge('2027-01-09', now)).toEqual({ text: 'expires in 30d', tone: 'warn' })
+  })
+  it('reads today for the current day', () => {
+    expect(expiryBadge('2026-12-10', now)).toEqual({ text: 'expires today', tone: 'warn' })
+  })
+  it('flags a past date as expired, in danger', () => {
+    expect(expiryBadge('2026-12-09', now)).toEqual({ text: 'expired', tone: 'danger' })
+  })
+  it('shows nothing past the window, or with no date at all', () => {
+    expect(expiryBadge('2027-01-10', now)).toBeNull()
+    expect(expiryBadge(null, now)).toBeNull()
+    expect(expiryBadge('', now)).toBeNull()
+  })
+  it('counts a UTC-midnight value by its calendar day in any zone', () => {
+    // 1 Jan 2027 is 22 days after 10 Dec 2026, whatever the viewer's zone.
+    expect(expiryBadge('2027-01-01T00:00:00+00:00', now).text).toBe('expires in 22d')
   })
 })
 

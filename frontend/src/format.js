@@ -43,3 +43,24 @@ export function shortDate(v) {
   const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(v)
   return d.toLocaleDateString()
 }
+
+// Badge for an expiry date (item.expiresOn, restock rows): the same
+// calendar-date discipline as shortDate — the stored value is a date, so its
+// calendar day counts against the viewer's local today. Mirrors the server's
+// "expired or expiring within 30 days" set (services/alerts.py): a past date is
+// "expired" (danger), today "expires today", up to 30 days "expires in Nd"
+// (warn). Further out, or no date, gets no badge — every row badged is noise.
+export const EXPIRING_SOON_DAYS = 30
+
+export function expiryBadge(v, now) {
+  if (!v) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v))
+  if (!m) return null
+  const base = now ? new Date(now) : new Date()
+  const today = new Date(base.getFullYear(), base.getMonth(), base.getDate())
+  const days = Math.round((new Date(+m[1], +m[2] - 1, +m[3]) - today) / 86400000)
+  if (days < 0) return { text: 'expired', tone: 'danger' }
+  if (days === 0) return { text: 'expires today', tone: 'warn' }
+  if (days <= EXPIRING_SOON_DAYS) return { text: `expires in ${days}d`, tone: 'warn' }
+  return null
+}

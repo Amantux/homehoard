@@ -19,6 +19,8 @@ from ..services import money
 # Shared with the notifier dispatch so the summary sensor and notifications
 # never disagree about what counts as an alert.
 from ..services.alerts import active_warranty_items as _active_warranty_items
+from ..services.alerts import expiring_items as _expiring_items
+from ..services.alerts import expiring_row as _expiring_row
 from ..services.alerts import open_maintenance as _open_maintenance
 from ..services import vault
 from ..timeutil import as_utc, to_local, utcnow
@@ -62,6 +64,10 @@ def summary():
     warranty_items = _active_warranty_items(gid)
     exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
     exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=90)]
+
+    # Expired or expiring within the digest window — the same helper the
+    # notifier digest calls, so the dashboard/HA can never disagree with it.
+    expiring = _expiring_items(gid, today)
 
     maint = _open_maintenance(gid)
     overdue = [m for m in maint if m.scheduled_date.date() < today]
@@ -153,6 +159,15 @@ def summary():
                      "expires": i.warranty_expires.date().isoformat()}
                     for i in sorted(exp_90, key=lambda x: x.warranty_expires)
                 ],
+            },
+            # Expired or expiring within the digest window (same helper as the
+            # notifier digest). id + name + date + expired; the names land in
+            # HA's sensor attributes, so the helper's never-hidden policy is
+            # what keeps them out of the recorder.
+            "expiringSoon": {
+                "count": len(expiring),
+                "expired": sum(1 for i in expiring if i.expires_on.date() < today),
+                "items": [_expiring_row(i, today) for i in expiring[:20]],
             },
             "maintenance": {
                 "overdue": len(overdue),

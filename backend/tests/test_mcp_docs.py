@@ -53,7 +53,9 @@ def test_no_doc_states_a_stale_tool_count():
     for base, _dirs, files in os.walk(os.path.join(ROOT, "docs")):
         paths += [os.path.join(base, f) for f in files if f.endswith(".md")]
     real = len(_domain_names())
-    pattern = re.compile(r"\*{0,2}(\d+)\*{0,2}\s+(?:MCP|inventory)?\s*tools\b")
+    # "MCP"/"inventory" is required: a bare "<n> tools" also matches the chat
+    # assistant's tool count and other unrelated numbers.
+    pattern = re.compile(r"\*{0,2}(\d+)\*{0,2}\s+(?:MCP|inventory)\s+tools\b")
     seen = 0
     for path in paths:
         with open(path, encoding="utf-8") as fh:
