@@ -34,6 +34,10 @@ async function submit() {
     router.replace(safeRedirect(route.query.redirect))
   } catch (e) {
     error.value = e.message
+    if (e.signInInstead) {
+      mode.value = 'login'
+      password.value = ''
+    }
   } finally {
     busy.value = false
   }

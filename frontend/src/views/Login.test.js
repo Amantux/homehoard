@@ -83,4 +83,23 @@ describe('Login', () => {
     await flushPromises()
     expect(auth.register).toHaveBeenLastCalledWith({ email: 'me@example.com', password: 'hunter22', name: 'Sam' })
   })
+
+  async function openRegister() {
+    await wrapper.findAll('a').find((a) => a.text().includes('Register')).trigger('click')
+    await flushPromises()
+  }
+
+  it('after a registration that cannot sign in, switches to sign-in with the message', async () => {
+    const err = new Error('If you have registered with this email before, sign in with that password instead.')
+    err.signInInstead = true
+    auth.register = vi.fn(async () => { throw err })
+    await mountAt('/login')
+    await openRegister()
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await fillAndSubmit()
+    expect(wrapper.get('[role="alert"]').text()).toContain('sign in with that password')
+    expect(wrapper.get('button[type="submit"]').text()).toBe('Sign in')
+    expect(wrapper.get('input[type="email"]').element.value).toBe('me@example.com')
+    expect(wrapper.get('input[type="password"]').element.value).toBe('')
+  })
 })
