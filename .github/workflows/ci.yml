@@ -325,8 +325,12 @@ jobs:
           done
           if [ -z "$ok" ]; then echo "PREVIOUS RELEASE NEVER BECAME READY"; docker logs hh-prev; exit 1; fi
           base=http://127.0.0.1:7745/api/v1
+          # A standalone first registration takes the one-time setup code the
+          # entrypoint wrote (app/setup_code.py). Releases before it have no such
+          # file, so the code is empty, and they ignore the field.
+          code=$(docker exec hh-prev cat /data/.setup_code 2>/dev/null || true)
           curl -fsS -X POST "$base/users/register" -H 'Content-Type: application/json' \
-            -d '{"email":"smoke@example.com","name":"Smoke","password":"Smoke-upgrade-2026!"}'
+            -d "{\"email\":\"smoke@example.com\",\"name\":\"Smoke\",\"password\":\"Smoke-upgrade-2026!\",\"setupCode\":\"$code\"}"
           echo
           token=$(curl -fsS -X POST "$base/users/login" -H 'Content-Type: application/json' \
             -d '{"username":"smoke@example.com","password":"Smoke-upgrade-2026!"}' \
