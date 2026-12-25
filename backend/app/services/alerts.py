@@ -11,7 +11,8 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from . import reasons, vault
-from .report_dates import is_expiring, is_past_due, is_snoozed, today_local
+from .report_dates import (expiry_state, is_expiring, is_past_due, is_snoozed,
+                           today_local)
 from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
@@ -49,7 +50,9 @@ def expiring_clause(today):
     (quantity > 0): an empty carton cannot go off. No min-quantity precondition:
     a perishable is worth flagging whether or not it is a tracked consumable.
     Stored dates are UTC midnight, so "on or before the horizon day" is "before
-    the midnight after it"."""
+    the midnight after it" — the SQL form of report_dates.expiry_state() being
+    non-None, which every row built from this set then phrases (expiring_row);
+    test_expiring_soon pins that the two agree at both edges."""
     after_horizon = datetime.combine(
         today + timedelta(days=EXPIRING_SOON_DAYS + 1), datetime.min.time())
     return and_(
@@ -74,10 +77,13 @@ def expiring_items(group_id, today):
 
 
 def expiring_row(i, today) -> dict:
-    """The wire shape of one expiring item (digest + HA summary)."""
+    """The wire shape of one expiring item (digest + HA summary + the MCP
+    items_expiring tool, which reads the summary's rows). ``expired`` is the
+    shared calendar-day rule (report_dates.expiry_state), the one the restock
+    rows' isExpiringSoon flag and the digest's text line use too."""
     day = i.expires_on.date()
     return {"id": i.id, "name": i.name, "expires": day.isoformat(),
-            "expired": day < today}
+            "expired": expiry_state(day, EXPIRING_SOON_DAYS, today) == "expired"}
 
 
 def open_maintenance(group_id):
@@ -134,7 +140,7 @@ def alert_digest(group_id, now=None):
         i for i in active_warranty_items(group_id)
         if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
-    expiring_soon = expiring_items(group_id, today)
+    expiring_rows = [expiring_row(i, today) for i in expiring_items(group_id, today)]
     maintenance_overdue = [
         m for m in open_maintenance(group_id)
         if is_past_due(m.scheduled_date, today) and not is_snoozed(m.snoozed_until, today)
@@ -183,16 +189,15 @@ def alert_digest(group_id, now=None):
         lines.append(
             f"Warranty expiring within {WARRANTY_SOON_DAYS} days "
             f"({len(warranty_soon)}): {names}")
-    if expiring_soon:
+    if expiring_rows:
         # Same shape as the warranty line, no tap-through link: the date is the
         # whole message. Expired rows say so — "Milk — 2026-12-01" alone reads
-        # like a future date.
+        # like a future date. Phrased from the rows, so text and rows agree.
         names = ", ".join(
-            f"{i.name} — " + ("expired " if i.expires_on.date() < today else "")
-            + i.expires_on.date().isoformat()
-            for i in expiring_soon[:10])
+            f"{r['name']} — " + ("expired " if r["expired"] else "") + r["expires"]
+            for r in expiring_rows[:10])
         lines.append(f"Expired or expiring within {EXPIRING_SOON_DAYS} days "
-                     f"({len(expiring_soon)}): {names}")
+                     f"({len(expiring_rows)}): {names}")
     if maintenance_overdue:
         names = ", ".join(
             f"{m.name}" + (f" [{m.item.name}]" if m.item else "")
@@ -205,7 +210,7 @@ def alert_digest(group_id, now=None):
         "overdueCheckouts": len(overdue_checkouts),
         "checkoutDueSoon": len(checkout_due_soon),
         "warrantyExpiringSoon": len(warranty_soon),
-        "expiringSoon": len(expiring_soon),
+        "expiringSoon": len(expiring_rows),
         "maintenanceOverdue": len(maintenance_overdue),
     }
     return {
@@ -239,7 +244,7 @@ def alert_digest(group_id, now=None):
                  days=WARRANTY_SOON_DAYS,
                  expires=i.warranty_expires.date().isoformat())}
             for i in sorted(warranty_soon, key=lambda x: x.warranty_expires)],
-        "expiringSoon": [expiring_row(i, today) for i in expiring_soon],
+        "expiringSoon": expiring_rows,
         "maintenanceOverdue": [
             {"id": m.id, "name": m.name, "itemId": m.item_id,
              "scheduled": m.scheduled_date.date().isoformat(),

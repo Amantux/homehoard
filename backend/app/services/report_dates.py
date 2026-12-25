@@ -52,6 +52,24 @@ def is_past_due(value, today) -> bool:
     return day < ref
 
 
+def expiry_state(value, window_days: int, today) -> str | None:
+    """The one item-expiry rule (``Item.expires_on``): ``"expired"`` when the
+    calendar day is past due (:func:`is_past_due` — the expiry day itself is
+    not expired), ``"expiring"`` when it falls within ``window_days`` of
+    ``today`` (:func:`is_expiring`, both edges inclusive), else ``None``. The
+    digest, the HA summary and the restock rows all phrase expiry from this,
+    so a row can never be flagged by one surface and read differently on
+    another. ``None`` (no expiry date) is never flagged.
+    """
+    if value is None:
+        return None
+    if is_past_due(value, today):
+        return "expired"
+    if is_expiring(value, window_days, today):
+        return "expiring"
+    return None
+
+
 def is_snoozed(until, today) -> bool:
     """True while ``until`` — a snooze column's value: the household-local
     calendar day an attention row comes back on, stored as UTC midnight — is

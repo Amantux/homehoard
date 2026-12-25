@@ -140,6 +140,7 @@ def summary():
     # Expired or expiring within the digest window — the same helper the
     # notifier digest calls, so the dashboard/HA can never disagree with it.
     expiring = _expiring_items(gid, today)
+    expiring_rows = [_expiring_row(i, today) for i in expiring]
 
     maint = _open_maintenance(gid)
     maint_rows = [_maintenance_row(m, today)
@@ -245,8 +246,10 @@ def summary():
             # what keeps them out of the recorder.
             "expiringSoon": {
                 "count": len(expiring),
-                "expired": sum(1 for i in expiring if i.expires_on.date() < today),
-                "items": [_expiring_row(i, today) for i in expiring[:20]],
+                # Counted from the rows' own flag (report_dates.expiry_state),
+                # so the count and the rows can never disagree.
+                "expired": sum(1 for r in expiring_rows if r["expired"]),
+                "items": expiring_rows[:20],
             },
             "maintenance": {
                 "overdue": len(overdue),

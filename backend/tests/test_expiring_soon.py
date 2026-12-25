@@ -316,3 +316,53 @@ def test_items_list_expiring_filter_is_tenant_scoped(auth_client, app, client):
     names = [i["name"] for i in auth_client.get("/api/v1/items?expiring=true").get_json()["items"]]
 
     assert names == ["Mine"]
+
+
+# ---- one rule: the SQL set and the row flags agree -----------------------------
+
+def test_the_expiring_query_and_the_expiry_rule_agree_at_every_edge(auth_client, app):
+    """expiring_clause is the SQL form of report_dates.expiry_state: an item is
+    in the digest's set exactly when the rule flags it — at the past, today and
+    window edges, and for a legacy stored time of day."""
+    from app.services.alerts import expiring_items
+    from app.services.report_dates import expiry_state
+    gid = _gid(app)
+    days = {
+        "Yesterday": _midnight(TODAY - timedelta(days=1)),
+        "Today": _midnight(TODAY),
+        "Last day": _midnight(TODAY + timedelta(days=EXPIRING_SOON_DAYS)),
+        "Last day, late": _midnight(TODAY + timedelta(days=EXPIRING_SOON_DAYS))
+        + timedelta(hours=23, minutes=59),
+        "Day after": _midnight(TODAY + timedelta(days=EXPIRING_SOON_DAYS + 1)),
+    }
+    for name, value in days.items():
+        _add(app, gid, name, expires_on=value)
+
+    with app.app_context():
+        listed = {i.name for i in expiring_items(gid, TODAY)}
+    flagged = {n for n, v in days.items()
+               if expiry_state(v, EXPIRING_SOON_DAYS, TODAY) is not None}
+
+    assert listed == flagged == {"Yesterday", "Today", "Last day", "Last day, late"}
+
+
+def test_the_digests_restock_rows_flag_expiry_against_the_digests_own_day(auth_client, app):
+    """alert_digest(now=...) hands its instant to restock_suggestions, and the
+    rows' isExpiringSoon is computed against that same day — not the real
+    clock — so a low row is flagged exactly when the digest lists its expiry."""
+    gid = _gid(app)
+    # Beyond the window on NOW's day, long expired by the real clock (the
+    # suite runs after 2026-03-01): the old wall-clock check flagged it.
+    _add(app, gid, "AA batteries", quantity=1, min_quantity=4,
+         expires_on=_midnight(TODAY + timedelta(days=EXPIRING_SOON_DAYS + 10)))
+    _add(app, gid, "Milk", quantity=1, min_quantity=4,
+         expires_on=_midnight(TODAY + timedelta(days=2)))
+
+    with app.app_context():
+        digest = alert_digest(gid, now=NOW)
+        from app.services.restock import restock_suggestions
+        low = {r["name"]: r for r in restock_suggestions(gid, include_hidden=False, now=NOW)}
+
+    assert low["AA batteries"]["isExpiringSoon"] is False
+    assert low["Milk"]["isExpiringSoon"] is True
+    assert {r["name"] for r in digest["expiringSoon"]} == {"Milk"}

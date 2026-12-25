@@ -10,16 +10,13 @@ with no min_quantity has no policy and is never suggested: most inventory is
 not a consumable, and nagging about a couch would teach people to ignore the
 list.
 """
-from datetime import timedelta
-
 from sqlalchemy import func
 
 from ..extensions import db
 from ..models import Item, ItemHolding
-from ..timeutil import to_local, utcnow
 from .alerts import EXPIRING_SOON_DAYS  # alerts imports restock only inside alert_digest: no cycle
 from . import reasons, vault
-from .report_dates import is_snoozed, today_local
+from .report_dates import expiry_state, is_snoozed, today_local
 
 
 def restock_state(item, now=None) -> dict | None:
@@ -39,12 +36,11 @@ def restock_state(item, now=None) -> dict | None:
     # target doesn't reach beyond it. Never a nonsensical zero/negative ask.
     goal = target if target > threshold else threshold + 1
     need = round(max(goal - on_hand, 1), 4)
-    # Same calendar-date discipline and window as the alert digest: the stored
-    # expiry is a date (UTC midnight), compared by .date() against the
-    # household's local today, never shifted. Already expired counts too — the
-    # digest lists it, so the row must flag it.
+    # The digest's own rule and window (report_dates.expiry_state against the
+    # household's local today, the stored day never shifted): already expired
+    # counts too — the digest lists it, so the row must flag it.
     expires_on = item.expires_on
-    today = to_local(now or utcnow()).date()
+    today = today_local(item.group_id, now=now)
     # Sold or archived: the household no longer keeps it, so nothing is low.
     is_low = on_hand <= threshold and not item.archived and item.sold_date is None
     state = {
@@ -56,10 +52,8 @@ def restock_state(item, now=None) -> dict | None:
         "suggestedQuantity": num(need),
         "isLow": is_low,
         "expiresOn": expires_on.date().isoformat() if expires_on else None,
-        "isExpiringSoon": (
-            expires_on is not None
-            and expires_on.date() <= today + timedelta(days=EXPIRING_SOON_DAYS)
-        ),
+        "isExpiringSoon": expiry_state(
+            expires_on, EXPIRING_SOON_DAYS, today) is not None,
         # Reported even while the snooze is live: the purchase route validates
         # against this state, and a snoozed row the user buys from must still
         # clear. Push surfaces filter on the snooze in restock_suggestions().
@@ -101,7 +95,7 @@ def restock_suggestions(gid, *, include_hidden=None, include_snoozed=False,
     for item in q.all():
         if not include_snoozed and is_snoozed(item.snoozed_until, today):
             continue
-        st = restock_state(item)
+        st = restock_state(item, now=now)
         if st is None or not st["isLow"]:
             continue
         st.pop("isLow")
