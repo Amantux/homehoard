@@ -390,6 +390,15 @@ def _resolve_current_user():
         return ingress
 
     if current_app.config["DISABLE_AUTH"]:
+        # As an add-on, open mode is for HA ingress: the keyless owner fallback
+        # is for the ingress peer and loopback (healthcheck, MCP sidecar) only.
+        # Another add-on or a LAN host reaching the port needs a credential; the
+        # HA integration already presents the discovery token. Standalone open
+        # mode is unchanged and only warns.
+        if current_app.config.get("UNDER_SUPERVISOR"):
+            peer = _raw_peer()
+            if peer != _INGRESS_SOURCE and peer not in _LOOPBACK_PEERS:
+                return None
         _warn_open_mode_exposure()
         return _default_user()
 

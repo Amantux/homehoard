@@ -88,6 +88,9 @@ def create_app(config_object=Config):
     # side-effect free, so the mkdir lives here.
     app.config["attachments_dir"] = lambda: _ensure_dir(settings.attachments_dir)
     app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_bytes
+    # Running as a Home Assistant add-on: the Supervisor injects this token and
+    # nothing else does. Read once here; auth narrows open-mode trust on it.
+    app.config["UNDER_SUPERVISOR"] = bool(os.environ.get("SUPERVISOR_TOKEN"))
     for warning in settings.warnings:
         _LOGGER.warning("Configuration: %s", warning)
     _db_uri = app.config["SQLALCHEMY_DATABASE_URI"]
