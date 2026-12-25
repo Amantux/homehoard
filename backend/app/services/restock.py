@@ -80,7 +80,7 @@ def restock_suggestions(gid, *, include_hidden=None, include_snoozed=False,
     today = today_local(gid, now=now)
     out = []
     for item in q.all():
-        if not include_snoozed and is_snoozed(item, today):
+        if not include_snoozed and is_snoozed(item.snoozed_until, today):
             continue
         st = restock_state(item)
         if st is None or not st["isLow"]:

@@ -21,9 +21,11 @@ const { loading, error, reload: load } = useLoader(async () => {
 })
 // An overdue lend you can't chase today (the borrower is away) can be snoozed:
 // the digest and Home Assistant go quiet on it, this list keeps it, dimmed.
-// Checking it in ends the snooze on the server.
+// Checking it in ends the snooze on the server. The checkout's own snooze: it
+// never quiets the item's low stock (that one lives on the Restock page).
 const { snoozing, snooze, clear } = useSnooze({
-  url: (r) => `/items/${r.id}/snooze`,
+  url: (r) => `/items/${r.id}/checkout/snooze`,
+  field: 'checkoutSnoozedUntil',
   apply: (r, until) => { rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, snoozedUntil: until } : x)) },
   onGone: () => load(),
 })

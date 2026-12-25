@@ -1,4 +1,5 @@
-"""0023 adds items.snoozed_until + maintenance_entries.snoozed_until: upgrade ->
+"""0023 adds items.snoozed_until + items.checkout_snoozed_until +
+maintenance_entries.snoozed_until: upgrade ->
 downgrade -> upgrade keeps every row, pre-0023 rows read as not snoozed, and a
 second upgrade is a no-op."""
 import os
@@ -22,9 +23,13 @@ def _cfg(url):
     return cfg
 
 
+_COLS = {("items", "snoozed_until"), ("items", "checkout_snoozed_until"),
+         ("maintenance_entries", "snoozed_until")}
+
+
 def _snooze_cols():
     insp = inspect(db.engine)
-    return {t for t in _TABLES if "snoozed_until" in {c["name"] for c in insp.get_columns(t)}}
+    return {(t, c["name"]) for t in _TABLES for c in insp.get_columns(t)} & _COLS
 
 
 def _round_trip(app):
@@ -45,15 +50,17 @@ def _round_trip(app):
         command.downgrade(cfg, "0022_session_membership")
         assert _snooze_cols() == set()
         command.upgrade(cfg, "head")
-        assert _snooze_cols() == set(_TABLES)
+        assert _snooze_cols() == _COLS
         command.upgrade(cfg, "head")  # idempotent: nothing left to do
 
         with db.engine.connect() as c:
-            row = c.execute(text("SELECT name, snoozed_until FROM items WHERE id = :i"),
+            row = c.execute(text("SELECT name, snoozed_until, checkout_snoozed_until "
+                                 "FROM items WHERE id = :i"),
                             {"i": iid}).one()
             m = c.execute(text("SELECT name, snoozed_until FROM maintenance_entries "
                                "WHERE item_id = :i"), {"i": iid}).one()
         assert row.name == "Furnace" and row.snoozed_until is None
+        assert row.checkout_snoozed_until is None
         assert m.name == "Filter" and m.snoozed_until is None
 
 

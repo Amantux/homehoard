@@ -647,11 +647,13 @@ def restock():
 @bp.post("/items/<item_id>/snooze")
 @login_required
 def snooze_item(item_id):
-    """Quiet this item's attention — low stock or an overdue checkout — until a
-    calendar day. Body: {"until": "YYYY-MM-DD"}, a day after the household's
-    today; the row is back ON that day. While it is snoozed the digest and the
-    HA summary go quiet on it; the app's lists keep it, carrying snoozedUntil.
-    Buying it, checking it in or lending it out again ends the snooze too."""
+    """Quiet this item's LOW-STOCK attention until a calendar day. Body:
+    {"until": "YYYY-MM-DD"}, a day after the household's today; the row is back
+    ON that day. While it is snoozed the digest, the HA summary and the to-do
+    list go quiet on its low stock; /restock keeps it, carrying snoozedUntil.
+    A checkout has its own snooze (POST /items/<id>/checkout/snooze), so this
+    never quiets a late loan. Buying it, or a stock edit that takes it off the
+    list, ends the snooze too."""
     item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
     item.snoozed_until = snooze_until(json_body(), current_group())
     db.session.commit()

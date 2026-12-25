@@ -65,7 +65,7 @@ def _maintenance_row(m, today):
     The row stays listed (it is still open), carrying ``snoozedUntil``.
     """
     scheduled = m.scheduled_date.date()
-    is_overdue = is_past_due(scheduled, today) and not is_snoozed(m, today)
+    is_overdue = is_past_due(scheduled, today) and not is_snoozed(m.snoozed_until, today)
     row = {
         "id": m.id, "name": m.name, "itemId": m.item_id,
         "itemName": m.item.name if m.item else None,
@@ -89,11 +89,12 @@ def _checkout_row(i, today):
     A snoozed checkout is not flagged until the day it comes back, exactly as
     _maintenance_row(); it stays listed (it is still out)."""
     due = i.checkout_due.date() if i.checkout_due else None
-    is_overdue = is_past_due(due, today) and not is_snoozed(i, today)
+    is_overdue = is_past_due(due, today) and not is_snoozed(i.checkout_snoozed_until, today)
     row = {
         "id": i.id, "name": i.name, "to": i.checked_out_to,
         "overdue": is_overdue,
-        "snoozedUntil": iso(i.snoozed_until),
+        # The checkout's own snooze (a low-stock snooze never quiets a loan).
+        "snoozedUntil": iso(i.checkout_snoozed_until),
         # Whole calendar days past the due date, counted against the same local
         # today as `overdue` — the digest prints "- Nd overdue" and ranks by it.
         # 0 when not overdue or never given a due date, so consumers need no

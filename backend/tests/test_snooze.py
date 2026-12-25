@@ -26,9 +26,9 @@ def _item(c, name, **kw):
     return c.post("/api/v1/items", json={"name": name, **kw}).get_json()
 
 
-def _set_snooze(app, model, obj_id, until):
+def _set_snooze(app, model, obj_id, until, column="snoozed_until"):
     with app.app_context():
-        db.session.get(model, obj_id).snoozed_until = until
+        setattr(db.session.get(model, obj_id), column, until)
         db.session.commit()
 
 
@@ -68,9 +68,10 @@ def test_snoozed_subjects_leave_the_digest_and_come_back_on_the_day(auth_client,
     assert loud["counts"]["overdueCheckouts"] == 1
     assert loud["counts"]["maintenanceOverdue"] == 1
 
-    for model, obj_id in ((Item, low["id"]), (Item, ladder["id"]),
-                          (MaintenanceEntry, entry["id"])):
-        _set_snooze(app, model, obj_id, BACK_ON)
+    for model, obj_id, column in ((Item, low["id"], "snoozed_until"),
+                                  (Item, ladder["id"], "checkout_snoozed_until"),
+                                  (MaintenanceEntry, entry["id"], "snoozed_until")):
+        _set_snooze(app, model, obj_id, BACK_ON, column)
 
     quiet = _digest(app, gid)
     assert quiet["isEmpty"] is True
@@ -90,7 +91,7 @@ def test_a_snoozed_checkout_leaves_the_due_soon_section_too(auth_client, app, gi
     auth_client.post(f"/api/v1/items/{item['id']}/checkout",
                      json={"person": "Sam", "due": "2026-06-21"})
     assert _digest(app, gid)["counts"]["checkoutDueSoon"] == 1
-    _set_snooze(app, Item, item["id"], BACK_ON)
+    _set_snooze(app, Item, item["id"], BACK_ON, "checkout_snoozed_until")
     assert _digest(app, gid)["counts"]["checkoutDueSoon"] == 0
 
 
@@ -99,6 +100,7 @@ def test_an_expiring_warranty_is_never_snoozed(auth_client, app, gid):
     auth_client.put(f"/api/v1/items/{item['id']}",
                     json={"name": "Router", "warrantyExpires": "2026-07-05"})
     _set_snooze(app, Item, item["id"], BACK_ON)
+    _set_snooze(app, Item, item["id"], BACK_ON, "checkout_snoozed_until")
 
     digest = _digest(app, gid)
 
@@ -115,7 +117,7 @@ def test_ha_summary_quiets_snoozed_rows_but_keeps_listing_them(auth_client, app)
     entry = _entry(auth_client, furnace["id"])
     day = _future_day(app)
     for url in (f"/api/v1/items/{low['id']}/snooze",
-                f"/api/v1/items/{ladder['id']}/snooze",
+                f"/api/v1/items/{ladder['id']}/checkout/snooze",
                 f"/api/v1/items/{furnace['id']}/maintenance/{entry['id']}/snooze"):
         assert auth_client.post(url, json={"until": day}).status_code == 200
 
@@ -141,7 +143,7 @@ def test_ha_summary_quiets_snoozed_rows_but_keeps_listing_them(auth_client, app)
 
     # Clearing brings every flag back: the filter is the snooze, not the fixture.
     for url in (f"/api/v1/items/{low['id']}/snooze",
-                f"/api/v1/items/{ladder['id']}/snooze",
+                f"/api/v1/items/{ladder['id']}/checkout/snooze",
                 f"/api/v1/items/{furnace['id']}/maintenance/{entry['id']}/snooze"):
         assert auth_client.delete(url).status_code == 200
     s = auth_client.get("/api/v1/ha/summary").get_json()
@@ -159,7 +161,7 @@ def test_the_app_lists_keep_snoozed_subjects_carrying_snoozed_until(auth_client,
     entry = _entry(auth_client, furnace["id"])
     day = _future_day(app)
     auth_client.post(f"/api/v1/items/{low['id']}/snooze", json={"until": day})
-    auth_client.post(f"/api/v1/items/{ladder['id']}/snooze", json={"until": day})
+    auth_client.post(f"/api/v1/items/{ladder['id']}/checkout/snooze", json={"until": day})
     auth_client.post(f"/api/v1/items/{furnace['id']}/maintenance/{entry['id']}/snooze",
                      json={"until": day})
 
@@ -193,13 +195,15 @@ def test_snooze_set_read_back_and_cleared_idempotently(auth_client, app):
     item = _item(auth_client, "AA batteries", quantity=1, minQuantity=4)
     entry = _entry(auth_client, item["id"])
     day = _future_day(app)
-    for url in (f"/api/v1/items/{item['id']}/snooze",
-                f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"):
+    for url, key in ((f"/api/v1/items/{item['id']}/snooze", "snoozedUntil"),
+                     (f"/api/v1/items/{item['id']}/checkout/snooze", "checkoutSnoozedUntil"),
+                     (f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze",
+                      "snoozedUntil")):
         r = auth_client.post(url, json={"until": day})
-        assert r.status_code == 200 and r.get_json()["snoozedUntil"].startswith(day)
+        assert r.status_code == 200 and r.get_json()[key].startswith(day)
         for _ in range(2):  # clearing twice: the end state is already the state
             r = auth_client.delete(url)
-            assert r.status_code == 200 and r.get_json()["snoozedUntil"] is None
+            assert r.status_code == 200 and r.get_json()[key] is None
 
 
 def test_snooze_needs_a_calendar_day_after_today(auth_client, app):
@@ -207,6 +211,7 @@ def test_snooze_needs_a_calendar_day_after_today(auth_client, app):
     entry = _entry(auth_client, item["id"])
     today = _future_day(app, 0)
     for url in (f"/api/v1/items/{item['id']}/snooze",
+                f"/api/v1/items/{item['id']}/checkout/snooze",
                 f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"):
         for bad in ({}, {"until": None}, {"until": "next tuesday"}, {"until": 42},
                     {"until": "2026-02-30"}, {"until": today},
@@ -214,7 +219,8 @@ def test_snooze_needs_a_calendar_day_after_today(auth_client, app):
             r = auth_client.post(url, json=bad)
             assert r.status_code == 422, (url, bad)
             assert "until" in r.get_json()["fields"]
-    assert auth_client.get(f"/api/v1/items/{item['id']}").get_json()["snoozedUntil"] is None
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["snoozedUntil"] is None and after["checkoutSnoozedUntil"] is None
 
 
 def test_a_hidden_item_cannot_be_snoozed_while_locked(auth_client, app):
@@ -230,12 +236,15 @@ def test_a_hidden_item_cannot_be_snoozed_while_locked(auth_client, app):
     for method, url in (
             ("post", f"/api/v1/items/{item['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/snooze"),
+            ("post", f"/api/v1/items/{item['id']}/checkout/snooze"),
+            ("delete", f"/api/v1/items/{item['id']}/checkout/snooze"),
             ("post", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze")):
         r = getattr(auth_client, method)(url, json={"until": day})
         assert r.status_code == 404, (method, url, r.status_code)
     with app.app_context():
         assert db.session.get(Item, item["id"]).snoozed_until is None
+        assert db.session.get(Item, item["id"]).checkout_snoozed_until is None
         assert db.session.get(MaintenanceEntry, entry["id"]).snoozed_until is None
 
 
@@ -244,6 +253,8 @@ def test_cross_group_snooze_is_a_404_and_touches_nothing(auth_client, app):
     entry = _entry(auth_client, item["id"])
     day = _future_day(app)
     assert auth_client.post(f"/api/v1/items/{item['id']}/snooze",
+                            json={"until": day}).status_code == 200
+    assert auth_client.post(f"/api/v1/items/{item['id']}/checkout/snooze",
                             json={"until": day}).status_code == 200
     assert auth_client.post(f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze",
                             json={"until": day}).status_code == 200
@@ -257,12 +268,16 @@ def test_cross_group_snooze_is_a_404_and_touches_nothing(auth_client, app):
     for method, url in (
             ("post", f"/api/v1/items/{item['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/snooze"),
+            ("post", f"/api/v1/items/{item['id']}/checkout/snooze"),
+            ("delete", f"/api/v1/items/{item['id']}/checkout/snooze"),
             ("post", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze")):
         r = getattr(other, method)(url, json={"until": _future_day(app, 30)}, headers=hdr)
         assert r.status_code == 404, (method, url, r.status_code)
 
     assert auth_client.get("/api/v1/restock").get_json()["items"][0]["snoozedUntil"].startswith(day)
+    assert auth_client.get(f"/api/v1/items/{item['id']}").get_json()[
+        "checkoutSnoozedUntil"].startswith(day)
     assert auth_client.get("/api/v1/maintenance").get_json()["entries"][0][
         "snoozedUntil"].startswith(day)
 
@@ -281,6 +296,8 @@ def test_a_read_only_key_cannot_snooze(client, app):
     for method, url in (
             ("post", f"/api/v1/items/{item['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/snooze"),
+            ("post", f"/api/v1/items/{item['id']}/checkout/snooze"),
+            ("delete", f"/api/v1/items/{item['id']}/checkout/snooze"),
             ("post", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"),
             ("delete", f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze")):
         r = getattr(client, method)(url, json={"until": _future_day(app)},
@@ -303,16 +320,52 @@ def test_a_snoozed_item_can_still_be_bought_and_buying_ends_the_snooze(auth_clie
 
 def test_check_in_and_a_new_checkout_end_the_snooze(auth_client, app):
     ladder = _overdue_checkout(auth_client)
-    url = f"/api/v1/items/{ladder['id']}/snooze"
+    url = f"/api/v1/items/{ladder['id']}/checkout/snooze"
     auth_client.post(url, json={"until": _future_day(app)})
     assert auth_client.post(f"/api/v1/items/{ladder['id']}/checkin").get_json()[
-        "snoozedUntil"] is None
+        "checkoutSnoozedUntil"] is None
 
-    # A snooze left over from before (e.g. on low stock) must not mask a new lend.
+    # A checkout snooze left over from before must not mask a new lend.
     auth_client.post(url, json={"until": _future_day(app)})
     r = auth_client.post(f"/api/v1/items/{ladder['id']}/checkout",
                          json={"person": "Kim", "due": "2020-01-01"})
-    assert r.get_json()["snoozedUntil"] is None
+    assert r.get_json()["checkoutSnoozedUntil"] is None
+
+
+# --- one list's snooze never quiets another's alert ----------------------------
+
+def test_a_checkout_snooze_and_a_low_stock_snooze_are_independent(auth_client, app, gid):
+    """An item can be low AND late at once. Snoozing the late loan (the call the
+    Checkouts page makes) must leave its low stock loud, and the other way round;
+    lending or returning it must not end the low-stock snooze."""
+    item = _item(auth_client, "Propane cylinder", quantity=1, minQuantity=2)
+    assert auth_client.post(f"/api/v1/items/{item['id']}/checkout",
+                            json={"person": "Sam", "due": "2020-01-01"}).status_code == 200
+    day = _future_day(app)
+
+    def counts():
+        with app.app_context():
+            c = alert_digest(gid)["counts"]
+        return c["restock"], c["overdueCheckouts"]
+
+    assert counts() == (1, 1)
+    auth_client.post(f"/api/v1/items/{item['id']}/checkout/snooze", json={"until": day})
+    assert counts() == (1, 0)
+    assert auth_client.get("/api/v1/ha/summary").get_json()["restock"]["count"] == 1
+    assert auth_client.get("/api/v1/restock").get_json()["items"][0]["snoozedUntil"] is None
+
+    auth_client.delete(f"/api/v1/items/{item['id']}/checkout/snooze")
+    auth_client.post(f"/api/v1/items/{item['id']}/snooze", json={"until": day})
+    assert counts() == (0, 1)
+    [row] = auth_client.get("/api/v1/checkouts").get_json()["items"]
+    assert row["snoozedUntil"] is None
+    assert auth_client.get("/api/v1/ha/summary").get_json()["checkedOutItems"][0]["overdue"]
+
+    # Returning it and lending it again end the CHECKOUT snooze only.
+    auth_client.post(f"/api/v1/items/{item['id']}/checkin")
+    auth_client.post(f"/api/v1/items/{item['id']}/checkout", json={"person": "Kim"})
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["snoozedUntil"].startswith(day)
 
 
 def test_completing_maintenance_ends_the_snooze(auth_client, app):

@@ -223,7 +223,10 @@ listed but is not flagged — `overdue` false, no `reason`, not in
 sensors, the to-do entity, the daily-digest blueprint and the Dashboard go quiet
 together with the notifier digest. One predicate, `report_dates.is_snoozed`. The
 app's own lists (`/restock`, `/checkouts`, `/maintenance`) keep snoozed rows.
-Warranties are never snoozed.
+Each list has its own snooze, so one never quiets another: an item's low stock
+(`items.snoozed_until`, `POST /items/<id>/snooze`) and its checkout
+(`items.checkout_snoozed_until`, `POST /items/<id>/checkout/snooze`) are separate
+columns; a maintenance job has its own. Warranties are never snoozed.
 
 ### 3.6 `GET /api/v1/ha/calendar` — HA calendar events
 

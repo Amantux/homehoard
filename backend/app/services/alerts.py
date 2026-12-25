@@ -66,10 +66,11 @@ def alert_digest(group_id, now=None):
     # the session, so a hidden item's NAME must never reach one — even when the
     # sending session happens to be vault-unlocked (see vault.never_hidden).
     items = vault.never_hidden(db.session.query(Item)).filter_by(group_id=group_id).all()
-    # A snoozed item goes quiet on both checkout sections until the day it comes
-    # back (report_dates.is_snoozed); warranties are never snoozed — an expiring
-    # warranty is money, not a nag. The app's /checkouts list keeps the row.
-    lent = [i for i in items if not is_snoozed(i, today)]
+    # A snoozed checkout goes quiet on both checkout sections until the day it
+    # comes back (report_dates.is_snoozed, on the CHECKOUT column — a low-stock
+    # snooze never quiets a late loan); warranties are never snoozed — an
+    # expiring warranty is money, not a nag. The app's /checkouts list keeps it.
+    lent = [i for i in items if not is_snoozed(i.checkout_snoozed_until, today)]
 
     overdue_checkouts = [
         i for i in lent
@@ -89,7 +90,7 @@ def alert_digest(group_id, now=None):
     ]
     maintenance_overdue = [
         m for m in open_maintenance(group_id)
-        if is_past_due(m.scheduled_date, today) and not is_snoozed(m, today)
+        if is_past_due(m.scheduled_date, today) and not is_snoozed(m.snoozed_until, today)
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default

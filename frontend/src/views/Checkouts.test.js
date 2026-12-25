@@ -95,12 +95,14 @@ describe('Checkouts snooze', () => {
   it('offers a snooze on an overdue lend only, and posts a calendar day for it', async () => {
     wrapper = await mountCheckouts([row({ id: 'late', name: 'Ladder', overdue: true }), row()])
     expect(wrapper.find('button[aria-label="Snooze Drill"]').exists()).toBe(false)
-    api.post.mockResolvedValueOnce({ snoozedUntil: '2099-01-02T00:00:00+00:00' })
+    // The answer is the item: its low-stock snooze (snoozedUntil) is not this
+    // list's, so the row must dim from checkoutSnoozedUntil alone.
+    api.post.mockResolvedValueOnce({ snoozedUntil: null, checkoutSnoozedUntil: '2099-01-02T00:00:00+00:00' })
     await wrapper.find('button[aria-label="Snooze Ladder"]').trigger('click')
     await wrapper.find('input[type="date"]').setValue('2099-01-02')
     await wrapper.findAll('button').find((b) => b.text() === 'Set').trigger('click')
     await flushPromises()
-    expect(api.post).toHaveBeenCalledWith('/items/late/snooze', { until: '2099-01-02' })
+    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: '2099-01-02' })
     expect(wrapper.find('tbody tr').classes()).toContain('snoozed')
   })
 })

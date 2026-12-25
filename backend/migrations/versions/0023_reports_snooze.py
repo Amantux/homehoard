@@ -1,10 +1,12 @@
-"""items.snoozed_until + maintenance_entries.snoozed_until — snooze an attention item
+"""items.snoozed_until + items.checkout_snoozed_until + maintenance_entries.snoozed_until
 
-One nullable column per table: the household-local calendar day an attention
-row comes back on (stored as UTC midnight, like every other calendar date in
-this schema — see app/services/report_dates.py), or NULL when it is not
-snoozed. On ``items`` the one column covers both low-stock and overdue-checkout
-attention; maintenance jobs snooze one entry at a time via their own copy.
+Snooze an attention item. Each column is the household-local calendar day an
+attention row comes back on (stored as UTC midnight, like every other calendar
+date in this schema — see app/services/report_dates.py), or NULL when it is not
+snoozed. One column per list, so snoozing one alert never quiets another: on
+``items``, ``snoozed_until`` is the low-stock (restock) snooze and
+``checkout_snoozed_until`` the checkout one; maintenance jobs snooze one entry
+at a time via their own copy.
 
 Nullable with no server_default on purpose: NULL means "not snoozed", which is
 exactly today's behaviour, so the upgrade is a pure additive no-op for existing
@@ -28,7 +30,8 @@ down_revision = "0022_session_membership"
 branch_labels = None
 depends_on = None
 
-_COLUMNS = (("items", "snoozed_until"), ("maintenance_entries", "snoozed_until"))
+_COLUMNS = (("items", "snoozed_until"), ("items", "checkout_snoozed_until"),
+            ("maintenance_entries", "snoozed_until"))
 
 
 def _columns(table) -> set:

@@ -287,10 +287,12 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
-            # The calendar day the item's snooze ends (null = not snoozed). The
-            # snooze endpoints answer with the item, so a caller dims/un-dims the
-            # row straight from the response.
+            # The calendar day each of the item's snoozes ends (null = not
+            # snoozed): snoozedUntil is the low-stock one, checkoutSnoozedUntil
+            # the checkout one. The snooze endpoints answer with the item, so a
+            # caller dims/un-dims the row straight from the response.
             "snoozedUntil": iso(i.snoozed_until),
+            "checkoutSnoozedUntil": iso(i.checkout_snoozed_until),
             "checkoutHistory": [
                 checkout_out(e)
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,
