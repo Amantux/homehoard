@@ -401,6 +401,13 @@ def merge_items(item_id):
         abort(404)                             # absent and hidden look identical
     if source.id == keep.id:
         return jsonify({"error": "cannot merge an item into itself"}), 422
+    if source.hidden and not keep.hidden:
+        # The keeper would carry the hidden item's quantity, notes, photos and
+        # history into plain view (HH-09); the chat merge preview refuses the same.
+        # Only reachable while the vault is unlocked.
+        return jsonify({"error": "the duplicate is hidden in the vault and the item "
+                                 "to keep isn't, so merging would show hidden details "
+                                 "to everyone; hide the item to keep first"}), 409
 
     # Its QR codes: a code printed for the duplicate should open the item it went into,
     # and the row cascades with the source otherwise.

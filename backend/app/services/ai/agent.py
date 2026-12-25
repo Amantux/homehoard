@@ -19,6 +19,7 @@ from ...extensions import db
 from ...models import CheckoutEntry, Item, Label, Location, QrTag
 from .base import AIProvider
 from .. import vault
+from ..holdings import lock_item
 from ...timeutil import as_utc, iso_utc, utcnow
 from ...logging_setup import request_id_var
 from ..jobs import JobError
@@ -361,6 +362,9 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
+        # The REST routes' lock: a simultaneous checkout must see this one. It
+        # expires what was loaded, so the check below reads the committed state.
+        lock_item(it)
         if it.checked_out:
             return {"id": it.id, "error": "already checked out",
                     "checkedOutTo": it.checked_out_to}
@@ -386,6 +390,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
+        lock_item(it)  # the REST routes' lock, then re-read the state
         if not it.checked_out:
             return {"id": it.id, "error": "not checked out"}
         db.session.add(CheckoutEntry(action="in", person=it.checked_out_to,

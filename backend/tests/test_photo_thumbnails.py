@@ -377,3 +377,19 @@ def test_oversized_image_gets_no_thumbnail_and_is_never_decoded(tmp_path, monkey
     assert thumbnails.generate(p) is False
     assert not os.path.exists(thumb_path(p))
     assert not loaded  # refused from the header, before any pixel load
+
+
+def test_a_decompression_bomb_warning_refuses_the_thumbnail(tmp_path, monkeypatch):
+    """Pillow warns from Image.open itself, so the "warning is an error" filter has
+    to be installed before the open, or it never fires."""
+    from PIL import Image
+
+    from app.services import thumbnails
+
+    path = str(tmp_path / "bomb.png")
+    Image.new("RGB", (20, 20)).save(path)      # 400 px
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 300)  # warns over 300, errors over 600
+    monkeypatch.setattr(thumbnails, "MAX_PIXELS", 10_000)  # our own cap stays out of it
+
+    assert thumbnails.generate(path) is False
+    assert not os.path.exists(thumb_path(path))

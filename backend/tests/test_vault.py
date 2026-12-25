@@ -1620,6 +1620,36 @@ def test_undoing_a_merge_keeps_a_hidden_item_hidden(auth_client, app):
     assert "Secret Telescope copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
 
 
+def test_a_hidden_item_cannot_be_merged_into_a_visible_one(auth_client, app):
+    """The visible keeper would carry the hidden item's notes and history into plain
+    view for every locked session. Refused like the chat preview; nothing moves."""
+    keep = _item(auth_client, "Telescope")
+    source = _secret(auth_client, app, "Telescope", notes="the combination is 1234")
+    _unlock(auth_client)
+
+    r = auth_client.post(f"/api/v1/items/{keep['id']}/merge", json={"sourceId": source["id"]})
+
+    assert r.status_code == 409
+    assert "hide the item to keep first" in r.get_json()["error"]
+    with app.app_context():
+        assert db.session.get(Item, source["id"]) is not None
+        kept = db.session.get(Item, keep["id"])
+        assert kept.hidden is False and not kept.notes
+
+
+def test_a_visible_item_can_still_be_merged_into_a_hidden_one(auth_client, app):
+    keep = _secret(auth_client, app, "Telescope")
+    source = _item(auth_client, "Telescope")
+    _unlock(auth_client)
+    r = auth_client.post(f"/api/v1/items/{keep['id']}/merge", json={"sourceId": source["id"]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    undone = auth_client.post("/api/v1/items/undo-merge", json=r.get_json()["undo"])
+    assert undone.status_code == 201
+    with app.app_context():  # each side keeps its own state
+        assert db.session.get(Item, keep["id"]).hidden is True
+        assert db.session.get(Item, undone.get_json()["id"]).hidden is False
+
+
 def test_background_enrichment_never_sends_a_hidden_item_out(auth_client, app, gid, monkeypatch):
     """Its names go to a web search and the AI provider, and the job looked at everything."""
     from app.services import jobs

@@ -151,6 +151,24 @@ class RestError(httpx.HTTPStatusError):
                          request=response.request, response=response)
 
 
+class RestUnreachable(httpx.RequestError):
+    """REST could not be reached (connection refused, timeout, ...), with a curated
+    message: httpx's own text and its request name the internal URL. Still a
+    RequestError, so it is not mistaken for a REST status by the callers that
+    handle HTTPStatusError."""
+
+    def __init__(self):
+        super().__init__("HomeHoard API unreachable; try again shortly")
+
+
+def _send(method: str, path: str, **kw):
+    try:
+        r = _HTTP.request(method, path, headers=_caller_headers(), **kw)
+    except httpx.RequestError:
+        raise RestUnreachable() from None
+    return _checked(r)
+
+
 def _checked(r: httpx.Response):
     if not r.is_success:  # what raise_for_status checked
         raise RestError(r)
@@ -158,15 +176,15 @@ def _checked(r: httpx.Response):
 
 
 def _get(path: str, params: dict | None = None):
-    return _checked(_HTTP.get(path, params=params, headers=_caller_headers()))
+    return _send("GET", path, params=params)
 
 
 def _post(path: str, json: dict | None = None):
-    return _checked(_HTTP.post(path, json=json or {}, headers=_caller_headers()))
+    return _send("POST", path, json=json or {})
 
 
 def _patch(path: str, json: dict | None = None):
-    return _checked(_HTTP.patch(path, json=json or {}, headers=_caller_headers()))
+    return _send("PATCH", path, json=json or {})
 
 
 def _resolve(name_or_id: str, kind: str = "item"):

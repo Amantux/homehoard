@@ -5,8 +5,10 @@ memory per gunicorn worker and reset on restart, so a household member guessing
 a short PIN gets several times its budget and a fresh one after every reboot.
 These counters are shared by every worker and survive restarts. Each failure
 counts against the guesser AND the household; from the threshold on, each further
-failure doubles a lockout (1 minute, 2, 4 … capped at a day) during which no
-guess is tried at all, the right one included. A week with no failure forgets the
+failure doubles a lockout (1 minute, 2, 4 …) during which no guess is tried at
+all, the right one included. A guesser's own lockout is capped at a day; the
+household's at 15 minutes, because it locks every member out, and one member
+must not be able to do that for hours. A week with no failure forgets the
 count, and a correct passphrase clears it.
 
 Writes go through the request's session, so the caller commits (a wrong guess is
@@ -27,7 +29,8 @@ from ..models import VaultAttempt, gen_uuid, utcnow
 USER_THRESHOLD = 10
 HOUSEHOLD_THRESHOLD = 20
 _FIRST_LOCK = timedelta(minutes=1)
-_MAX_LOCK = timedelta(days=1)
+_MAX_LOCK = timedelta(days=1)           # one guesser
+HOUSEHOLD_MAX_LOCK = timedelta(minutes=15)  # every member: one can't lock out the rest
 # Longer than the longest lockout, or one guess a day would never build a count.
 _FORGET_AFTER = timedelta(days=7)
 
@@ -37,15 +40,15 @@ def _now():
 
 
 def _scopes(group_id, user_id):
-    scopes = [(f"group:{group_id}", HOUSEHOLD_THRESHOLD)]
+    scopes = [(f"group:{group_id}", HOUSEHOLD_THRESHOLD, HOUSEHOLD_MAX_LOCK)]
     if user_id:
-        scopes.append((f"user:{user_id}", USER_THRESHOLD))
+        scopes.append((f"user:{user_id}", USER_THRESHOLD, _MAX_LOCK))
     return scopes
 
 
 def locked_out(group_id, user_id) -> bool:
     """True while this user or their household is in a lockout."""
-    keys = [k for k, _ in _scopes(group_id, user_id)]
+    keys = [k for k, *_ in _scopes(group_id, user_id)]
     t = VaultAttempt.__table__
     now = _now()
     rows = db.session.execute(
@@ -53,7 +56,7 @@ def locked_out(group_id, user_id) -> bool:
     return any(until is not None and until > now for until in rows)
 
 
-def _bump(key: str, threshold: int, now) -> None:
+def _bump(key: str, threshold: int, max_lock: timedelta, now) -> None:
     t = VaultAttempt.__table__
     stale = now - _FORGET_AFTER
     bump = (t.update().where(t.c.scope_key == key).values(
@@ -70,7 +73,7 @@ def _bump(key: str, threshold: int, now) -> None:
     failures = db.session.execute(
         select(t.c.failures).where(t.c.scope_key == key)).scalar_one()
     if failures >= threshold:
-        lock = min(_FIRST_LOCK * (2 ** min(failures - threshold, 20)), _MAX_LOCK)
+        lock = min(_FIRST_LOCK * (2 ** min(failures - threshold, 20)), max_lock)
         db.session.execute(
             t.update().where(t.c.scope_key == key).values(locked_until=now + lock))
 
@@ -78,12 +81,12 @@ def _bump(key: str, threshold: int, now) -> None:
 def record_failure(group_id, user_id) -> None:
     refuse_during_backup()  # Core statements bypass the before_flush backstop
     now = _now()
-    for key, threshold in _scopes(group_id, user_id):
-        _bump(key, threshold, now)
+    for key, threshold, max_lock in _scopes(group_id, user_id):
+        _bump(key, threshold, max_lock, now)
 
 
 def record_success(group_id, user_id) -> None:
     refuse_during_backup()
-    keys = [k for k, _ in _scopes(group_id, user_id)]
+    keys = [k for k, *_ in _scopes(group_id, user_id)]
     t = VaultAttempt.__table__
     db.session.execute(t.delete().where(t.c.scope_key.in_(keys)))

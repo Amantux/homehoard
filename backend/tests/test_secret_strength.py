@@ -185,3 +185,20 @@ def test_lockout_doubles_and_is_capped(app, gid):
     assert lengths[1] == timedelta(minutes=2)
     assert lengths[2] == timedelta(minutes=4)
     assert lengths[-1] == timedelta(days=1)
+
+
+def test_the_household_lockout_is_capped_at_15_minutes(app, gid):
+    """It locks every member out, so one member guessing must not do that for hours.
+    The guesser's own lockout still escalates to a day (above)."""
+    with app.test_request_context():
+        lengths = []
+        for i in range(vault_attempts.HOUSEHOLD_THRESHOLD + 15):
+            vault_attempts.record_failure(gid, f"u-{i}")  # many members, none locked alone
+            row = db.session.query(VaultAttempt).filter_by(scope_key=f"group:{gid}").one()
+            db.session.refresh(row)
+            if row.locked_until is not None:
+                lengths.append(row.locked_until - row.last_failed_at)
+        db.session.commit()
+    assert lengths[0] == timedelta(minutes=1)
+    assert lengths[1] == timedelta(minutes=2)
+    assert max(lengths) == timedelta(minutes=15) == lengths[-1]

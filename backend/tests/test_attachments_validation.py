@@ -114,16 +114,17 @@ def test_generic_update_cannot_retype_a_video(auth_client):
     assert auth_client.put(url, json={"type": "video"}).status_code == 200  # unchanged is fine
 
 
-def test_stream_mime_comes_from_the_stored_extension_not_the_title(auth_client):
-    """An .html upload typed "video" at upload, then titled "a.mp4", must not stream."""
-    item = _item(auth_client)
+@pytest.mark.parametrize("route", ["items", "bins"])
+def test_the_generic_upload_cannot_create_a_video(auth_client, route):
+    """Only the videos routes vet a file as playable (HH-23), so an .html sent to
+    the generic upload typed "video" is refused rather than stored as a video."""
+    if route == "items":
+        base = f"/api/v1/items/{_item(auth_client)['id']}"
+    else:
+        base = f"/api/v1/bins/{auth_client.post('/api/v1/bins', json={'name': 'B'}).get_json()['id']}"
     r = auth_client.post(
-        f"/api/v1/items/{item['id']}/attachments",
+        f"{base}/attachments",
         data={"file": (io.BytesIO(b"<script>1</script>"), "evil.html"), "type": "video"},
         content_type="multipart/form-data")
-    assert r.status_code == 201
-    att = r.get_json()["attachments"][0]
-    put = auth_client.put(f"/api/v1/items/{item['id']}/attachments/{att['id']}",
-                          json={"title": "a.mp4"})
-    assert put.status_code == 200
-    assert auth_client.get(f"/api/v1/videos/{att['id']}/stream").status_code == 404
+    assert r.status_code == 422
+    assert "type" in r.get_json()["fields"]
