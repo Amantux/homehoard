@@ -62,7 +62,7 @@ jobs:
         continue-on-error: ${{ github.event_name != 'schedule' }}
         run: pip install "pip-audit==2.10.1"
       # Audit the hash-locked file the image actually installs, not
-      # requirements.txt (which would re-resolve to the latest transitive
+      # requirements.in (which would re-resolve to the latest transitive
       # versions and never see the shipped pins). A hashed file implies
       # --require-hashes; --disable-pip makes it a pure lookup of the pins.
       - name: pip-audit
@@ -72,7 +72,7 @@ jobs:
         run: |
           # The step is continue-on-error, so a finding only shows as a quiet
           # orange mark; the summary line makes it visible on the run page.
-          pip-audit -r backend/requirements.lock --require-hashes --disable-pip \
+          pip-audit -r backend/requirements.txt --require-hashes --disable-pip \
             --desc -f json -o pip-audit.json \
             || { echo "### pip-audit found issues (advisory)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
       # Findings exit non-zero too, so the exit code cannot tell "vulnerable"
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "26"  # match the image (Dockerfile: node:26-alpine)
       - name: npm audit (high+)
         continue-on-error: true
         working-directory: frontend

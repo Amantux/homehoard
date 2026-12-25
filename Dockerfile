@@ -12,7 +12,9 @@ COPY frontend/package*.json ./
 # and package.json disagree) instead of re-resolving ranges on every build.
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
-RUN npm run build
+# Shown in bug reports; empty (a local build) falls back to 'dev'.
+ARG APP_VERSION=""
+RUN APP_VERSION="$APP_VERSION" npm run build
 
 # --- Stage 2: python runtime ---
 FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
@@ -36,11 +38,11 @@ RUN apt-get update \
     && groupadd -r app && useradd -r -g app -u 1000 -m -d /home/app app
 
 # Hash-locked install (HH-20): every package, including transitive ones, must
-# match a sha256 recorded in requirements.lock, so a changed or republished
-# release cannot slip in at build time. requirements.txt stays the human-edited
-# input; regenerate the lock with `scripts/relock.sh` after editing it.
-COPY backend/requirements.lock ./backend/requirements.lock
-RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
+# match a sha256 recorded in requirements.txt, so a changed or republished
+# release cannot slip in at build time. requirements.txt is compiled from the
+# hand-edited requirements.in; run `scripts/relock.sh` after editing that.
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r backend/requirements.txt
 
 COPY backend/ ./backend/
 COPY --from=frontend /build/dist ./frontend/dist

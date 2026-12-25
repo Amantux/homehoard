@@ -155,7 +155,7 @@ def test_supervisor_network_is_read(monkeypatch):
 
 def _shipped_addon_option_values():
     """`options:` from homehoard/config.yaml as raw strings (hand-parsed: PyYAML
-    is not in backend/requirements.txt)."""
+    is not in backend/requirements.in)."""
     import os
     path = os.path.join(os.path.dirname(__file__), "..", "..", "homehoard", "config.yaml")
     out, inside = {}, False

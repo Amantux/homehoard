@@ -286,7 +286,11 @@ previews first and needs a confirmation token.
   only on Home Assistant's internal network, so nothing about HomeHoard is
   exposed outside the HA boundary (the UI/API go through Ingress; MCP stays
   internal).
-- **Connect it in HA:** **Settings → Devices & Services → Add Integration →
+- **Connect it in HA:** on Home Assistant 2026.11 or newer the add-on offers itself:
+  open **Settings → Devices & Services** and confirm the discovered _Model Context
+  Protocol_ entry. (Not offered while MCP needs an API key, because HA's client
+  has nowhere to enter one.)
+- **Or by hand:** **Settings → Devices & Services → Add Integration →
   _Model Context Protocol_** — this is the MCP **Client** (it connects HA *to*
   HomeHoard); it is **not** the *MCP Server* integration, which points the other
   way. Point it at the add-on's **internal container hostname**:
@@ -628,11 +632,10 @@ python run.py           # serves http://localhost:7745
 With sign-in on, registering the first account asks for a setup code: it is
 logged when you first try, and saved in `<HBOX_DATA_DIR>/.setup_code`.
 
-**Dependencies:** `backend/requirements.txt` is the human-edited input (and what
-Dependabot bumps); the image installs the hash-locked `backend/requirements.lock`.
-After changing `requirements.txt` (including a Dependabot PR), run
-`scripts/relock.sh` and commit `backend/requirements.lock` (needs Docker; it
-resolves on the image's own Python).
+**Dependencies:** edit `backend/requirements.in`, then run `scripts/relock.sh`
+(needs Docker; it resolves on the image's own Python) and commit both it and the
+compiled, hash-locked `backend/requirements.txt`, which is what gets installed.
+Dependabot updates the pair by itself.
 
 Frontend (hot-reload dev server, proxies /api to :7745):
 
@@ -747,7 +750,8 @@ see [MCP server](#mcp-server-for-assist--llms) above.
 
 ```bash
 cd backend
-pip install -r requirements.txt pytest
+pip install -r requirements.txt   # hash-locked, so install pytest separately
+pip install pytest
 pytest
 ```
 
