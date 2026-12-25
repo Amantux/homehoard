@@ -83,9 +83,15 @@ those are marked **Changed**.
 
 **New**
 
-- Household owners can list and revoke invitations, remove a member (their API
-  keys and vault access go with them), and grant or remove owner status. API
-  only for now. Invitations are limited to 50 uses and 30 days.
+- **Household page** (under Utilities). Owners can see everyone in the
+  household, make or remove owners, and remove people (their API keys and vault
+  access go with them). When an action isn't allowed, the page says why: you
+  can't remove the last owner, for example.
+- **Invitation codes.** Owners create codes on the Household page (up to 50
+  uses, up to 30 days) and can revoke them. The Register form on the sign-in
+  page has an Invitation code field, so the person you invite joins your
+  household. Under Home Assistant, HA users join automatically and no code is
+  needed.
 
 **Maintenance**
 
