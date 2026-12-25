@@ -51,11 +51,11 @@ def test_no_doc_states_a_stale_tool_count():
     (The changelogs are history and are left alone.)"""
     paths = [os.path.join(ROOT, "README.md"), os.path.join(ROOT, "homehoard", "DOCS.md")]
     for base, _dirs, files in os.walk(os.path.join(ROOT, "docs")):
-        paths += [os.path.join(base, f) for f in files if f.endswith(".md")]
+        # Dated reports are a record of their day (and count other tool sets).
+        paths += [os.path.join(base, f) for f in files if f.endswith(".md")
+                  and not f.lower().startswith(("security-audit-", "security-review"))]
     real = len(_domain_names())
-    # "MCP"/"inventory" is required: a bare "<n> tools" also matches the chat
-    # assistant's tool count and other unrelated numbers.
-    pattern = re.compile(r"\*{0,2}(\d+)\*{0,2}\s+(?:MCP|inventory)\s+tools\b")
+    pattern = re.compile(r"\*{0,2}(\d+)\*{0,2}\s+(?:MCP|inventory)?\s*tools\b")
     seen = 0
     for path in paths:
         with open(path, encoding="utf-8") as fh:
