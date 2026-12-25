@@ -113,7 +113,7 @@ def dispatch_alerts():
 @bp.post("/notifiers/test")
 @login_required
 def test_notifier():
-    """Best-effort test using Apprise if available, else validate the URL."""
+    """Send a test notification through Apprise; 501 when Apprise is not installed."""
     data = json_body()
     url = data.get("url", "")
     if not url:
@@ -129,7 +129,7 @@ def test_notifier():
         )
         return ("", 204) if ok else (jsonify({"error": "notify failed"}), 400)
     except ImportError:
-        # Apprise not installed; accept syntactically plausible URLs.
-        if "://" in url:
-            return "", 204
-        return jsonify({"error": "invalid url"}), 400
+        # Nothing here can send a notification, so a "test passed" would be a lie.
+        return jsonify({"error": "No notification sender is installed on this "
+                                 "server, so this notifier can't be tested or "
+                                 "used yet."}), 501
