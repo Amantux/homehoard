@@ -169,7 +169,7 @@ const mcpUrl = computed(() => {
       With the add-on, replace the host in this address with the hostname on the add-on’s info
       page. Home Assistant 2026.11 or later can find the add-on’s server itself. For a standalone
       HomeHoard, run <code>mcp_server.py</code> (port 7766). If sign-in is on, set
-      <code>HBOX_MCP_API_TOKEN</code> to an API key from the list below.
+      <code>HBOX_MCP_API_TOKEN</code> to an API key that you create below.
     </p>
   </div>
 

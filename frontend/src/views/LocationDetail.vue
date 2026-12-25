@@ -232,7 +232,7 @@ async function remove() {
         <button class="secondary" :disabled="!addItemId" @click="addItem">Move here</button>
       </div>
       <div v-if="loc.items?.length" class="card-grid"><ItemCard v-for="i in loc.items" :key="i.id" :item="i" /></div>
-      <div v-else class="card muted">There are no items in this location outside a bin.</div>
+      <div v-else class="card muted">There are no items here.</div>
     </div>
     <div v-show="tab==='bins'">
       <div v-if="loc.bins?.length" class="card-grid">

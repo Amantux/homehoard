@@ -89,7 +89,7 @@ async function submit() {
       </form>
       <p class="muted" style="text-align:center;margin-top:16px">
         <a href="#" @click.prevent="toggleMode">
-          {{ mode === 'login' ? 'No account? Create one' : 'Have an account? Sign in' }}</a>
+          {{ mode === 'login' ? 'Need an account? Register' : 'Have an account? Sign in' }}</a>
       </p>
     </div>
   </div>

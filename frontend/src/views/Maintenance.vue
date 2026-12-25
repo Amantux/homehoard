@@ -96,6 +96,6 @@ function statusLabel(m) {
   </template>
   <div v-else class="card">
     <EmptyState icon="🔧" title="No maintenance records"
-                hint="Log maintenance from any item's Maintenance tab." />
+                hint="To add maintenance, open an item and select its Maintenance tab." />
   </div>
 </template>

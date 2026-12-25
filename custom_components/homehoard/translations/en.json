@@ -3,27 +3,27 @@
     "step": {
       "user": {
         "title": "Connect to HomeHoard",
-        "description": "Add-on users are set up automatically. Only fill in an API token if your HomeHoard has authentication enabled — generate one in HomeHoard under “Home Assistant”.",
+        "description": "If you use the HomeHoard add-on, close this window: Home Assistant finds the add-on itself. If sign-in is on in HomeHoard, enter an API key. You can create one on the “Home Assistant” page of HomeHoard.",
         "data": {
-          "host": "HomeHoard host (e.g. 127.0.0.1 or an add-on hostname)",
+          "host": "HomeHoard host (for example 127.0.0.1 or an add-on hostname)",
           "port": "Port",
-          "token": "API token (only if auth is enabled)"
+          "token": "API key (only if sign-in is on)"
         }
       },
       "hassio_confirm": {
-        "title": "HomeHoard add-on discovered",
-        "description": "Do you want to set up the **{addon}** add-on?\n\nIf you already added HomeHoard manually, remove that entry first so it is not set up twice."
+        "title": "HomeHoard add-on found",
+        "description": "Do you want to set up the **{addon}** add-on?\n\nIf you already added HomeHoard yourself, first delete that entry. If you do not, Home Assistant can have two HomeHoard entries."
       }
     },
     "error": {
-      "cannot_connect": "Unable to connect. Make sure HomeHoard is installed and running.",
-      "invalid_auth": "HomeHoard rejected the request. Enter a valid API token (generate one in HomeHoard under “Home Assistant”)."
+      "cannot_connect": "Cannot connect. Make sure that HomeHoard is running and that the host and port are correct.",
+      "invalid_auth": "HomeHoard did not accept the request. Enter a valid API key. You can create one on the “Home Assistant” page of HomeHoard."
     },
     "abort": {
-      "already_configured": "HomeHoard is already configured.",
-      "cannot_connect": "Could not reach HomeHoard. Start it and try again from Settings → Devices & Services.",
-      "addon_mismatch": "Ignored a HomeHoard announcement from a different add-on than the one this entry was set up with.",
-      "host_changed": "The HomeHoard add-on announced a different address. Remove and re-add the integration to change it."
+      "already_configured": "HomeHoard is already set up.",
+      "cannot_connect": "Cannot reach HomeHoard. Start HomeHoard, then try again in Settings → Devices & Services.",
+      "addon_mismatch": "Home Assistant ignored a message from a different HomeHoard add-on. This entry uses another add-on.",
+      "host_changed": "The HomeHoard add-on has a different address now. To use it, delete the integration and add it again."
     }
   },
   "options": {
@@ -31,10 +31,10 @@
       "init": {
         "title": "HomeHoard options",
         "data": {
-          "update_interval": "Poll interval (seconds)"
+          "update_interval": "Update interval (seconds)"
         },
         "data_description": {
-          "update_interval": "How often to fetch inventory statistics. Minimum 30 s, maximum 3600 s."
+          "update_interval": "How often Home Assistant gets data from HomeHoard. Minimum 30 s, maximum 3600 s."
         }
       }
     }

@@ -180,7 +180,7 @@ async function moveSelected() {
   const name = dest?.name || 'destination'
   const patch = kind === 'bin' ? { binId: id } : { binId: null, locationId: id }
   const prefix = kind === 'bin' ? '🗃️ ' : '📍 '
-  await runBulk(`Moved to ${prefix}${name} —`, (it) => api.patch('/items/' + it.id, patch))
+  await runBulk(`Moved to ${prefix}${name}:`, (it) => api.patch('/items/' + it.id, patch))
 }
 
 async function labelSelected() {
@@ -188,7 +188,7 @@ async function labelSelected() {
   labelTarget.value = ''
   if (!id) return
   const name = labels.value.find((l) => l.id === id)?.name || 'label'
-  await runBulk(`Labelled “${name}” —`, (it) => {
+  await runBulk(`Added label “${name}”:`, (it) => {
     const ids = Array.from(new Set([...(it.labels || []).map((l) => l.id), id]))
     return api.patch('/items/' + it.id, { labelIds: ids })
   })

@@ -53,9 +53,9 @@ async function start() {
   <template v-else>
     <div class="card">
       <h2>Count a place</h2>
-      <p class="muted" style="margin-top:0">Pick a location or bin, say what is really there, then correct every quantity in one step.</p>
+      <p class="muted" style="margin-top:0">Select a location or bin and count the items there. Then correct all the quantities in one step.</p>
       <EmptyState v-if="!places.length" icon="📍" title="No locations or bins yet"
-                  hint="Add a location, put items in it, then count them.">
+                  hint="Add a location and put items in it. Then you can count them.">
         <router-link to="/locations" class="btn">Go to locations</router-link>
       </EmptyState>
       <form v-else class="row wrap" @submit.prevent="start">
@@ -86,7 +86,7 @@ async function start() {
     </div>
 
     <EmptyState v-if="none && places.length" icon="📋" title="No counts yet"
-                hint="Counts you start and finish are listed here." />
+                hint="Your counts show here." />
   </template>
 </template>
 
