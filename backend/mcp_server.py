@@ -56,6 +56,12 @@ except ImportError:  # older SDK without the host check — nothing to relax
 mcp = FastMCP("HomeHoard", **_fastmcp_kwargs)
 
 
+# Where _guard leaves the caller key it validated, in the ASGI scope of the POST
+# /messages request. The SDK hands tools a Starlette Request built on that same
+# scope, so the relay reads the guard's answer instead of re-parsing headers.
+_CALLER_KEY_SCOPE = "homehoard.mcp_caller_key"
+
+
 def _caller_headers() -> dict:
     """``X-HBOX-Acting-Key`` carrying the MCP caller's own API key, so REST acts as
     that key's user (and access class) instead of the integration token's shared
@@ -66,7 +72,10 @@ def _caller_headers() -> dict:
     The guard runs in the POST /messages task but tools run in the GET /sse
     session's task group, so a contextvar set there never reaches us; the SDK
     does carry the POST ``Request`` on the request context, and sync tools run
-    inline in that handler, so we read the caller's Authorization from it.
+    inline in that handler. The key comes from what the GUARD stored in that
+    request's scope — never from re-reading the headers: the guard and this
+    relay once parsed duplicate Authorization headers differently (last vs
+    first), which let a keyed caller act as the integration token (HH-01).
     """
     if not _BARE_TOKEN:
         return {}
@@ -76,8 +85,12 @@ def _caller_headers() -> dict:
         return {}
     if req is None:
         return {}
-    header = req.headers.get("authorization", "")
-    raw = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+    scope = getattr(req, "scope", None) or {}
+    if _CALLER_KEY_SCOPE not in scope:
+        # A tool call that did not pass through _guard. Acting as the integration
+        # token here would be the fail-open this replaces, so refuse.
+        raise RuntimeError("caller identity unavailable; refusing to act as the server")
+    raw = scope[_CALLER_KEY_SCOPE] or ""
     if not raw.startswith(TOKEN_PREFIX):
         return {}
     if hmac.compare_digest(raw, _BARE_TOKEN):  # the server's own token is not a caller
@@ -980,11 +993,22 @@ def _guard(asgi_app, server_token: str):
         if scope["type"] != "http":
             return await asgi_app(scope, receive, send)
 
-        hdrs = dict(scope.get("headers") or [])
+        raw_headers = scope.get("headers") or []
+        # Exactly one credential per request. dict() keeps the LAST of repeated
+        # headers while Starlette's Request.headers.get returns the FIRST, so
+        # two Authorization headers once made the guard and the relay disagree
+        # about who the caller is (HH-01). Refuse the ambiguity outright.
+        if sum(1 for k, _ in raw_headers if k.lower() == b"authorization") > 1:
+            return await _deny(send, 400, b"more than one Authorization header")
+        hdrs = dict(raw_headers)
         if not _origin_ok(hdrs):
             return await _deny(send, 403, b"cross-origin request refused")
         header = hdrs.get(b"authorization", b"").decode()
         raw = header[len("Bearer "):].strip() if header.startswith("Bearer ") else ""
+        # The single source of truth for the caller key: _caller_headers reads
+        # this, never the headers. Set for every request, so a missing entry
+        # means the request bypassed the guard (fail closed there).
+        scope[_CALLER_KEY_SCOPE] = raw
         # ONE key lookup per request, off the event loop: the DB call is sync
         # and would otherwise stall every other SSE session while it runs.
         record = await anyio.to_thread.run_sync(_key_record, raw) if raw else None
