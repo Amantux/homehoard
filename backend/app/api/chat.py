@@ -31,6 +31,10 @@ bp = Blueprint("chat", __name__)
 
 _LOGGER = logging.getLogger("homehoard.chat")
 
+# One chat message (HH-24): a question, not a document — and every later turn re-sends
+# it to the provider as history.
+MAX_MESSAGE_CHARS = 4000
+
 
 def _provider_error_message(exc: ProviderError) -> str:
     """Curated text for a failed provider call: the upstream detail goes to the
@@ -180,6 +184,9 @@ def chat():
     message = str(data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "message is required"}), 422
+    if len(message) > MAX_MESSAGE_CHARS:
+        return jsonify({"error": f"message is too long: keep it under "
+                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")
@@ -267,6 +274,9 @@ def chat_stream():
     message = str(data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "message is required"}), 422
+    if len(message) > MAX_MESSAGE_CHARS:
+        return jsonify({"error": f"message is too long: keep it under "
+                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")

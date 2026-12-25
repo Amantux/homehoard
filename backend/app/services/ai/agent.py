@@ -474,13 +474,56 @@ def actions_from_trace(trace: list[dict]) -> list[dict]:
     return out
 
 
+# Chat bounds (HH-24): one model response can't fan out into unbounded tool runs, a
+# long chat isn't re-sent whole on every turn, and one huge result can't flood it.
+MAX_TOOL_CALLS_PER_RESPONSE = 8
+MAX_HISTORY_MESSAGES = 40
+MAX_HISTORY_CHARS = 24_000
+MAX_TOOL_RESULT_CHARS = 8_000
+
+
+def _bounded_history(history: list[dict]) -> list[dict]:
+    """The newest part of the chat that fits the bounds, starting on a user turn
+    (providers want the conversation to open with the user)."""
+    kept: list[dict] = []
+    size = 0
+    for m in reversed(history):
+        size += len(str(m.get("content") or ""))
+        if len(kept) >= MAX_HISTORY_MESSAGES or size > MAX_HISTORY_CHARS:
+            break
+        kept.append(m)
+    kept.reverse()
+    while kept and kept[0].get("role") != "user":
+        kept.pop(0)
+    return kept
+
+
+def _calls_to_run(result) -> list:
+    return list(result.tool_calls or [])[:MAX_TOOL_CALLS_PER_RESPONSE]
+
+
+def _skipped_note(result) -> dict | None:
+    """Told to the model when it asked for more tools than one response may run."""
+    extra = len(result.tool_calls or []) - MAX_TOOL_CALLS_PER_RESPONSE
+    if extra <= 0:
+        return None
+    error = (f"{extra} more tool call(s) were not run: at most "
+             f"{MAX_TOOL_CALLS_PER_RESPONSE} per response")
+    return {"role": "user", "content": f"<tool_result>\n{json.dumps({'error': error})}\n</tool_result>"}
+
+
 def _result_message(name, args, output) -> dict:
     """A tool's result as the model gets it: delimited, untrusted data (HH-04).
 
     Everything — the tool name the model chose included — sits inside the JSON, and
     ``<`` is escaped (``\\u003c``, still valid JSON), so text stored in an item can't
     close the block and pose as the user or the app."""
-    data = json.dumps({"tool": name, "args": args, "result": output}).replace("<", "\\u003c")
+    data = json.dumps({"tool": name, "args": args, "result": output})
+    if len(data) > MAX_TOOL_RESULT_CHARS:
+        data = json.dumps({"tool": name, "truncated": True,
+                           "note": "result too large; ask for something narrower",
+                           "partial": data[:MAX_TOOL_RESULT_CHARS]})
+    data = data.replace("<", "\\u003c")
     return {"role": "user", "content": f"<tool_result>\n{data}\n</tool_result>"}
 
 
@@ -513,7 +556,7 @@ def run_chat(gid: str, provider: AIProvider, history: list[dict],
     ``history`` is prior {role, content} messages. Returns
     ``{"reply": str, "trace": [ {tool, args, result}... ]}``.
     """
-    messages = list(history) + [{"role": "user", "content": user_message}]
+    messages = _bounded_history(list(history)) + [{"role": "user", "content": user_message}]
     trace: list[dict] = []
 
     for _ in range(max_iters):
@@ -521,7 +564,7 @@ def run_chat(gid: str, provider: AIProvider, history: list[dict],
         if not result.tool_calls:
             return {"reply": result.content or "", "trace": trace}
         messages.append({"role": "assistant", "content": result.content or "(using tools)"})
-        for call in result.tool_calls:
+        for call in _calls_to_run(result):
             # Each tool runs in a SAVEPOINT: a tool failure rolls back only its own
             # staged write, never the request's transaction (the flushed chat session
             # and prior tool writes survive; the request still owns the final commit).
@@ -534,6 +577,8 @@ def run_chat(gid: str, provider: AIProvider, history: list[dict],
                 output = _tool_error(call.name, exc)
             trace.append({"tool": call.name, "args": call.arguments, "result": output})
             messages.append(_result_message(call.name, call.arguments, output))
+        if (note := _skipped_note(result)) is not None:
+            messages.append(note)
     # Exhausted the loop — ask once more for a plain answer.
     final = provider.chat(messages, system=SYSTEM)
     return {"reply": final.content or "", "trace": trace}
@@ -553,7 +598,7 @@ def run_chat_stream(gid: str, provider: AIProvider, history: list[dict],
     as in :func:`run_chat`, and the loop continues. The caller owns the single
     commit — this generator only ``flush``es tool writes.
     """
-    messages = list(history) + [{"role": "user", "content": user_message}]
+    messages = _bounded_history(list(history)) + [{"role": "user", "content": user_message}]
     trace: list[dict] = []
 
     def _consume_turn(use_tools: bool):
@@ -578,7 +623,7 @@ def run_chat_stream(gid: str, provider: AIProvider, history: list[dict],
             yield {"type": "done", "reply": (result.content if result else ""), "trace": trace}
             return
         messages.append({"role": "assistant", "content": result.content or "(using tools)"})
-        for call in result.tool_calls:
+        for call in _calls_to_run(result):
             yield {"type": "tool", "name": call.name}
             sp = db.session.begin_nested()
             try:
@@ -589,6 +634,8 @@ def run_chat_stream(gid: str, provider: AIProvider, history: list[dict],
                 output = _tool_error(call.name, exc)
             trace.append({"tool": call.name, "args": call.arguments, "result": output})
             messages.append(_result_message(call.name, call.arguments, output))
+        if (note := _skipped_note(result)) is not None:
+            messages.append(note)
     # Exhausted the loop — one more turn, no tools, still streamed.
     result = None
     for ev in _consume_turn(use_tools=False):
