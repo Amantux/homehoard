@@ -17,6 +17,7 @@ from ..auth import (
 )
 from flask_limiter.util import get_remote_address
 
+from .. import setup_code
 from ..extensions import db, limiter
 from ..logsafe import mask_email, scrub
 from ..models import Group, GroupInvitation, User, hash_token
@@ -95,17 +96,27 @@ def _registration_open(with_invitation: bool) -> bool:
     source = settings.sources.get("ALLOW_REGISTRATION") if settings else None
     if source in _EXPLICIT_SOURCES or with_invitation:
         return True
-    # Synthetic accounts (the shared local user the integration token is bound
-    # to, HA ingress users) exist from the first boot and don't count.
-    real = (db.session.query(User.id)
-            .filter(User.ha_user_id.is_(None), User.email != DEFAULT_EMAIL)
-            .first())
-    return real is None
+    return not setup_code.real_account_exists()
 
 
 # The same answer whether or not the email was already registered, so register
 # can't be used to find out who has an account here.
 _REGISTERED = {"message": "registered: sign in to continue"}
+
+
+@bp.get("/users/register/status")
+def register_status():
+    """Public, for the sign-in page: whether registering now needs the setup code
+    (a standalone install with no account yet: see app/setup_code.py). Nothing
+    else, and never the code."""
+    return jsonify({"setupCodeRequired": bool(setup_code.required())})
+
+
+_SETUP_CODE_WRONG = {
+    "error": "the setup code is missing or wrong: it is in the container log "
+             "and in the .setup_code file in the data directory",
+    "fields": {"setupCode": "Enter the setup code from the container log"},
+}
 
 
 @bp.post("/users/register")
@@ -115,6 +126,16 @@ def register():
     token = data.get("token")
     if not _registration_open(bool(token)):
         return jsonify({"error": "registration disabled"}), 403
+    # The first account on a standalone install is the owner, so it takes the
+    # setup code only the operator can read. An invitation is an owner's say-so.
+    needs_code = not token and setup_code.required()
+    if needs_code:
+        if login_attempts.locked(login_attempts.SETUP_CODE):
+            return _too_many_failures()
+        setup_code.prepare()  # e.g. a dev server that never ran the entrypoint
+        if not setup_code.matches(data.get("setupCode")):
+            login_attempts.failed(login_attempts.SETUP_CODE)
+            return jsonify(_SETUP_CODE_WRONG), 403
 
     email = clean_email(data.get("email"))
     name = clean_name(data.get("name"))
@@ -160,7 +181,22 @@ def register():
         activated_on=datetime.now(timezone.utc).isoformat(),
     )
     db.session.add(user)
-    db.session.commit()
+    claimed = None
+    if needs_code:
+        # Of two concurrent first registrations with the code, one gets it.
+        claimed = setup_code.claim()
+        if claimed is None:
+            db.session.rollback()
+            return jsonify({"error": "the setup code has just been used to create "
+                                     "the first account: sign in instead"}), 409
+    try:
+        db.session.commit()
+    except BaseException:
+        if claimed:
+            setup_code.release(claimed)
+        raise
+    if claimed:
+        setup_code.consume(claimed)
     return jsonify(_REGISTERED), 201
 
 
