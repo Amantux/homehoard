@@ -30,7 +30,7 @@ httpx==0.29.0
 # AI providers (lazy-imported by services/ai; only loaded when that provider is
 # selected). Ollama/OpenAI-compatible SLMs use httpx / the openai SDK; Claude uses
 # the anthropic SDK. A pure-Ollama install never imports these.
-# Floors chosen for httpx>=0.28 compatibility: older openai/anthropic pass the
-# removed `proxies` kwarg to httpx and crash on client construction.
+# Both SDKs now send through httpx2 (their own dependency), not the httpx pinned
+# above; services/ai normalises their errors (any Exception) to ProviderError.
 anthropic==2.5.0
-openai==2.48.0
+openai==3.46.0
