@@ -163,3 +163,92 @@ def test_ha_validate_workflow_is_read_only_at_workflow_level():
     wf = (ROOT / ".github/workflows/ha-validate.yml").read_text()
     top = wf.split("\njobs:")[0]
     assert re.search(r"^permissions:\n  contents: read\n", top, re.M)
+
+
+def _relock_wf() -> str:
+    return (ROOT / ".github/workflows/relock-dependabot.yml").read_text()
+
+
+def test_every_workflow_action_is_pinned_to_a_commit_sha_with_a_version_comment():
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for line in wf.read_text().splitlines():
+            m = re.search(r"\buses:\s*(\S+)", line)
+            if m and not m.group(1).startswith("./"):
+                assert re.search(r"@[0-9a-f]{40}\s+# ", line), f"{wf.name}: {line.strip()}"
+
+
+def _relock_run_lines(wf: str) -> list[str]:
+    """Every command line of every `run:` body (single- and multi-line), in order."""
+    out: list[str] = []
+    src = wf.splitlines()
+    i = 0
+    while i < len(src):
+        m = re.match(r"^(\s+)run:\s*(.*)$", src[i])
+        i += 1
+        if not m:
+            continue
+        indent, rest = len(m.group(1)), m.group(2).strip()
+        if rest and rest not in ("|", ">", "|-", ">-"):
+            out.append(rest)
+            continue
+        while i < len(src) and (not src[i].strip() or len(src[i]) - len(src[i].lstrip()) > indent):
+            if src[i].strip() and not src[i].strip().startswith("#"):
+                out.append(src[i].strip())
+            i += 1
+    return out
+
+
+def test_relock_workflow_is_dependabot_only_and_least_privilege():
+    wf = _relock_wf()
+    # Runs the base branch's copy with a write token, so the trigger and the
+    # actor gate are the whole security boundary.
+    assert re.search(r"^on:\n  pull_request_target:", wf, re.M)
+    assert "pull_request:" not in wf.split("\njobs:")[0].replace("pull_request_target:", "")
+    cond = wf[wf.index("    if: >"):wf.index("    permissions:")]
+    assert "user.login == 'dependabot[bot]'" in cond
+    assert "github.actor == 'dependabot[bot]'" in cond
+    assert "head.repo.full_name == github.repository" in cond
+    # No token by default; contents: write only on the one job.
+    head = wf.split("\njobs:")[0]
+    assert re.search(r"^permissions: \{\}$", head, re.M)
+    assert not re.search(r"^\s*[\w-]+: write", head, re.M)
+    assert wf.count("contents: write") == 1
+    assert not re.search(r"^\s*(packages|id-token|actions|pull-requests): write", wf, re.M)
+    assert re.search(r"cancel-in-progress: \$\{\{ github\.event_name == 'pull_request_target' \}\}", wf)
+
+
+def test_relock_workflow_never_runs_code_from_the_pr_branch():
+    wf = _relock_wf()
+    # The only checkout is of the BASE sha, with no persisted credentials.
+    assert wf.count("actions/checkout@") == 1
+    assert "ref: ${{ github.event.pull_request.base.sha }}" in wf
+    assert "persist-credentials: false" in wf
+    # The PR head is never the checkout ref, and the only thing run from the
+    # workspace is the base copy of scripts/relock.sh.
+    assert "ref: ${{ github.event.pull_request.head" not in wf
+    lines = _relock_run_lines(wf)
+    # Before the head checkout only scripts/relock.sh (base copy) may be run.
+    head_i = next(i for i, ln in enumerate(lines) if re.search(r"git checkout\b.*\$HEAD_SHA", ln))
+    interp = re.compile(r"^(?:sh|bash|python3?|node|make|pip3?|source|\.|\./\S*|\S+\.(?:sh|py))\b|^(?:sh|bash|python3?)\s")
+    execs_before = [ln for ln in lines[:head_i] if interp.match(ln)]
+    assert execs_before == ["sh scripts/relock.sh"], execs_before
+    # After the PR tree is checked out nothing may execute from it: only
+    # git plumbing and trivial shell. This covers the multi-line push step.
+    allowed = ("cp ", "git ", "echo ", "exit ", "fi", "if ", "set ", "auth=", "printf ",
+               "-c ", "-m ", "commit ", "push ", "backend/")
+    for ln in lines[head_i + 1:]:
+        assert ln.startswith(allowed) and not interp.match(ln), f"runs code after the PR checkout: {ln}"
+    # The requirements file is vetted as data before it reaches pip-compile:
+    # the head-commit file-set refusal and the option/URL grep, by exact text.
+    joined = "\n".join(lines)
+    assert r"grep -vxE 'backend/requirements\.(txt|lock)'" in joined
+    assert 'git diff --name-only "$HEAD_SHA~1" "$HEAD_SHA"' in joined
+    assert r"grep -nE '^[[:space:]]*-|://|[[:space:]]@[[:space:]]' " in joined
+    assert "not relocking" in joined and joined.count("exit 1") >= 2
+    # No force push.
+    assert "--force" not in wf and "push -f" not in wf
+
+
+def test_changelog_gate_exempts_the_lock_like_requirements_txt():
+    wf = (ROOT / ".github/workflows/ci.yml").read_text()
+    assert r"requirements[^/]*\.(txt|lock)" in wf

@@ -1,9 +1,11 @@
 version: 2
 updates:
   # Python backend. This bumps backend/requirements.txt (the human-edited
-  # input). The image installs backend/requirements.lock (hash-locked), so after
-  # merging/rebasing a bump run `scripts/relock.sh` and commit backend/requirements.lock; the
-  # backend test test_lock_matches_requirements_txt... fails until you do.
+  # input). The image installs backend/requirements.lock (hash-locked), which
+  # .github/workflows/relock-dependabot.yml regenerates and pushes onto the
+  # Dependabot branch (see docs/deployment.md, "Dependabot and the lock"). To do it
+  # by hand run `scripts/relock.sh`; test_lock_matches_requirements_txt... fails
+  # until the lock is current.
   - package-ecosystem: "pip"
     directory: "/backend"
     schedule:
