@@ -83,6 +83,39 @@ describe('formatReason: known rules', () => {
       .toBe('Overdue by 5 days')
   })
 
+  it('phrases an item expiring soon with days-left and the window', () => {
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30, expires: iso(12) } }))
+      .toBe('Expires in 12 days (within 30-day window)')
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30, expires: iso(1) } }))
+      .toBe('Expires in 1 day (within 30-day window)')
+    // The expiry day itself is expiring, not expired (report_dates.is_past_due).
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30, expires: iso(0) } }))
+      .toBe('Expires today (within 30-day window)')
+  })
+
+  it('phrases an expiring item whose date has since passed truthfully', () => {
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30, expires: iso(-2) } }))
+      .toBe('Expired 2 days ago')
+  })
+
+  it('phrases item_expired in the past tense from the date', () => {
+    expect(formatReason({ rule: 'item_expired', params: { expires: iso(-3), daysExpired: 1 } }))
+      .toBe('Expired 3 days ago')
+    expect(formatReason({ rule: 'item_expired', params: { expires: iso(-1), daysExpired: 1 } }))
+      .toBe('Expired 1 day ago')
+  })
+
+  it('never contradicts an expired flag set in a household zone a day ahead', () => {
+    // Server today is the day after the expiry; the viewer's is the expiry day.
+    expect(formatReason({ rule: 'item_expired', params: { expires: iso(0), daysExpired: 1 } }))
+      .toBe('Expired 1 day ago')
+    expect(formatReason({ rule: 'item_expired', params: { expires: iso(0) } }))
+      .toBe('Has expired')
+    // No usable date: the row's own day count still phrases it.
+    expect(formatReason({ rule: 'item_expired', params: { daysExpired: 4 } }))
+      .toBe('Expired 4 days ago')
+  })
+
   it('phrases overdue maintenance the same way', () => {
     expect(formatReason({ rule: 'maintenance_overdue', params: { scheduled: iso(-2) } }))
       .toBe('Overdue by 2 days')
@@ -116,6 +149,11 @@ describe('formatReason: degradation, never a crash', () => {
     expect(formatReason({ rule: 'warranty_expired', params: { expires: 'not-a-date' } })).toBeNull()
     expect(formatReason({ rule: 'overdue_checkout', params: {} })).toBeNull()
     expect(formatReason({ rule: 'maintenance_overdue', params: { scheduled: '2026-13-40' } })).toBeNull()
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30 } })).toBeNull()
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 0, expires: iso(5) } })).toBeNull()
+    expect(formatReason({ rule: 'item_expired', params: { expires: 'not-a-date' } })).toBeNull()
+    expect(formatReason({ rule: 'item_expired', params: {} })).toBeNull()
+    expect(formatReason({ rule: 'item_expired' })).toBeNull()
   })
 
   it('drops the window clause when a row sits beyond its own window', () => {
@@ -128,6 +166,10 @@ describe('formatReason: degradation, never a crash', () => {
   it('phrases a warranty_expired row whose date is (impossibly) in the future', () => {
     expect(formatReason({ rule: 'warranty_expired', params: { expires: iso(5) } }))
       .toBe('Warranty expires in 5 days')
+    expect(formatReason({ rule: 'item_expired', params: { expires: iso(5), daysExpired: 1 } }))
+      .toBe('Expires in 5 days')
+    expect(formatReason({ rule: 'item_expiring_soon', params: { days: 30, expires: iso(45) } }))
+      .toBe('Expires in 45 days')
   })
 
   it('phrases a due date that has not passed honestly', () => {
@@ -171,10 +213,20 @@ describe('headerFor', () => {
       { reason: { rule: 'overdue_checkout', params: { due: iso(-3) } } },
       { reason: { rule: 'below_minimum', params: { min: 4, current: 4 } } },
       { reason: { rule: 'warranty_expiring_soon', params: { days: 30, expires: iso(1) } } },
+      { reason: { rule: 'item_expired', params: { expires: iso(-2), daysExpired: 2 } } },
+      { reason: { rule: 'item_expiring_soon', params: { days: 30, expires: iso(4) } } },
     ]
     expect(headerFor(rows)).toBe(
       'What counts here: items at or below their restock minimum; warranties expiring within 30-day window; '
-      + 'warranties already expired; checkouts past their due date; maintenance past its scheduled date.')
+      + 'warranties already expired; checkouts past their due date; maintenance past its scheduled date; '
+      + 'items expiring within 30-day window; items past their expiry date.')
+  })
+
+  it('phrases the expiry header from the rows, without a number when none has one', () => {
+    expect(headerFor([{ reason: { rule: 'item_expiring_soon', params: { days: 30, expires: iso(4) } } }]))
+      .toBe('What counts here: items expiring within 30-day window.')
+    expect(headerFor([{ reason: { rule: 'item_expiring_soon', params: { expires: iso(4) } } }]))
+      .toBe('What counts here: items expiring soon.')
   })
 
   it('names a rule without a number when no row carries a usable window', () => {

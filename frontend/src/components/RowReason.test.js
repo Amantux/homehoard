@@ -15,6 +15,21 @@ describe('RowReason', () => {
     expect(w.text()).toBe('At or below the restock minimum (1 on hand, minimum 6)')
   })
 
+  it('renders an item expiry reason like its warranty sibling', () => {
+    const d = new Date()
+    const p = (n) => String(n).padStart(2, '0')
+    const today = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+    const soon = mount(RowReason, {
+      props: { reason: { rule: 'item_expiring_soon', params: { days: 30, expires: today } } },
+    })
+    expect(soon.text()).toBe('Expires today (within 30-day window)')
+    const gone = mount(RowReason, {
+      props: { reason: { rule: 'item_expired', params: { expires: '2020-01-01', daysExpired: 3 } } },
+    })
+    expect(gone.find('.row-reason').exists()).toBe(true)
+    expect(gone.text()).toMatch(/^Expired \d+ days ago$/)
+  })
+
   it('names a rule this frontend does not know yet instead of going silent', () => {
     const w = mount(RowReason, {
       props: { reason: { rule: 'some_future_rule', params: { x: 1 } } },

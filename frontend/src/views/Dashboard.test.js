@@ -121,11 +121,26 @@ describe('Dashboard expired / expiring row', () => {
 
   afterEach(() => wrapper?.unmount())
 
-  it('names what is expiring and links to the filtered items list', async () => {
-    await mountWith({ count: 2, expired: 0, items: [{ id: 'a', name: 'Milk' }, { id: 'b', name: 'Yogurt' }] })
+  it('names what is expiring, with why, and links to the filtered items list', async () => {
+    const today = new Date()
+    const p = (n) => String(n).padStart(2, '0')
+    const expires = `${today.getFullYear()}-${p(today.getMonth() + 1)}-${p(today.getDate())}`
+    await mountWith({
+      count: 2,
+      expired: 0,
+      items: [
+        { id: 'a', name: 'Milk', expires, expired: false, reason: { rule: 'item_expiring_soon', params: { days: 30, expires } } },
+        { id: 'b', name: 'Yogurt' },
+      ],
+    })
     const link = wrapper.find('a[href$="/items?expiring=true"]')
     expect(link.exists()).toBe(true)
-    expect(link.text()).toContain('Milk, Yogurt expiring within 30 days')
+    expect(link.text()).toContain('Milk')
+    expect(link.text()).toContain('Yogurt')
+    // The row's own reason, phrased by the shared formatter; a row without one
+    // still shows its name.
+    const reasons = link.findAll('.row-reason')
+    expect(reasons.map((r) => r.text())).toEqual(['Expires today (within 30-day window)'])
     expect(link.find('.badge').classes()).toContain('warn')
     expect(link.find('.badge').text()).toBe('Expiring soon')
     expect(wrapper.find('[aria-live="polite"]').text()).toBe('Attention digest: 2 items need attention')
@@ -136,7 +151,9 @@ describe('Dashboard expired / expiring row', () => {
     const link = wrapper.find('a[href$="/items?expiring=true"]')
     expect(link.find('.badge').classes()).toContain('danger')
     expect(link.find('.badge').text()).toBe('Expired')
-    expect(link.text()).toContain('A, B, C… expired or expiring within 30 days')
+    for (const n of ['A', 'B', 'C']) expect(link.text()).toContain(n)
+    expect(link.text()).not.toContain('D')
+    expect(link.text()).toContain('…')
   })
 
   it('stays calm when nothing is expiring', async () => {

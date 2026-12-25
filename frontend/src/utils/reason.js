@@ -20,6 +20,8 @@ const RULES = [
   'warranty_expired',
   'overdue_checkout',
   'maintenance_overdue',
+  'item_expiring_soon',
+  'item_expired',
 ]
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})/
@@ -72,6 +74,21 @@ function duePhrase(diff, daysOverdue) {
   if (isPositiveInt(daysOverdue)) return `Overdue by ${dayWord(daysOverdue)}`
   if (diff === 0) return 'Due today'
   return `Due in ${dayWord(diff)}`
+}
+
+// Shared phrasing for an item's own expiry date (item_expiring_soon /
+// item_expired — food, medicine; not its warranty). Same conventions as the
+// warranty and due-date rules: the sentence comes from the row's own date, so
+// it is true when it renders; but a row the server flagged expired in a
+// household zone ahead of the viewer's (the viewer's clock says "today" or
+// later) carries the server's day count, and that count wins, so the sentence
+// never contradicts the row's own flag.
+function expiredPhrase(diff, daysExpired) {
+  if (diff < 0) return `Expired ${dayWord(-diff)} ago`
+  if (diff === 0) return isPositiveInt(daysExpired) ? `Expired ${dayWord(daysExpired)} ago` : 'Has expired'
+  // Not expected from the backend (it flags expiry only once past), but
+  // phrase the date honestly if it ever happens — as warranty_expired does.
+  return `Expires in ${dayWord(diff)}`
 }
 
 // One plain-language sentence for a row's reason, or null when there is
@@ -141,6 +158,24 @@ export function formatReason(reason, _row) {
       if (isPositiveInt(params.daysOverdue)) return `Overdue by ${dayWord(params.daysOverdue)}`
       return null
     }
+    case 'item_expiring_soon': {
+      if (!isPositiveInt(params.days)) return null
+      const diff = daysFromToday(params.expires)
+      if (diff === null) return null
+      // Admitted by the window when built, past since (rows outlive their
+      // build day): say so, never "in -3 days".
+      if (diff < 0) return expiredPhrase(diff)
+      if (diff === 0) return `Expires today (within ${params.days}-day window)`
+      const window = diff <= params.days ? ` (within ${params.days}-day window)` : ''
+      return `Expires in ${dayWord(diff)}${window}`
+    }
+    case 'item_expired': {
+      const diff = daysFromToday(params.expires)
+      if (diff !== null) return expiredPhrase(diff, params.daysExpired)
+      // No usable date: the row's own day count still phrases it.
+      if (isPositiveInt(params.daysExpired)) return `Expired ${dayWord(params.daysExpired)} ago`
+      return null
+    }
     default:
       return reason.rule
   }
@@ -168,6 +203,15 @@ function headerPhrase(rule, rows) {
       return 'checkouts past their due date'
     case 'maintenance_overdue':
       return 'maintenance past its scheduled date'
+    case 'item_expiring_soon': {
+      for (const row of rows) {
+        const days = row && row.reason && row.reason.params && row.reason.params.days
+        if (isPositiveInt(days)) return `items expiring within ${days}-day window`
+      }
+      return 'items expiring soon'
+    }
+    case 'item_expired':
+      return 'items past their expiry date'
     default:
       return null
   }

@@ -42,7 +42,9 @@ const { loading, error, reload: load } = useLoader(async () => {
     warranty30: ha.warrantiesExpiring?.days30 || 0,
     expiringSoon: ha.expiringSoon?.count || 0,
     expired: ha.expiringSoon?.expired || 0,
-    expiringNames: (ha.expiringSoon?.items || []).map((i) => i.name),
+    // The rows themselves (id, name, expires, expired, reason): each one names
+    // why it is here, the same rule the digest and HA summary flagged it by.
+    expiringItems: ha.expiringSoon?.items || [],
     maintOverdue: ha.maintenance?.overdue || 0,
     restock: ha.restock?.count || 0,
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
@@ -133,9 +135,18 @@ const tiles = () => [
           <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
         </router-link>
         <!-- Expired outranks expiring: the badge goes danger as soon as one has. -->
-        <router-link v-if="attention.expiringSoon" to="/items?expiring=true" class="row" style="gap:8px;align-items:center">
+        <!-- Like the lends above: each named item carries, under it, the rule
+             that flagged it ("Expired 2 days ago", "Expires in 3 days (within
+             30-day window)"). -->
+        <router-link v-if="attention.expiringSoon" to="/items?expiring=true" class="row" style="gap:8px;align-items:flex-start">
           <span class="badge" :class="attention.expired ? 'danger' : 'warn'">{{ severityLabel(attention.expired ? 'expired' : 'expiringSoon') }}</span>
-          <span>{{ attention.expiringNames.slice(0, 3).join(', ') }}{{ attention.expiringSoon > 3 ? '…' : '' }} {{ attention.expired ? 'expired or expiring' : 'expiring' }} within 30 days</span>
+          <span>
+            <span v-for="i in attention.expiringItems.slice(0, 3)" :key="i.id" style="display:block">
+              {{ i.name }}
+              <RowReason :reason="i.reason" :row="i" />
+            </span>
+            <span v-if="attention.expiringSoon > 3">…</span>
+          </span>
         </router-link>
       </div>
     </div>
