@@ -263,6 +263,14 @@ def put_ai_job_settings():
                 ok, err = llm_url_ok(url)
                 if not ok:
                     return jsonify({"error": f"{area}: {err}"}), 422
+            # The stored key was set for the stored server, and is never sent to
+            # another (HH-10): a new address brings its own key, or clears it.
+            stored = get_overrides()
+            if (url.rstrip("/") != (stored.get(f"{area}_base_url") or "").strip().rstrip("/")
+                    and stored.get(f"{area}_api_key")
+                    and not blk.get("apiKey") and not blk.get("clearApiKey")):
+                return jsonify({"error": f"{area}: a new server address needs its API key "
+                                         "in the same save, or clear the saved key"}), 422
             pairs[f"{area}_base_url"] = url
         # Blank means "leave the stored key alone" — the form never receives it
         # back, so treating blank as a clear would wipe it on every save.
@@ -343,6 +351,15 @@ def put_ai_settings():
         ok, err = llm_url_ok(str(base_url))
         if not ok:
             return jsonify({"error": err}), 422
+        # A key set for one server is never sent to another (HH-10): moving the URL
+        # needs the new server's key in the same save.
+        if not data.get("apiKey") and provider_config.new_endpoint_needs_key(
+                str(provider) if provider is not None else None, str(base_url),
+                clear_api_key=bool(data.get("clearApiKey"))):
+            return jsonify({"error": "A new server address needs its API key in the same "
+                                     "save: the key already set is only ever sent to the "
+                                     "server it was set for. Enter the key for this "
+                                     "server, or clear the saved key if it needs none."}), 422
     provider_config.set_overrides(
         provider=str(provider) if provider is not None else None,
         base_url=str(base_url) if base_url is not None else None,
