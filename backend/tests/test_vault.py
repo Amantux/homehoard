@@ -1115,6 +1115,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /actions/ensure-import-refs
     POST            /actions/generate-thumbnails
     POST            /actions/set-primary-photos
+    POST            /actions/sweep-orphan-files
     POST            /actions/zero-item-time-fields
     POST            /bins
     DELETE,PUT      /bins/<bin_id>
@@ -1334,9 +1335,11 @@ def test_a_file_whose_item_is_gone_cannot_be_fetched(auth_client, app):
     doc = _upload(auth_client, f"/api/v1/items/{item['id']}/attachments", "secret.png", _png(),
                   type="photo")["attachments"][-1]["document"]["id"]
 
-    assert auth_client.delete(f"/api/v1/items/{item['id']}").status_code == 204
-
     with app.app_context():
+        # Deleting an item now removes its Documents too; keep one as an older version's
+        # delete or reset left it: a row with no attachment.
+        db.session.delete(db.session.get(Document, doc).attachment)
+        db.session.commit()
         assert db.session.get(Document, doc) is not None, "nothing left to test"
     assert auth_client.get(f"/api/v1/documents/{doc}").status_code == 404
 
@@ -1593,7 +1596,7 @@ def test_undoing_a_merge_into_a_hidden_item_answers_as_if_it_had_gone(auth_clien
     absent = auth_client.post("/api/v1/items/undo-merge", json={"keepId": "no-such-id", **payload})
 
     assert (hidden.status_code, hidden.get_json()) == (absent.status_code, absent.get_json())
-    assert hidden.status_code == 409
+    assert hidden.status_code == 404
     assert "Copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
 
 
@@ -3337,6 +3340,12 @@ def test_reset_leaves_no_document_row_or_file_behind_that_nothing_points_at(auth
                            _png(), type="photo", name=f"{MARK}-item.png")["attachments"][-1]["document"]["id"]
     with app.app_context():
         path = db.session.get(Document, left_on_disk).path
+    with app.app_context():
+        # An older version's item delete left the Document (and file) with no attachment.
+        d = db.session.get(Document, left_on_disk)
+        att = d.attachment
+        db.session.delete(att)
+        db.session.commit()
     assert auth_client.delete(f"/api/v1/items/{gone['id']}").status_code == 204
     assert os.path.exists(path)
     _secret(auth_client, app)
