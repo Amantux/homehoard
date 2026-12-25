@@ -46,10 +46,10 @@ def change_cursor():
     so it is safe alongside the vault (a hidden item's edit moves the cursor,
     but a timestamp is not contents).
     """
-    from ..models import Bin, Item, ItemHolding, Label, Location, MaintenanceEntry
+    from ..models import Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake
     gid = current_group().id
     parts = []
-    for model in (Item, Bin, Location, Label, ItemHolding):
+    for model in (Item, Bin, Location, Label, ItemHolding, Stocktake):
         parts.append(db.session.query(db.func.max(model.updated_at))
                      .filter(model.group_id == gid).scalar())
     # maintenance has no group_id — join through the item

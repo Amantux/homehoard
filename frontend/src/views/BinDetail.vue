@@ -5,6 +5,7 @@ import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import PhotoCapture from '../components/PhotoCapture.vue'
@@ -206,6 +207,17 @@ async function removeItem(item) {
     ui.error(e.message)
   }
 }
+const counting = ref(false)
+async function countHere() {
+  counting.value = true
+  try {
+    await startStocktake(router, 'bin', id)
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    counting.value = false
+  }
+}
 async function remove() {
   if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'Items are kept but removed from the bin.', confirmLabel: 'Delete bin', danger: true }))) return
   try {
@@ -245,6 +257,7 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
         <button class="danger secondary" @click="remove">Delete</button>
         <button @click="editing=true">Edit</button>
       </template>

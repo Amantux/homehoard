@@ -28,7 +28,7 @@ from app.extensions import db
 from app.integration_token import ensure_integration_token
 from app.models import (
     AiSuggestion, Attachment, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag,
-    VaultUnlock,
+    Stocktake, StocktakeLine, VaultUnlock,
 )
 from app.services import vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
@@ -430,6 +430,7 @@ def _sweep_args(w):
         "document_id": [w.photo_doc, w.file_doc, w.video_doc, w.job_video_doc, w.bin_doc],
         "session_id": [w.session],
         "job_id": [w.job],
+        "stocktake_id": [w.stocktake, w.applied_stocktake],
         "asset_id": [w.asset, str(w.asset_number)],
         "code": [w.item_token, w.external_code, w.barcode],
         "value": [w.item_token, w.external_code],
@@ -538,6 +539,7 @@ _SHOWN_WHEN_UNLOCKED = {
     "/api/v1/resolve",
     "/api/v1/restock",
     "/api/v1/search",
+    "/api/v1/stocktakes/<stocktake_id>",
     "/api/v1/suggestions",
     "/api/v1/videos/<attachment_id>/stream",
 }
@@ -606,6 +608,14 @@ def _vault_world(c, app):
                 post(f"/items/{sid}/holdings", locationId=attic["id"], quantity=1)]
     entry = post(f"/items/{sid}/maintenance", name=f"{MARK} service",
                  description=f"{MARK} how", scheduledDate="2020-02-01")
+    # Counted before it is lent out: a lent-out item can't be. So the open count holds a
+    # line for it, and a conflict.
+    stocktake = post("/stocktakes", locationId=loc["id"])
+    holding_id = holdings[0]["holdings"][0]["id"]
+    counted = c.post(f"/api/v1/stocktakes/{stocktake['id']}/lines",
+                     json={"holdingId": holding_id, "outcome": "missing", "recorded": next(
+                         r["recorded"] for r in stocktake["rows"] if r["holdingId"] == holding_id)})
+    assert counted.status_code == 200, counted.get_data(as_text=True)
     assert c.post(f"/api/v1/items/{sid}/checkout",
                   json={"person": MARK, "due": "2020-03-01"}).status_code == 200
 
@@ -642,6 +652,12 @@ def _vault_world(c, app):
         accepted = AiSuggestion(kind="categorize", status="accepted", label=f"{MARK} kept",
                                 item_id=sid, group_id=gid)
         db.session.add_all([job, session, cluster, categorize, accepted])
+        applied_stocktake = Stocktake(group_id=gid, bin_id=lockbox["id"], status="applied",
+                                      finished_at=datetime.utcnow())
+        applied_stocktake.lines.append(StocktakeLine(
+            item_id=sid, holding_id=holding_id, counted_quantity=7, recorded_quantity=5,
+            applied=True))
+        db.session.add(applied_stocktake)
         db.session.flush()
         db.session.add_all([
             ChatMessage(role="user", content=f"where is my {MARK}?", position=0,
@@ -652,8 +668,8 @@ def _vault_world(c, app):
                             "result": [{"id": sid, "name": f"{MARK} Telescope"}]}])),
         ])
         db.session.commit()
-        job_id, session_id, cluster_id, categorize_id = (
-            job.id, session.id, cluster.id, categorize.id)
+        job_id, session_id, cluster_id, categorize_id, applied_id = (
+            job.id, session.id, cluster.id, categorize.id, applied_stocktake.id)
 
     with app.app_context():
         # No route sets these directly, and a marker can't show up from a column left empty.
@@ -667,7 +683,8 @@ def _vault_world(c, app):
         child_of_secret=child["id"], parent_of_secret=parent["id"],
         bin=box["id"], lockbox=lockbox["id"], loc=loc["id"], attic=attic["id"],
         label=label["id"], secret_label=secret_label["id"],
-        holding=holdings[0]["holdings"][0]["id"], entry=entry["id"],
+        holding=holding_id, entry=entry["id"],
+        stocktake=stocktake["id"], applied_stocktake=applied_id, line=counted.get_json()["id"],
         photo=photo["id"], photo_doc=photo["document"]["id"],
         file=file["id"], file_doc=file["document"]["id"],
         video=video["id"], video_doc=video["document"]["id"],
@@ -1038,19 +1055,20 @@ def test_no_other_credential_reads_a_hidden_item_while_locked(auth_client, app):
 def _write_args(w):
     return {"item_id": w.secret, "attachment_id": w.file, "entry_id": w.entry,
             "holding_id": w.holding, "tag_id": w.item_tag, "sugg_id": w.categorize,
-            "document_id": w.photo_doc}
+            "document_id": w.photo_doc, "line_id": w.line}
 
 
 def _write_rule_args(w):
     return {"/api/v1/videos/<attachment_id>": {"attachment_id": w.video},
             # The bin the hidden item's primary placement is in, or it isn't in that bin.
             "/api/v1/bins/<bin_id>/items/<item_id>": {"bin_id": w.lockbox},
-            "/api/v1/bins/<bin_id>/attachments/<attachment_id>": {"bin_id": w.bin}}
+            "/api/v1/bins/<bin_id>/attachments/<attachment_id>": {"bin_id": w.bin},
+            "/api/v1/stocktakes/<stocktake_id>/lines/<line_id>": {"stocktake_id": w.stocktake}}
 
 
 # Name a row that isn't a hidden item's, or isn't a row.
 _WRITE_ARGS_WITHOUT_HANDLES = {"bin_id", "location_id", "label_id", "notifier_id", "token_id",
-                               "kind", "session_id", "inv_id", "user_id"}
+                               "kind", "session_id", "inv_id", "user_id", "stocktake_id"}
 # Open or not, these answer only for the bin's own attachment, never an item's.
 _WRITES_NEVER_ON_A_HIDDEN_ROW = {"/api/v1/bins/<bin_id>/attachments/<attachment_id>"}
 
@@ -1138,8 +1156,12 @@ _BODY_HANDLES = {
     "PUT /api/v1/items/<item_id>": lambda h: {"name": "Plain Saw", "parentId": h},
     "POST /api/v1/items/undo-merge": lambda h: {"keepId": h, "source": {"name": "Copy"}, "moved": {}},
     "POST /api/v1/qr-tags": lambda h: {"kind": "item", "targetId": h},
+    "POST /api/v1/stocktakes/<stocktake_id>/lines": lambda h: {
+        "holdingId": h, "recorded": 1, "outcome": "missing"},
     "POST /api/v1/items/<item_id>/merge": lambda h: {"sourceId": h},
 }
+# Named by its placement, not by its own id.
+_BODY_HANDLE_IS_A_HOLDING = {"POST /api/v1/stocktakes/<stocktake_id>/lines"}
 _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /actions/ensure-asset-ids
     POST            /actions/ensure-import-refs
@@ -1193,6 +1215,10 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     PUT             /settings/ai/jobs
     POST            /settings/ai/models
     PUT             /settings/chat
+    POST            /stocktakes
+    DELETE          /stocktakes/<stocktake_id>
+    POST            /stocktakes/<stocktake_id>/apply
+    DELETE          /stocktakes/<stocktake_id>/lines/<line_id>
     POST            /suggestions/<sugg_id>/accept
     POST            /suggestions/<sugg_id>/reject
     POST            /tokens
@@ -1290,21 +1316,25 @@ def test_no_write_route_takes_a_hidden_item_in_its_body(auth_client, app):
 
     def send(route, handle):
         method, rule = route.split()
-        return auth_client.open(rule.replace("<item_id>", plain), method=method,
+        path = rule.replace("<item_id>", plain).replace("<stocktake_id>", w.stocktake)
+        return auth_client.open(path, method=method,
                                 json=_BODY_HANDLES[route](handle))
 
     def answer(route, handle):
         r = send(route, handle)
         return r.status_code, r.get_data(as_text=True).replace(handle, "<handle>")
 
+    def handle(route):
+        return w.holding if route in _BODY_HANDLE_IS_A_HOLDING else w.secret
+
     for route in _BODY_HANDLES:
-        assert answer(route, w.secret) == answer(route, absent), route
+        assert answer(route, handle(route)) == answer(route, absent), route
 
     # Merging deletes the hidden item, and so comes last in _BODY_HANDLES.
     _unlock(auth_client)
     for route in _BODY_HANDLES:
         missing = send(route, absent).status_code
-        assert send(route, w.secret).status_code != missing, f"{route} never reached the row"
+        assert send(route, handle(route)).status_code != missing, f"{route} never reached the row"
 
 
 # ---- what the sweep found, each under its own name --------------------------

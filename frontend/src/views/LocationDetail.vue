@@ -5,6 +5,7 @@ import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { startStocktake } from '../composables/useStocktake'
 import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
 import { indexById, pathString } from '../locationTree'
@@ -141,6 +142,17 @@ async function save() {
     ui.error(e.message)
   }
 }
+const counting = ref(false)
+async function countHere() {
+  counting.value = true
+  try {
+    await startStocktake(router, 'location', id)
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    counting.value = false
+  }
+}
 async function remove() {
   if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'Its sub-locations and bins are deleted too.', confirmLabel: 'Delete location', danger: true }))) return
   try {
@@ -180,6 +192,7 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
         <button class="danger secondary" @click="remove">Delete</button>
         <button @click="startEdit">Edit</button>
       </template>

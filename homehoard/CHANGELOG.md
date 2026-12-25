@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+**New**
+
+- **Stocktake.** Open a location or bin, tap "Count this location" (or "Count
+  this bin"), and mark each item found, missing or a different quantity. You can
+  stop and carry on later, and scanning a barcode or QR code jumps to the item.
+  Then review exactly what will change and apply it in one step.
+  - Items you didn't count stay as they are. Missing items are set to 0 in that
+    place, never deleted. Lent-out items are never treated as missing.
+  - If stock changed after you counted it, HomeHoard tells you which items to
+    count again instead of overwriting them.
+  - Hidden items stay out of the count while the vault is locked, and are left
+    unchanged. Unlock it first if you want to count them.
+  - Find your counts under Utilities, Stocktake.
+
 ## 1.1.68
 
 - Maintenance release.
