@@ -430,10 +430,6 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .topbar { padding: 0 max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left)); gap: 6px; }
   /* The search collapses to a single icon button; its input stays as the
      (transparent) hit target so the whole box opens search. */
-  .topbar .search { flex: 0 0 44px; width: 44px; max-width: 44px; }
-  .topbar .search input { padding: 0; min-width: 0; width: 100%; height: 44px; color: transparent; }
-  .topbar .search input::placeholder { color: transparent; }
-  .topbar .search .search-ico { left: 50%; transform: translate(-50%, -50%); }
   .topbar button { flex-shrink: 0; }
   /* Let page headers with action buttons wrap instead of overflowing. */
   .page-head { flex-wrap: wrap; }
@@ -450,12 +446,16 @@ tbody tr.row-selected td { background: var(--accent-soft); }
 }
 
 @media (max-width: 480px) {
+  .topbar .search { flex: 0 0 44px; width: 44px; max-width: 44px; }
+  .topbar .search input { padding: 0; min-width: 0; width: 100%; height: 44px; color: transparent; }
+  .topbar .search input::placeholder { color: transparent; }
+  .topbar .search .search-ico { left: 50%; transform: translate(-50%, -50%); }
   /* Create shrinks to a 44px "+" so seven topbar controls fit a 390px phone. */
   .topbar .create-btn { width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 1.1rem; }
   .topbar .create-label { display: none; }
   .topbar button.icon-btn { width: 44px; height: 44px; }
 }
-@media (max-width: 360px) {
+@media (max-width: 374px) {
   .topbar { gap: 4px; }
   .topbar-bug { display: none; }
   .only-narrow { display: flex; }
