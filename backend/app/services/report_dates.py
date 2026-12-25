@@ -33,3 +33,19 @@ def is_expiring(date, window_days: int, today) -> bool:
     day = date.date() if isinstance(date, datetime) else date
     ref = today.date() if isinstance(today, datetime) else today
     return ref <= day <= ref + timedelta(days=window_days)
+
+
+def is_snoozed(obj, today) -> bool:
+    """True while ``obj.snoozed_until`` — the household-local calendar day an
+    attention row comes back on, stored as UTC midnight — is still ahead of
+    ``today``. The one predicate the push surfaces (notifier digest, HA summary,
+    restock_suggestions' default) use to go quiet on a snoozed subject. On the
+    day itself the subject is back; an absent or past snooze is no silence.
+    ``obj`` is any row carrying the column (Item, MaintenanceEntry).
+    """
+    until = obj.snoozed_until
+    if until is None:
+        return False
+    day = until.date() if isinstance(until, datetime) else until
+    ref = today.date() if isinstance(today, datetime) else today
+    return day > ref

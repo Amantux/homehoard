@@ -6,6 +6,7 @@ handler in ``app/__init__.py`` adds ``fields``), so the SPA can render each
 message under its input instead of a single toast.
 """
 import unicodedata
+from datetime import date, datetime
 from typing import NoReturn
 
 from flask import request
@@ -98,3 +99,25 @@ def list_limit() -> int | None:
     except ValueError:
         return None
     return min(max(1, n), LIST_LIMIT_MAX)
+
+
+def snooze_until(data: dict, group) -> datetime:
+    """The ``until`` of a snooze body: an ISO calendar day (``YYYY-MM-DD``), the
+    household-local day the attention row comes back on. Returned as UTC
+    midnight, how every calendar date is stored. 422 (on ``until``) unless it is
+    a real day strictly after the household's today — a snooze that is already
+    over would be a write that changes nothing the user can see."""
+    from ..services.report_dates import today_local  # local: api -> services only here
+
+    raw = data.get("until")
+    try:
+        day = date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        day = None
+    if day is None:
+        abort_fields({"until": "Pick the day this should come back (YYYY-MM-DD)."},
+                     "until must be a calendar date (YYYY-MM-DD)")
+    if day <= today_local(group):
+        abort_fields({"until": "Pick a day after today."},
+                     "until must be after today")
+    return datetime(day.year, day.month, day.day)

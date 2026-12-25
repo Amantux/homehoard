@@ -215,6 +215,15 @@ Quirks: warranty sub-lists use the local calendar day with 30/90-day windows;
 `overdue` flags use the local calendar day; aggregates are computed in SQL where
 possible but money sums in Python (`money.total`).
 
+Snooze (migration 0023): `checkedOutItems[]` and `maintenance.entries[]` carry
+`snoozedUntil` (the local day the row comes back on, or null). A snoozed row stays
+listed but is not flagged — `overdue` false, no `reason`, not in
+`maintenance.overdue` — and a snoozed consumable is left out of `restock`, so the
+sensors, the to-do entity, the daily-digest blueprint and the Dashboard go quiet
+together with the notifier digest. One predicate, `report_dates.is_snoozed`. The
+app's own lists (`/restock`, `/checkouts`, `/maintenance`) keep snoozed rows.
+Warranties are never snoozed.
+
 ### 3.6 `GET /api/v1/ha/calendar` — HA calendar events
 
 Source: `backend/app/api/ha.py` — `calendar`.

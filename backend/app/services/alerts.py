@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from . import reasons, vault
-from .report_dates import is_expiring, today_local
+from .report_dates import is_expiring, is_snoozed, today_local
 from ..timeutil import as_utc, utcnow
 
 # Warranties within this window are "expiring soon" for alerting purposes.
@@ -66,16 +66,20 @@ def alert_digest(group_id, now=None):
     # the session, so a hidden item's NAME must never reach one — even when the
     # sending session happens to be vault-unlocked (see vault.never_hidden).
     items = vault.never_hidden(db.session.query(Item)).filter_by(group_id=group_id).all()
+    # A snoozed item goes quiet on both checkout sections until the day it comes
+    # back (report_dates.is_snoozed); warranties are never snoozed — an expiring
+    # warranty is money, not a nag. The app's /checkouts list keeps the row.
+    lent = [i for i in items if not is_snoozed(i, today)]
 
     overdue_checkouts = [
-        i for i in items
+        i for i in lent
         if i.checked_out and i.checkout_due and i.checkout_due.date() < today
     ]
     # Disjoint from overdue_checkouts by construction: overdue is strictly
     # before today, this window starts at today (inclusive) — an item is never
     # in both sections.
     checkout_due_soon = [
-        i for i in items
+        i for i in lent
         if i.checked_out and i.checkout_due
         and today <= i.checkout_due.date() <= today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
     ]
@@ -84,14 +88,16 @@ def alert_digest(group_id, now=None):
         if is_expiring(i.warranty_expires.date(), WARRANTY_SOON_DAYS, today)
     ]
     maintenance_overdue = [
-        m for m in open_maintenance(group_id) if m.scheduled_date.date() < today
+        m for m in open_maintenance(group_id)
+        if m.scheduled_date.date() < today and not is_snoozed(m, today)
     ]
     # include_hidden=False, NOT the default: the dispatcher runs inside a
     # request, and if that session happened to be vault-unlocked the default
     # visibility would put a hidden consumable's NAME on someone's phone. A
     # notification outlives the session; never-hidden, like everything above.
+    # Snoozed consumables drop out too (restock_suggestions' default).
     from .restock import restock_suggestions
-    low = restock_suggestions(group_id, include_hidden=False)
+    low = restock_suggestions(group_id, include_hidden=False, now=now)
 
     # Tap-through links make the digest actionable — but only when the operator
     # told us the browser-facing URL (PUBLIC_URL): under ingress the server

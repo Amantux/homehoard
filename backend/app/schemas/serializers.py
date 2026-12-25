@@ -219,6 +219,10 @@ def maintenance_out(m):
         "completedDate": iso(m.completed_date),
         "recurMonths": m.recur_months,
         "itemId": m.item_id,
+        # The calendar day the job's snooze ends (null = not snoozed): the app
+        # list keeps a snoozed job and dims it; the digest and HA summary go
+        # quiet on it (services/report_dates.is_snoozed).
+        "snoozedUntil": iso(m.snoozed_until),
         # Videos for THIS job. Ride along in the existing per-item maintenance
         # payload, matching how the item detail page already loads its tabs.
         "videos": [attachment_out(a) for a in m.attachments],
@@ -283,6 +287,10 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
+            # The calendar day the item's snooze ends (null = not snoozed). The
+            # snooze endpoints answer with the item, so a caller dims/un-dims the
+            # row straight from the response.
+            "snoozedUntil": iso(i.snoozed_until),
             "checkoutHistory": [
                 checkout_out(e)
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,

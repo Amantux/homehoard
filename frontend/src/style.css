@@ -281,6 +281,8 @@ label.field > span.field-error, .field-error {
 
 /* ---------- Tables ---------- */
 table { width: 100%; border-collapse: collapse; }
+/* A snoozed attention row is dimmed, not gone (SnoozeControl). */
+tr.snoozed td { color: var(--muted); }
 th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--border); }
 th { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
 tbody tr { transition: background 0.1s; }

@@ -6,8 +6,11 @@ import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import RowReason from '../components/RowReason.vue'
+import SnoozeControl from '../components/SnoozeControl.vue'
 import { headerFor } from '../utils/reason'
 import { useLoader } from '../components/useLoader'
+import { useSnooze } from '../components/useSnooze'
+import { isSnoozed } from '../utils/snooze'
 
 // One tap writes stock with no confirmation, so the row under the pointer must be
 // the row the user aimed at. A list that moved on every tap put the NEXT item under
@@ -36,6 +39,15 @@ const { loading, error, reload: load, refresh } = useLoader(async () => {
   // A list fetched before a write landed shows the old count, which would look like
   // someone else's change. Each write asks for a newer list, so skip this one.
   if (before === writesDone) await placeRows(items)
+})
+
+// Can't buy it this week? Snooze it: the digest, Home Assistant's to-do list and
+// the Dashboard go quiet on it, this list keeps it, dimmed and still buyable —
+// buying it ends the snooze on the server. The row keeps its slot either way.
+const { snoozing, snooze, clear } = useSnooze({
+  url: (r) => `/items/${r.id}/snooze`,
+  apply: (r, until) => { rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, snoozedUntil: until } : x)) },
+  onGone: () => refresh(),
 })
 
 const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
@@ -173,11 +185,19 @@ async function undoBought(r) {
     <table>
       <thead><tr><th>Item</th><th>On hand</th><th class="roomy-only">Restock at</th><th class="roomy-only">Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
+        <tr v-for="r in rows" :key="r.id" class="clickable"
+            :class="{ done: bought[r.id], snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
           <td>
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
             <RowReason :reason="r.reason" :row="r" />
+            <!-- In the name cell, not beside the one-tap button: that cell is
+                 the row's single action (the focus hand-off counts on it).
+                 @click.stop: acting must not also navigate. -->
+            <div v-if="!bought[r.id]" @click.stop>
+              <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
+                             @snooze="snooze(r, $event)" @clear="clear(r)" />
+            </div>
           </td>
           <td>{{ r.onHand }}</td>
           <td class="roomy-only">{{ r.threshold }}</td>

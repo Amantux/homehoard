@@ -411,14 +411,14 @@ def test_full_listing_sources_omit_reason_on_unflagged_rows_but_serialize_every_
         assert e["overdue"] is False
         assert "reason" not in e
         assert set(e) == {"id", "name", "itemId", "itemName", "scheduled",
-                          "overdue"}
+                          "overdue", "snoozedUntil"}
     checkouts = summary["checkedOutItems"]
     assert [c["name"] for c in checkouts] == ["Loose"]
     for c in checkouts:
         json.dumps(c)
         assert c["overdue"] is False
         assert "reason" not in c
-        assert set(c) == {"id", "name", "to", "overdue", "daysOverdue"}
+        assert set(c) == {"id", "name", "to", "overdue", "daysOverdue", "snoozedUntil"}
 
 
 # --- the registry is the last guard: contradictions are unconstructible -----

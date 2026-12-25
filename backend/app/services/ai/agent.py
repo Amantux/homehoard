@@ -345,7 +345,9 @@ def execute_tool(gid: str, name: str, args: dict):
 
     if name == "list_restock":
         from ..restock import restock_suggestions  # local: policy lives once
-        return restock_suggestions(gid)
+        # In-app answer, like GET /restock: a snoozed row is still low, and
+        # carries snoozedUntil so the assistant can say so.
+        return restock_suggestions(gid, include_snoozed=True)
 
     if name == "list_checkouts":
         from .. import vault  # local: the sibling branches shadow the module name

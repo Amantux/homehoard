@@ -5,12 +5,13 @@ import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('../api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
 }))
 
 const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
 const Restock = (await import('./Restock.vue')).default
+const { addDays, localToday } = await import('../utils/snooze')
 
 const BAGS = { id: 'b', name: 'Bags', onHand: 1, threshold: 6, target: 6, suggestedQuantity: 6 }
 const BATTERIES = { id: 'a', name: 'AA batteries', onHand: 8, threshold: 10, target: 12, suggestedQuantity: 4 }
@@ -123,7 +124,7 @@ describe('Restock one-tap Bought', () => {
     await tap('Bags')
     later(120)
     // The same spot on screen: the first button. It must still be Bags.
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
 
     expect(api.post).toHaveBeenCalledTimes(1)
@@ -177,7 +178,7 @@ describe('Restock one-tap Bought', () => {
     later(350)
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
     list = [CUPS]
-    await wrapper.findAll('tbody button')[1].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[1].trigger('click')
     await flushPromises()
 
     expect(api.post).toHaveBeenCalledTimes(2)
@@ -258,13 +259,13 @@ describe('Restock one-tap Bought', () => {
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
 
     later(200)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).not.toHaveBeenCalled()
 
     // Once they have settled, a click there means what it says.
     later(1000)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/restock/a/restocked', { quantity: 4 })
   })
@@ -283,7 +284,7 @@ describe('Restock one-tap Bought', () => {
     // That moved rows too, so the same guard applies to it.
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
     later(100)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledTimes(1)
   })
@@ -685,6 +686,91 @@ describe('Restock one-tap Bought', () => {
       later()
       await tap('AA batteries')
       expect(lastToast().message).toContain('back to 8')
+    })
+  })
+
+  // ---- Snooze ------------------------------------------------------------------
+
+  describe('Snooze', () => {
+    const weekOut = () => addDays(localToday(), 7)
+    const row = (name) => wrapper.findAll('tbody tr').find((tr) => tr.find('strong').text() === name)
+    const rowButton = (name, text) => row(name).findAll('button').find((b) => b.text() === text)
+    async function open(name) {
+      await wrapper.find(`button[aria-label="Snooze ${name}"]`).trigger('click')
+      await flushPromises()
+    }
+
+    it('a week posts the calendar day 7 days out, dims the row, keeps it buyable, toasts with Undo', async () => {
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: `${weekOut()}T00:00:00+00:00` })
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: weekOut() })
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(row('Bags').text()).toContain('Snoozed · back')
+      expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
+      expect(button('Bags').text()).toBe('Bought 6')
+      expect(lastToast().message).toContain('“Bags” is snoozed — back')
+      expect(lastToast().action.label).toBe('Undo')
+
+      // Undo is the same DELETE as Clear, and the row comes back.
+      api.del.mockResolvedValue({ ...BAGS, snoozedUntil: null })
+      await lastToast().action.run()
+      await flushPromises()
+      expect(api.del).toHaveBeenCalledWith('/items/b/snooze')
+      expect(row('Bags').classes()).not.toContain('snoozed')
+    })
+
+    it('a chosen day is posted as that day; today or earlier cannot be set', async () => {
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: '2099-01-02T00:00:00+00:00' })
+      await open('Bags')
+      const input = row('Bags').find('input[type="date"]')
+      await input.setValue(localToday())
+      expect(rowButton('Bags', 'Set').attributes('disabled')).toBeDefined()
+      await input.setValue('2099-01-02')
+      await rowButton('Bags', 'Set').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: '2099-01-02' })
+    })
+
+    it('a snoozed row offers Clear; an expired snooze leaves the row plain', async () => {
+      list = [{ ...BAGS, snoozedUntil: '2099-01-01T00:00:00+00:00' },
+        { ...BATTERIES, snoozedUntil: `${localToday()}T00:00:00+00:00` }, CUPS]
+      ui.dataChanged()
+      await flushPromises()
+
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(row('Bags').find('button[aria-label="Snooze Bags"]').exists()).toBe(false)
+      // Back on the day itself.
+      expect(row('AA batteries').classes()).not.toContain('snoozed')
+      expect(row('AA batteries').find('button[aria-label="Snooze AA batteries"]').exists()).toBe(true)
+
+      api.del.mockResolvedValue({ ...BAGS, snoozedUntil: null })
+      await wrapper.find('button[aria-label="Clear snooze for Bags"]').trigger('click')
+      await flushPromises()
+      expect(api.del).toHaveBeenCalledWith('/items/b/snooze')
+      expect(row('Bags').classes()).not.toContain('snoozed')
+      expect(lastToast().message).toContain('no longer snoozed')
+    })
+
+    it('a refused snooze keeps the row as it was and says why', async () => {
+      api.post.mockRejectedValue(apiError(422, 'until must be after today'))
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+      expect(errors()).toEqual(['until must be after today'])
+      expect(row('Bags').classes()).not.toContain('snoozed')
+    })
+
+    it('a 404 names the item and refreshes the out-of-date list', async () => {
+      api.post.mockRejectedValue(apiError(404, 'not found'))
+      list = [BATTERIES, CUPS]
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+      expect(errors()).toEqual(['“Bags” is no longer available.'])
+      expect(slots()).toEqual(['AA batteries', 'Cups'])
     })
   })
 })

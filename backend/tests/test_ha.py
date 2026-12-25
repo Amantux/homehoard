@@ -178,7 +178,8 @@ def test_summary_days_overdue_counts_whole_days_past_due(auth_client, monkeypatc
     rows = {r["id"]: r for r in
             auth_client.get("/api/v1/ha/summary").get_json()["checkedOutItems"]}
 
-    assert set(rows[late["id"]]) == {"id", "name", "to", "overdue", "daysOverdue", "reason"}
+    assert set(rows[late["id"]]) == {"id", "name", "to", "overdue", "daysOverdue", "reason",
+                                     "snoozedUntil"}
     assert rows[late["id"]]["overdue"] is True
     assert rows[late["id"]]["daysOverdue"] == 3
     assert rows[open_ended["id"]]["overdue"] is False
@@ -292,7 +293,8 @@ def test_summary_unflagged_rows_carry_no_reason_and_still_serialize(auth_client,
     for e in entries:
         assert e["overdue"] is False
         assert "reason" not in e
-        assert set(e) == {"id", "name", "itemId", "itemName", "scheduled", "overdue"}
+        assert set(e) == {"id", "name", "itemId", "itemName", "scheduled", "overdue",
+                          "snoozedUntil"}
     assert s["maintenance"]["overdue"] == 0
     assert s["maintenance"]["upcoming30"] == 2
 
@@ -301,7 +303,7 @@ def test_summary_unflagged_rows_carry_no_reason_and_still_serialize(auth_client,
     for c in checkouts:
         assert c["overdue"] is False
         assert "reason" not in c
-        assert set(c) == {"id", "name", "to", "overdue", "daysOverdue"}
+        assert set(c) == {"id", "name", "to", "overdue", "daysOverdue", "snoozedUntil"}
 
     w = s["warrantiesExpiring"]
     assert (w["days30"], w["days90"]) == (0, 0)

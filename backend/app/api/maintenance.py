@@ -7,7 +7,7 @@ from ..extensions import db
 from ..models import Item, MaintenanceEntry
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body
+from ._validation import json_body, snooze_until
 from ..schemas.serializers import maintenance_out
 from ..timeutil import as_utc, utcnow
 from ..services import money
@@ -176,10 +176,49 @@ def update_entry(item_id, entry_id):
     was_completed = entry.completed_date is not None
     if "completedDate" in data:
         entry.completed_date = _parse_dt(data["completedDate"])
+    # Completing the job ends its snooze, in the same commit (the HA onlyIfOpen
+    # Done button is such a write too). Re-saving a completed entry does not.
+    if entry.completed_date and not was_completed:
+        entry.snoozed_until = None
     # Spawn only on the not-completed -> completed transition, so re-saving an
     # already-completed entry can never duplicate the next occurrence.
     if entry.recur_months and entry.completed_date and not was_completed:
         _spawn_next(entry)
+    db.session.commit()
+    return jsonify(maintenance_out(entry))
+
+
+def _get_entry(item_id, entry_id) -> MaintenanceEntry:
+    """The entry under <item_id>, or 404. The entry has no group_id column, so
+    it scopes via its (vault-guarded) item: a foreign, hidden, unknown or
+    mismatched id is one indistinguishable 404."""
+    _get_item(item_id)
+    entry = db.session.get(MaintenanceEntry, entry_id)
+    if (not entry or entry.item_id != item_id
+            or entry.item.group_id != current_group().id):
+        abort(404)
+    return entry
+
+
+@bp.post("/items/<item_id>/maintenance/<entry_id>/snooze")
+@login_required
+def snooze_entry(item_id, entry_id):
+    """Quiet this job's overdue attention until a calendar day — the twin of
+    POST /items/<id>/snooze, same {"until": "YYYY-MM-DD"} body and rules. The
+    maintenance list keeps the job, carrying snoozedUntil; completing it ends
+    the snooze."""
+    entry = _get_entry(item_id, entry_id)
+    entry.snoozed_until = snooze_until(json_body(), current_group())
+    db.session.commit()
+    return jsonify(maintenance_out(entry))
+
+
+@bp.delete("/items/<item_id>/maintenance/<entry_id>/snooze")
+@login_required
+def unsnooze_entry(item_id, entry_id):
+    """Clear the snooze. Idempotent, like the item twin."""
+    entry = _get_entry(item_id, entry_id)
+    entry.snoozed_until = None
     db.session.commit()
     return jsonify(maintenance_out(entry))
 

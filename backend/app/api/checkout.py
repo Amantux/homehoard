@@ -46,6 +46,9 @@ def check_out(item_id):
     item.checked_out_to = (data.get("person") or "").strip()
     item.checked_out_at = utcnow()
     item.checkout_due = _parse_dt(data.get("due"))
+    # A new lend is a new round: a snooze left over from before (say, on its
+    # low stock) must never mask this checkout going overdue.
+    item.snoozed_until = None
     db.session.add(
         CheckoutEntry(
             action="out", person=item.checked_out_to,
@@ -111,6 +114,9 @@ def check_in(item_id):
     item.checked_out_to = ""
     item.checked_out_at = None
     item.checkout_due = None
+    # Back home: the snooze ends with the checkout, in the same commit — a stale
+    # snooze must never mask the next round.
+    item.snoozed_until = None
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -162,5 +168,8 @@ def all_checked_out():
         data["dueSoon"] = bool(
             i.checkout_due and not overdue
             and today <= i.checkout_due.date() <= due_soon_end)
+        # The app's list keeps a snoozed checkout (the UI dims it); only the
+        # digest and the HA summary go quiet on it.
+        data["snoozedUntil"] = iso(i.snoozed_until)
         out.append(data)
     return jsonify({"items": out, "total": len(out)})

@@ -28,6 +28,8 @@ from ..services import reasons
 from ..services.alerts import active_warranty_items as _active_warranty_items
 from ..services.alerts import open_maintenance as _open_maintenance
 from ..services import vault
+from ..services.report_dates import is_snoozed
+from ..schemas.serializers import iso
 from ..timeutil import as_utc, to_local, utcnow
 
 bp = Blueprint("ha", __name__)
@@ -56,14 +58,20 @@ def _maintenance_row(m, today):
     and its reason are built together from the same date comparison, with
     daysOverdue that comparison's own day count (the shape comes from
     services/reasons.py). An unflagged row carries no reason.
+
+    A snoozed job is not flagged until the day it comes back: ``overdue`` is
+    what the sensor, the daily-digest blueprint and the Dashboard nag on, so a
+    snooze has to quiet it here, the same rule the notifier digest applies.
+    The row stays listed (it is still open), carrying ``snoozedUntil``.
     """
     scheduled = m.scheduled_date.date()
-    is_overdue = scheduled < today
+    is_overdue = scheduled < today and not is_snoozed(m, today)
     row = {
         "id": m.id, "name": m.name, "itemId": m.item_id,
         "itemName": m.item.name if m.item else None,
         "scheduled": scheduled.isoformat(),
         "overdue": is_overdue,
+        "snoozedUntil": iso(m.snoozed_until),
     }
     if is_overdue:
         row["reason"] = reasons.make_reason(
@@ -77,12 +85,15 @@ def _checkout_row(i, today):
     """One active checkout for the summary — same pattern as
     _maintenance_row(): the overdue flag and its reason come from the same
     due-date comparison, so a row can never carry a reason its flag didn't
-    earn. An unflagged row (including one with no due date) carries none."""
+    earn. An unflagged row (including one with no due date) carries none.
+    A snoozed checkout is not flagged until the day it comes back, exactly as
+    _maintenance_row(); it stays listed (it is still out)."""
     due = i.checkout_due.date() if i.checkout_due else None
-    is_overdue = due is not None and due < today
+    is_overdue = due is not None and due < today and not is_snoozed(i, today)
     row = {
         "id": i.id, "name": i.name, "to": i.checked_out_to,
         "overdue": is_overdue,
+        "snoozedUntil": iso(i.snoozed_until),
         # Whole calendar days past the due date, counted against the same local
         # today as `overdue` — the digest prints "- Nd overdue" and ranks by it.
         # 0 when not overdue or never given a due date, so consumers need no
@@ -124,7 +135,11 @@ def summary():
     exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=_EXPIRING_WINDOW_DAYS)]
 
     maint = _open_maintenance(gid)
-    overdue = [m for m in maint if m.scheduled_date.date() < today]
+    maint_rows = [_maintenance_row(m, today)
+                  for m in sorted(maint, key=lambda x: x.scheduled_date)]
+    # Counted from the rows' own flag, so a snoozed job leaves the count and
+    # the entries' `overdue` together.
+    overdue = [r for r in maint_rows if r["overdue"]]
     upcoming_30 = [m for m in maint if today <= m.scheduled_date.date() <= today + timedelta(days=30)]
 
     # Overview lists — power the Home Assistant "Overview" dashboard cards.
@@ -220,10 +235,7 @@ def summary():
             "maintenance": {
                 "overdue": len(overdue),
                 "upcoming30": len(upcoming_30),
-                "entries": [
-                    _maintenance_row(m, today)
-                    for m in sorted(maint, key=lambda x: x.scheduled_date)
-                ],
+                "entries": maint_rows,
             },
         }
     )
