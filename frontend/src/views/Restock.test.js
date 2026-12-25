@@ -110,7 +110,7 @@ describe('Restock one-tap Bought', () => {
     expect(ui.toasts).toHaveLength(1)
     expect(ui.toasts[0].type).toBe('success')
     expect(ui.toasts[0].message).toContain('AA batteries')
-    expect(ui.toasts[0].message).toContain('12 on hand')
+    expect(ui.toasts[0].message).toContain('You now have 12 of')
     expect(ui.toasts[0].message).not.toContain('still')
     expect(restockGets()).toBeGreaterThan(before)
   })
@@ -330,7 +330,7 @@ describe('Restock one-tap Bought', () => {
     await tap('Bags')
 
     expect(ui.toasts).toHaveLength(1)
-    expect(ui.toasts[0].message).toContain('7 on hand')
+    expect(ui.toasts[0].message).toContain('You now have 7 of')
     expect(onHand('Bags')).toBe('7')
     expect(button('Bags').text()).toBe('Undo')
     expect(button('Bags').attributes('aria-disabled')).toBe('false')
@@ -353,7 +353,7 @@ describe('Restock one-tap Bought', () => {
 
     await tap('Bags')
 
-    expect(lastToast().message).toContain('4 on hand')
+    expect(lastToast().message).toContain('You now have 4 of')
     expect(lastToast().message).toContain('still at or below')
     expect(button('Bags').text()).toBe('Undo') // the refresh agrees on 4, so still held
   })
@@ -533,7 +533,7 @@ describe('Restock one-tap Bought', () => {
 
       expect(api.put).toHaveBeenCalledWith('/items/a', { quantity: 8 })
       expect(errors()).toEqual([])
-      expect(lastToast().message).toContain('back to 8')
+      expect(lastToast().message).toContain('You have 8 of')
       expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
       expect(onHand('AA batteries')).toBe('8')
       expect(button('AA batteries').text()).toBe('Bought 4')
@@ -654,7 +654,7 @@ describe('Restock one-tap Bought', () => {
       expect(api.put).not.toHaveBeenCalled()
       expect(errors()).toEqual([])
       expect(lastToast().type).toBe('info')
-      expect(lastToast().message).toContain('can’t be undone')
+      expect(lastToast().message).toContain('cannot undo this')
       expect(slots()).toEqual(['Bags', 'Cups'])
     })
 
@@ -666,26 +666,26 @@ describe('Restock one-tap Bought', () => {
       await tap('AA batteries')
 
       expect(errors()).toEqual([])
-      expect(lastToast().message).toContain('can’t be undone')
+      expect(lastToast().message).toContain('cannot undo this')
       expect(slots()).toEqual(['Bags', 'Cups'])
     })
 
     it('any other failure keeps Undo on the row so it can be retried', async () => {
       item = { id: 'a', quantity: 12 }
-      api.put.mockRejectedValue(apiError(500, 'HomeHoard hit an error. Try again.'))
+      api.put.mockRejectedValue(apiError(500, 'HomeHoard had an error. Try again.'))
       list = [BAGS, CUPS]         // it did not go through, so it's still not low
       const before = restockGets()
 
       await tap('AA batteries')
 
-      expect(errors()).toEqual(['HomeHoard hit an error. Try again.'])
+      expect(errors()).toEqual(['HomeHoard had an error. Try again.'])
       expect(restockGets()).toBeGreaterThan(before)
       expect(button('AA batteries').text()).toBe('Undo')
 
       api.put.mockImplementation(writes({ id: 'a', quantity: 8 }))
       later()
       await tap('AA batteries')
-      expect(lastToast().message).toContain('back to 8')
+      expect(lastToast().message).toContain('You have 8 of')
     })
   })
 
@@ -708,10 +708,10 @@ describe('Restock one-tap Bought', () => {
 
       expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: weekOut() })
       expect(row('Bags').classes()).toContain('snoozed')
-      expect(row('Bags').text()).toContain('Snoozed · back')
+      expect(row('Bags').text()).toContain('Snoozed until')
       expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
       expect(button('Bags').text()).toBe('Bought 6')
-      expect(lastToast().message).toContain('“Bags” is snoozed — back')
+      expect(lastToast().message).toContain('“Bags” is snoozed until')
       expect(lastToast().action.label).toBe('Undo')
 
       // Undo is the same DELETE as Clear, and the row comes back.

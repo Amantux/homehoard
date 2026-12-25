@@ -64,7 +64,7 @@ describe('ChatAssistant', () => {
   it('shows the setup state, not the input, when no provider is configured', async () => {
     diagnostics = { aiProvider: 'none' }
     const w = await mountOpen()
-    expect(w.text()).toContain('No AI provider is set up yet')
+    expect(w.text()).toContain('There is no AI provider')
     expect(w.find('.ai-tag').text()).toBe('not set up')
     expect(w.find('.pinput').element.disabled).toBe(true)
     expect(w.find('.send').element.disabled).toBe(true)
@@ -109,7 +109,7 @@ describe('ChatAssistant', () => {
     await say(w, 'Where is my drill?')
     expect(w.findAll('.turn')).toHaveLength(0)
     expect(w.find('.ai-tag').text()).toBe('not set up')
-    expect(w.text()).toContain('No AI provider is set up yet')
+    expect(w.text()).toContain('There is no AI provider')
     w.unmount()
   })
 

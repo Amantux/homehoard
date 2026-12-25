@@ -77,7 +77,7 @@ describe('Reports index', () => {
     api.getReports.mockResolvedValue([])
     ;({ wrapper, router } = await mountReports())
     expect(wrapper.find('.empty-state').exists()).toBe(true)
-    expect(wrapper.find('.empty-state h3').text()).toBe('No reports registered')
+    expect(wrapper.find('.empty-state h3').text()).toBe('No reports')
   })
 
   it('shows the error state and retries', async () => {

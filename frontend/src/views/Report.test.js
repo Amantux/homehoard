@@ -169,7 +169,7 @@ describe('Report (registry-driven)', () => {
     api.getReport.mockReturnValue(new Promise(() => {}))
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    expect(wrapper.text()).toContain('Loading your inventory report')
+    expect(wrapper.text()).toContain('Loading the report')
   })
 
   it('loads the chosen registered report through the shared loader', async () => {
@@ -210,7 +210,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/attention')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('attention')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('renders the item data-completeness report through the shared loader', async () => {
@@ -224,7 +224,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/completeness')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('completeness')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('renders the stale items report through the shared loader', async () => {
@@ -237,7 +237,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/stale')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('stale')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('shows the error state and retries through the shared loader', async () => {
@@ -289,7 +289,7 @@ describe('Report (registry-driven)', () => {
     const csv = wrapper.findAll('button').find((b) => b.text().includes('CSV'))
     await csv.trigger('click')
     await flushPromises()
-    expect(errorSpy).toHaveBeenCalledWith('Could not download the CSV.')
+    expect(errorSpy).toHaveBeenCalledWith('Cannot download the CSV file.')
   })
 })
 
@@ -311,7 +311,7 @@ describe('Report inventory data-completeness', () => {
     expect(text).toContain('Data completeness')
     expect(text).toContain('Missing value')
     expect(text).toContain('Missing purchase date')
-    expect(text).toContain('1 missing')
+    expect(text).toContain('Missing purchase date: 1')
   })
 
   it('links every missing gap to the item list filter', async () => {
@@ -342,7 +342,7 @@ describe('Report inventory data-completeness', () => {
     })
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    expect(wrapper.text()).toContain('All key facts present')
+    expect(wrapper.text()).toContain('No information missing')
   })
 
   // ---- row reasons and the listing header ------------------------------------

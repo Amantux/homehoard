@@ -98,7 +98,7 @@ async function removeMember(m) {
   const back = m.ha ? ' If they open HomeHoard from Home Assistant again, they become a member again.' : ''
   const ok = await confirm({
     title: `Remove ${m.name} from this household?`,
-    body: `This deletes their account and API keys. Items that they added stay.${back}`,
+    body: `This deletes their account, API keys and vault access. Their items stay.${back}`,
     confirmLabel: 'Remove from household',
     danger: true,
   })

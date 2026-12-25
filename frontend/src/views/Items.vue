@@ -271,7 +271,7 @@ async function resetVault() {
     })) return
     const done = await api.post('/vault/reset', { confirm: true, willDestroy: n })
     if (done.confirmed !== true) {
-      ui.error('HomeHoard did not reset the vault or delete anything.')
+      ui.error('HomeHoard did not reset the vault. It deleted nothing.')
     } else {
       ui.toast(done.destroyed ? `Vault reset: ${hiddenItems(done.destroyed)} deleted.` : 'Vault reset.')
     }
