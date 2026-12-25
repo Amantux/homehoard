@@ -124,22 +124,49 @@ def _warn_if_rest_token_is_not_integration_token() -> None:
               file=sys.stderr)
 
 
-def _get(path: str, params: dict | None = None):
-    r = _HTTP.get(path, params=params, headers=_caller_headers())
-    r.raise_for_status()
+# What a tool error says for each REST status. httpx's own message names the
+# full internal URL (host, port, path), and FastMCP hands an uncaught tool
+# exception's text to the client, so tool errors carry only these (HH-24).
+_REST_STATUS_MESSAGES = {
+    400: "the request was invalid",
+    401: "not authorized",
+    403: "not allowed for this key or user",
+    404: "not found",
+    409: "conflicts with the current state",
+    413: "too large",
+    422: "the input was not accepted",
+    429: "too many requests; try again shortly",
+}
+
+
+class RestError(httpx.HTTPStatusError):
+    """A REST error status with a curated message and no URL. Subclasses
+    HTTPStatusError so every ``except httpx.HTTPStatusError`` keeps working."""
+
+    def __init__(self, response: httpx.Response):
+        status = response.status_code
+        reason = _REST_STATUS_MESSAGES.get(
+            status, "server error" if status >= 500 else "request failed")
+        super().__init__(f"HomeHoard API error {status}: {reason}",
+                         request=response.request, response=response)
+
+
+def _checked(r: httpx.Response):
+    if not r.is_success:  # what raise_for_status checked
+        raise RestError(r)
     return r.json()
+
+
+def _get(path: str, params: dict | None = None):
+    return _checked(_HTTP.get(path, params=params, headers=_caller_headers()))
 
 
 def _post(path: str, json: dict | None = None):
-    r = _HTTP.post(path, json=json or {}, headers=_caller_headers())
-    r.raise_for_status()
-    return r.json()
+    return _checked(_HTTP.post(path, json=json or {}, headers=_caller_headers()))
 
 
 def _patch(path: str, json: dict | None = None):
-    r = _HTTP.patch(path, json=json or {}, headers=_caller_headers())
-    r.raise_for_status()
-    return r.json()
+    return _checked(_HTTP.patch(path, json=json or {}, headers=_caller_headers()))
 
 
 def _resolve(name_or_id: str, kind: str = "item"):
