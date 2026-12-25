@@ -168,7 +168,7 @@ def test_boot_migrate_raises_on_failure(app, tmp_path, monkeypatch):
         app.config["MIGRATE_FROM_SQLITE"] = True
         app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg://u:p@127.0.0.1:5432/none"
         app.config["DATA_DIR"] = str(tmp_path)
-        with pytest.raises(RuntimeError, match="refusing to start"):
+        with pytest.raises(RuntimeError, match="did not start"):
             _maybe_boot_migrate(app)
 
 

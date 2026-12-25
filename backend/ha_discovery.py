@@ -76,7 +76,7 @@ def _supervisor_self_info():
     try:
         return _retry(_get, "Supervisor self-info lookup")
     except Exception as exc:  # noqa: BLE001 - best effort; caller falls back
-        print(f"HomeHoard: could not read add-on hostname from Supervisor ({exc}).")
+        print(f"HomeHoard: could not read the add-on hostname from the Supervisor ({exc}).")
         return None
 
 
@@ -99,7 +99,7 @@ def resolve_host():
     hostname = (info.get("hostname") or "").strip()
     if hostname:
         return hostname, "supervisor"
-    return (os.environ.get("HOSTNAME") or socket.gethostname()), "container-id (not resolvable by HA Core)"
+    return (os.environ.get("HOSTNAME") or socket.gethostname()), "container-id (Home Assistant cannot resolve this)"
 
 
 def build_payload(host: str) -> dict:
@@ -154,7 +154,7 @@ def _offer_mcp(host: str) -> None:
         return
     version = _ha_version()
     if version is None or version < MCP_DISCOVERY_MIN_HA:
-        print("HomeHoard: this Home Assistant has no one-click MCP setup; add the "
+        print("HomeHoard: this Home Assistant version has no one-click MCP setup. Add the "
               f"Model Context Protocol integration with {message['config']['url']}")
         return
     try:
@@ -162,7 +162,7 @@ def _offer_mcp(host: str) -> None:
         _register(message, "MCP discovery registration")
         print("HomeHoard: offered the MCP server to Home Assistant.")
     except Exception as exc:  # noqa: BLE001 - best effort, never block startup
-        print(f"HomeHoard: MCP not offered to Home Assistant (non-fatal): {exc}")
+        print(f"HomeHoard: could not offer MCP to Home Assistant (non-fatal): {exc}")
 
 
 def _register(message: dict, what: str) -> dict:
@@ -207,11 +207,11 @@ def _wait_until_ready() -> bool:
 
 def main() -> int:
     if not TOKEN:
-        print("SUPERVISOR_TOKEN not set — skipping HA discovery (fine outside HA).")
+        print("SUPERVISOR_TOKEN is not set, so HomeHoard skips Home Assistant discovery. This is correct outside Home Assistant.")
         return 0
 
     if not _wait_until_ready():
-        print("HomeHoard: app never reported ready — registering discovery anyway.")
+        print("HomeHoard: the app did not become ready; registering discovery anyway.")
 
     host, source = resolve_host()
     message = build_payload(host)

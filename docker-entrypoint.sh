@@ -49,7 +49,7 @@ if [ "$(id -u)" = "0" ]; then
   chown -R app:app "$HBOX_DATA_DIR" 2>/dev/null || true
   if ! gosu app test -w "$HBOX_DATA_DIR"; then
     echo "HomeHoard: $HBOX_DATA_DIR is not writable by the 'app' user (uid 1000)." >&2
-    echo "           The data directory must be writable by the container's app user." >&2
+    echo "           Give that user write access to the directory, then restart." >&2
     exit 1
   fi
   RUN_AS="gosu app"
@@ -94,8 +94,8 @@ if token:
         except OSError:
             pass
     else:
-        print("HomeHoard: time zone: Supervisor lookup failed; using UTC "
-              "(or the zone cached by an earlier boot)", file=sys.stderr)
+        print("HomeHoard: could not get the time zone from the Supervisor. HomeHoard "
+              "uses the zone from an earlier start, or UTC.", file=sys.stderr)
         zone = ""
 if not zone:
     try:
@@ -116,7 +116,7 @@ cd /app/backend
 # env var fails immediately with EVERY problem listed, rather than booting into
 # a confusing 500 on some later request.
 if ! $RUN_AS python3 -m app.config_check; then
-  echo "HomeHoard: refusing to start with invalid configuration (see above)." >&2
+  echo "HomeHoard: did not start. Correct the configuration problems above, then restart." >&2
   exit 1
 fi
 
@@ -143,7 +143,7 @@ print(f"RESOLVED_MCP_PORT={s.MCP_PORT}")
 print(f"RESOLVED_LOGLEVEL={s.LOG_LEVEL.lower()}")' | grep "^RESOLVED_[A-Z_]*=")
 eval "$RESOLVED"
 if [ -z "${RESOLVED_PORT:-}" ] || [ -z "${RESOLVED_MCP_PORT:-}" ]; then
-  echo "HomeHoard: could not resolve settings for startup; refusing to start." >&2
+  echo "HomeHoard: did not start, because it could not read its settings." >&2
   exit 1
 fi
 
@@ -155,7 +155,7 @@ fi
 # so this `||` fires only when the module crashed — say that, rather than
 # "skipped", which reads as a normal outcome.
 $RUN_AS python3 -m app.pg_provision \
-  || echo "HomeHoard: pg_provision failed unexpectedly; continuing on SQLite." >&2
+  || echo "HomeHoard: pg_provision failed. HomeHoard continues without it." >&2
 [ "$STOP_REQUESTED" = 1 ] && { echo "HomeHoard: stop requested during startup; exiting after pg_provision"; exit 0; }
 
 # Restored from an HA hot backup: the live database is excluded from backups
@@ -164,7 +164,7 @@ $RUN_AS python3 -m app.pg_provision \
 # its integrity check. A failed restore must stop boot — continuing would
 # create a healthy empty database and the restore would never trigger again.
 $RUN_AS python3 /app/backend/backup_hook.py restore-if-needed \
-  || { echo "HomeHoard: could not restore the database from the HA backup copy; refusing to start." >&2; exit 1; }
+  || { echo "HomeHoard: did not start, because it could not restore the database from the Home Assistant backup copy." >&2; exit 1; }
 # A crash between backup `pre` and `post` must not leave writes refused forever.
 rm -f "$HBOX_DATA_DIR/backups/.backup-in-progress"
 
@@ -259,8 +259,8 @@ supervise_mcp() {
     [ "$STOPPING" = 1 ] && break
     [ "$status" -eq 0 ] && break   # a clean exit is deliberate, not a crash
     if [ "$attempt" -ge 5 ]; then
-      echo "HomeHoard: MCP server gave up after 5 restarts — the REST API keeps" \
-           "running; check the log above" >&2
+      echo "HomeHoard: MCP server gave up after 5 restarts. The web app still" \
+           "works. Find the cause in the log above" >&2
       break
     fi
     attempt=$((attempt + 1))
@@ -323,8 +323,8 @@ echo "HomeHoard: gunicorn on :${RESOLVED_PORT}"
 # takes the container down with its real exit status.
 while true; do
   if [ -n "$MCP_PID" ] && ! kill -0 "$MCP_PID" 2>/dev/null; then
-    echo "HomeHoard: WARNING - MCP supervisor (pid $MCP_PID) stopped. Assist voice" \
-         "control is unavailable; the web app is unaffected." >&2
+    echo "HomeHoard: WARNING - MCP supervisor (pid $MCP_PID) stopped. Assist" \
+         "cannot use the MCP tools. The web app still works." >&2
     MCP_PID=""
   fi
   if ! kill -0 "$GUNICORN_PID" 2>/dev/null; then
