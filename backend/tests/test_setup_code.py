@@ -152,6 +152,19 @@ def test_an_invitation_never_needs_it(make_app):
     assert r.status_code == 201
 
 
+@pytest.mark.parametrize("token", ["garbage", True, 1, {"a": 1}, ["x"], " "])
+def test_a_bogus_invitation_token_does_not_skip_the_code(make_app, token):
+    """Any token skips the code check, so the invitation check must refuse it."""
+    app = make_app(ALLOW_REGISTRATION=True)
+    _announce(app)
+    code = _code(app)
+    r = app.test_client().post(_REG, json=_body(token=token))
+    assert r.status_code == 422
+    with app.app_context():
+        assert db.session.query(User).filter_by(email="o@o.com").first() is None
+    assert _code(app) == code
+
+
 def test_two_racing_first_registrations_cannot_both_use_it(make_app):
     app = make_app()
     with app.app_context():
