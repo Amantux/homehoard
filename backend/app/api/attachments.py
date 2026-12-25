@@ -206,8 +206,8 @@ def bin_upload(bin_id):
 def bin_download(bin_id, attachment_id):
     _get_bin(bin_id)
     att = db.session.get(Attachment, attachment_id)
-    if not att or att.bin_id != bin_id:
-        abort(404)
+    if not att or att.bin_id != bin_id or not att.document:
+        abort(404)  # a linked video has no file
     return _send_stored(att.document.path, att.document.title)
 
 
