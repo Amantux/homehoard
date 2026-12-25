@@ -1,89 +1,90 @@
 # Deployment
 
-HomeHoard deploys as one immutable container image, built and released by CI.
+HomeHoard is one immutable container image. CI builds and releases it.
 
 ## Pipeline (`.github/workflows/ci.yml`)
 
-On every push to `main` (gating jobs must pass before release):
+On each push to `main`, these jobs must pass before a release:
 
-1. **backend-tests** — pytest (86 tests incl. security + operability + DR round trip).
-2. **frontend-build** — `npm ci && npm run build`.
+1. **backend-tests** — pytest, with the security, operability and restore tests.
+2. **frontend-build** — `npm ci`, build and unit tests.
 3. **lint** — ruff + eslint.
-4. **validate-addon** — `config.yaml`/`manifest.json` shape + version lockstep.
-5. **smoke** — build the image, run it, **wait for `/api/v1/ready`**, assert
-   non-root + MCP listening, confirm clean shutdown.
-6. **bump-version** → **docker-build (amd64+arm64)** → **merge-manifest** →
-   **release** (GitHub release for HACS; image `ghcr.io/amantux/homehoard:<ver>`).
+4. **validate-addon** — the shape of `config.yaml` and `manifest.json`, and equal versions.
+5. **smoke** — build the image, start it, **wait for `/api/v1/ready`**, and check the
+   non-root user, the MCP server, the upgrade path, the backup hooks and a clean stop.
+6. **integration-tests** — the integration in the latest and the oldest supported Home Assistant.
+7. **postgres-schema** — the schema and migration on Postgres.
 
-**Blocking vs advisory:** jobs 1–5 block the release. The separate
-`security-scan` workflow (CodeQL, pip-audit, npm audit, Trivy, gitleaks, SBOM) is
-**advisory** — results go to the Security tab; it never blocks a release, so an
-upstream CVE can't wedge the pipeline.
+Then CI runs **bump-version** → **docker-build (amd64+arm64)** → **merge-manifest** →
+**release** (GitHub release for HACS; image `ghcr.io/amantux/homehoard:<ver>`).
+
+The separate `security-scan` workflow (CodeQL, pip-audit, npm audit, Trivy, gitleaks,
+SBOM) is **advisory**. It never blocks a release, so a new upstream CVE cannot stop a fix.
 
 ## Python dependencies and Dependabot
 
-`backend/requirements.in` is the hand-edited list. `backend/requirements.txt` is
-compiled from it by pip-compile with a hash for every package, and is what the
-image and CI install with `--require-hashes`.
+Edit `backend/requirements.in`. pip-compile makes `backend/requirements.txt` from it, with
+a hash for each package. The image and CI install that file with `--require-hashes`.
 
-- **By hand:** edit `requirements.in`, run `scripts/relock.sh`, commit both.
-- **Dependabot:** recognises this pair and updates both files in one PR. CI runs
-  on that commit like any other, so no relock workflow or write token is needed.
-  If its result differs from the image's Python, `pip install --require-hashes`
-  fails in CI; run `scripts/relock.sh` on the branch.
+- **By hand:** edit `requirements.in`, run `scripts/relock.sh`, and commit both files.
+- **Dependabot** updates both files in one PR. If CI then fails at
+  `pip install --require-hashes`, the result does not match the image's Python. Run
+  `scripts/relock.sh` on the branch.
 
 ## Configuration model
 
 | Layer | Where | Notes |
 |---|---|---|
-| Safe defaults | `backend/app/settings.py` (`FIELDS`) | every setting declared once; see [configuration.md](configuration.md) |
+| Safe defaults | `backend/app/settings.py` (`FIELDS`) | each setting is declared once; see [configuration.md](configuration.md) |
 | Dev | `python run.py` / vite proxy | set `HBOX_DISABLE_AUTH=1` or a secret |
 | Test | `tests/conftest.py` | rate limit off, fixed secret |
 | Prod (standalone) | env vars / `.env` (git-ignored) | `docker-compose.yml` |
 | Prod (HA add-on) | `/data/options.json`, read by one adapter | `homehoard/config.yaml` schema |
 | Secrets | env / secret manager | **never** in git |
 
-Required in production (auth enabled): **`HBOX_SECRET_KEY`** (≥32 random bytes —
-the app refuses to boot otherwise). Recommended: `HBOX_PROXY_HOPS`, optionally
-`HBOX_CORS_ORIGINS`.
+**`HBOX_SECRET_KEY`:** `docker-compose.yml` requires it. With authentication on, it must have
+32 characters or more, or the app does not start. If you do not set it, HomeHoard makes a key
+once and saves it in `<HBOX_DATA_DIR>/.secret_key`.
 
-**Behind a reverse proxy (nginx, Traefik, a Cloudflare tunnel) set
-`HBOX_PROXY_HOPS`.** Left at `0`, every visitor arrives from the proxy's address,
-so the sign-in limits treat them as one person: ten wrong passwords for an email
-from anyone pause that email's sign-in for everyone, for a minute at a time.
-Failed sign-ins are counted in the database (shared by workers, kept across
-restarts). To clear every sign-in pause at once, delete the `login:%` rows of
-the `vault_attempts` table, e.g. on the default SQLite database:
+**`HBOX_PROXY_HOPS`:** set it if you use a reverse proxy (nginx, Traefik, a Cloudflare
+tunnel). At `0`, all visitors have the address of the proxy, so the sign-in limits treat them
+as one person. Ten wrong passwords for an email, from anyone, then pause sign-in with that
+email for everyone, for a minute at a time.
+
+The database counts failed sign-ins, so the counts stay after a restart. To clear all
+sign-in pauses, delete the `login:%` rows of the `vault_attempts` table. For the default
+SQLite database:
 
 ```bash
 docker compose exec homehoard python3 -c "import sqlite3; c = sqlite3.connect('/data/homehoard.db'); c.execute(\"DELETE FROM vault_attempts WHERE scope_key LIKE 'login:%'\"); c.commit()"
 ```
 
-Configuration is validated at startup, before the database is opened or a port
-is bound: every problem is reported at once and the container refuses to start.
-Check a deployment without starting it — this also prints which settings are
-non-default and where each came from:
+HomeHoard checks the configuration at startup, before it opens the database or a port. If it
+finds a problem, it reports all problems and does not start. To check a configuration without
+a start, and to see which settings are not at their default:
 
 ```bash
-docker compose run --rm app python3 -m app.config_check
+docker compose run --rm -w /app/backend homehoard python3 -m app.config_check
 ```
 
-**MCP exposure (standalone):** the HA add-on keeps MCP internal (no host port).
-For standalone compose it's toggleable via `.env`:
+**MCP exposure (standalone):** the Home Assistant add-on keeps MCP internal (no host port).
+With `docker-compose.yml`, set it in `.env`. Authentication is on in that file, so each MCP
+request needs an API key with the MCP or Full scope:
 
 | Goal | Set in `.env` |
 |---|---|
-| Loopback only (default — HA/MCP client on the same host) | *(nothing)* |
-| Exposed to the LAN (HA on another host) | `HBOX_MCP_BIND=0.0.0.0` **and** `HBOX_MCP_SERVER_TOKEN=<token>` |
-| Don't run MCP at all | `HBOX_MCP_ENABLED=false` |
+| Loopback only (default: the MCP client is on the same host) | *(nothing)* |
+| Open to the LAN (the MCP client is on another host) | `HBOX_MCP_BIND=0.0.0.0` |
+| Do not run MCP | `HBOX_MCP_ENABLED=false` |
 
-There is **no `.env.local` as production source of truth** and **no second repo
-clone** in the deploy path — the image is self-contained.
+The image is self-contained. You do not need a clone of the repository to deploy it.
 
 ## Deploy a specific version (standalone)
 
+Use `HBOX_PROXY_HOPS=1` only behind one reverse proxy. If not, leave it out.
+
 ```bash
-export HBOX_SECRET_KEY="$(openssl rand -base64 48)"   # once; keep it stable
+export HBOX_SECRET_KEY="$(openssl rand -base64 48)"   # once; keep the same key
 docker pull ghcr.io/amantux/homehoard:1.0.3
 docker rm -f homehoard 2>/dev/null || true
 docker run -d --name homehoard -p 7745:7745 \
@@ -95,7 +96,10 @@ until curl -fsS http://127.0.0.1:7745/api/v1/ready; do sleep 2; done
 
 ## Rollback
 
-Immutable tags make rollback a re-pull of the prior version:
+> **Before you update,** make a backup (`scripts/backup.py`). With SQLite, HomeHoard also saves
+> `/data/backups/pre-upgrade-<revision>-<time>.db` before it changes the database schema.
+
+Start the previous version:
 
 ```bash
 docker rm -f homehoard
@@ -104,12 +108,12 @@ docker run -d --name homehoard -p 7745:7745 -e HBOX_SECRET_KEY \
 until curl -fsS http://127.0.0.1:7745/api/v1/ready; do sleep 2; done
 ```
 
-Schema migrations are **additive** (`_migrate` only ADDs columns/tables), so an
-older image reads a newer DB safely. Take a backup before any upgrade regardless
-(`scripts/backup.py`). See `docs/runbooks/failed-deployment.md`.
+If the update changed the database schema, the older image does not start. The log shows
+`Can't locate revision identified by`. You must then also restore the database from before the
+update. See `docs/runbooks/failed-deployment.md`.
 
 ## Downtime expectation
 
-Single container ⇒ a restart is a brief (seconds) full outage — controlled and
-observable via `/ready`. Zero-downtime needs multiple replicas + shared state
-(not in scope at current scale).
+HomeHoard is one container, so a restart stops it for some seconds. `/ready` shows when it is
+back. An update without downtime needs more than one replica and shared state. HomeHoard does
+not support this.
