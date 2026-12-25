@@ -181,6 +181,29 @@ def diagnostics():
     )
 
 
+@bp.get("/mcp/status")
+@owner_required
+def mcp_status():
+    """Whether the MCP sidecar is serving and, when it is not, WHY: the code the
+    sidecar recorded when it refused to start, mapped to curated wording here
+    (nothing from the sidecar's own text or any exception is returned)."""
+    from .. import mcp_state
+    settings = current_app.config["SETTINGS"]
+    out = {"enabled": bool(settings.MCP_ENABLED), "running": False,
+           "keyRequired": bool(settings.mcp_key_required),
+           "exposeExternal": bool(settings.MCP_EXPOSE_EXTERNAL), "refusal": None}
+    if not out["enabled"]:
+        return jsonify(out)
+    try:
+        with socket.create_connection(("127.0.0.1", settings.MCP_PORT), timeout=0.5):
+            out["running"] = True
+    except OSError:
+        code = mcp_state.read_refusal(current_app.config["DATA_DIR"])
+        if code is not None:
+            out["refusal"] = mcp_state.describe(code)
+    return jsonify(out)
+
+
 @bp.get("/settings/chat")
 @login_required
 def get_chat_settings():
