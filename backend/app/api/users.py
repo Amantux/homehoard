@@ -126,8 +126,9 @@ def register():
 @limiter.limit("10 per minute")
 @limiter.limit("40 per minute", key_func=get_remote_address)
 def login():
-    data = json_body()
-    # homebox accepts form or json; support both
+    # homebox accepts form or json; support both. A form post is read as a form,
+    # since json_body() refuses an uncredentialed non-JSON body.
+    data = {} if request.form else json_body()
     email = (data.get("username") or data.get("email") or
              request.form.get("username") or "").strip().lower()
     password = data.get("password") or request.form.get("password") or ""
