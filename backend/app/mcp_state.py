@@ -1,0 +1,87 @@
+"""Why the MCP sidecar is not serving, as a small file the app can read.
+
+The sidecar is a separate process that refuses to start in a few unsafe
+configurations; that used to be visible only in the container log. It records
+a machine-readable CODE here (never its message or any exception text), the
+app maps the code to curated wording, and a successful start clears it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from enum import Enum
+
+_FILENAME = ".mcp_state.json"
+
+
+class Refusal(str, Enum):
+    PORT_PUBLISHED = "port_published"          # add-on: 7766 mapped, nothing protects it
+    KEYLESS_BIND = "keyless_bind"              # standalone: non-loopback, keyless, auth on
+    EXTERNAL_NEEDS_KEY = "external_needs_key"  # expose_external on, no MCP key minted
+    KEY_CHECK_FAILED = "key_check_failed"      # could not verify that an MCP key exists
+
+
+# Curated copy: (what happened, the exact fix). Keyed by code; nothing here
+# ever comes from the sidecar's own text.
+_COPY = {
+    Refusal.PORT_PUBLISHED: (
+        "Port {port} is published in the add-on's Network tab, but MCP has no key "
+        "protecting it, so it would be open to your whole network.",
+        "Turn on mcp_expose_external and create an MCP API key, or turn on "
+        "mcp_require_key, or unpublish port {port} in the add-on's Network tab. "
+        "Then restart the add-on."),
+    Refusal.KEYLESS_BIND: (
+        "Sign-in is on, but MCP is set to accept keyless requests on a "
+        "non-loopback address, so anything that can reach it would act as the owner.",
+        "Unset HBOX_MCP_KEY_REQUIRED (it then follows sign-in), set "
+        "HBOX_MCP_SERVER_TOKEN, or bind HBOX_MCP_HOST=127.0.0.1. Then restart."),
+    Refusal.EXTERNAL_NEEDS_KEY: (
+        "mcp_expose_external is on, but no MCP API key exists yet.",
+        "Create an API key with scope MCP below, then restart the add-on."),
+    Refusal.KEY_CHECK_FAILED: (
+        "MCP could not check whether an MCP API key exists, so it did not start.",
+        "Check the add-on log for the cause, then restart the add-on."),
+}
+
+
+def _path(data_dir: str) -> str:
+    return os.path.join(data_dir, _FILENAME)
+
+
+def record_refusal(data_dir: str, code: Refusal) -> None:
+    """Atomically write the 0600 state file. Best effort: raises OSError only
+    to the caller, which logs and carries on (the refusal itself still stands)."""
+    os.makedirs(data_dir, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".mcp_state-", dir=data_dir)  # created 0600
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump({"refusal": Refusal(code).value}, fh)
+        os.replace(tmp, _path(data_dir))
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def clear(data_dir: str) -> None:
+    try:
+        os.remove(_path(data_dir))
+    except FileNotFoundError:
+        pass
+
+
+def read_refusal(data_dir: str) -> Refusal | None:
+    """The recorded code, or None when absent or unreadable/unknown."""
+    try:
+        with open(_path(data_dir)) as fh:
+            return Refusal(json.load(fh).get("refusal"))
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def describe(code: Refusal, port: int = 7766) -> dict:
+    what, fix = (t.replace("{port}", str(port)) for t in _COPY[code])
+    return {"code": code.value, "message": what, "fix": fix}

@@ -12,7 +12,7 @@ from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Locatio
                       Attachment, MaintenanceEntry, CheckoutEntry, QrTag)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body
+from ._validation import json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
@@ -232,6 +232,7 @@ def _apply(item: Item, data: dict):
         "purchaseDate": "purchase_date",
         "soldDate": "sold_date",
         "warrantyExpires": "warranty_expires",
+        "expiresOn": "expires_on",
     }.items():
         if key in data:
             setattr(item, attr, _parse_dt(data[key]))
@@ -340,6 +341,14 @@ def list_items():
         if clause is not None:
             q = q.filter(clause)
 
+    # ?expiring=true: the dashboard's "expired or expiring" row lands here —
+    # the same clause the digest and HA summary use, soonest first.
+    expiring = args.get("expiring", "false").lower() == "true"
+    if expiring:
+        from ..services.alerts import expiring_clause
+        from ..services.report_dates import today_local
+        q = q.filter(expiring_clause(today_local(current_group())))
+
     total = q.count()
 
     order_col = {
@@ -348,6 +357,7 @@ def list_items():
         "updatedAt": Item.updated_at,
         "purchasePrice": Item.purchase_price,
         "assetId": Item.asset_id,
+        "expiresOn": Item.expires_on,
     }.get(args.get("orderBy", "name"), Item.name)
     descending = args.get("order", "asc").lower() == "desc" or (
         args.get("orderBy") in ("createdAt", "updatedAt")
@@ -356,7 +366,12 @@ def list_items():
     # Item.id (unique) as a tie-breaker: order_col alone (e.g. non-unique name) makes
     # paginated OFFSET/LIMIT results non-deterministic — rows can repeat or vanish
     # across pages when sort keys collide.
-    q = q.order_by(order_col.desc() if descending else order_col.asc(), Item.id.asc())
+    if expiring and "orderBy" not in args:
+        order_col, descending = Item.expires_on, False
+    order = order_col.desc() if descending else order_col.asc()
+    if order_col is Item.expires_on:
+        order = order.nulls_last()  # an item with no date sorts after every dated one
+    q = q.order_by(order, Item.id.asc())
     # Eager-load everything item_summary touches, so the list is a constant number of
     # queries instead of N+1 across attachments/holdings/labels/location/bin per row.
     q = q.options(
@@ -378,6 +393,17 @@ def list_items():
             "total": total,
         }
     )
+
+
+# The calendar-date fields a merge fills on the keeper from the source, as
+# (payload key, column). Shared by merge_items and undo_merge.
+_MERGE_FILL_DATES = (("warrantyExpires", "warranty_expires"),
+                     ("expiresOn", "expires_on"))
+
+
+def _day(value):
+    """A stored calendar date (UTC midnight) as the YYYY-MM-DD _apply accepts."""
+    return value.date().isoformat() if value else None
 
 
 @bp.post("/items/<item_id>/merge")
@@ -435,6 +461,9 @@ def merge_items(item_id):
             "labelIds": [lbl.id for lbl in source.labels],
             "locationId": source.location_id,
             "binId": source.bin_id,
+            # Calendar dates, in the YYYY-MM-DD form the date inputs send.
+            "warrantyExpires": _day(source.warranty_expires),
+            "expiresOn": _day(source.expires_on),
         },
         "moved": {
             "holdingIds": [h.id for h in source.holdings],
@@ -475,6 +504,18 @@ def merge_items(item_id):
     if keep.min_quantity is None and source.min_quantity is not None:
         keep.min_quantity = source.min_quantity
         keep.target_quantity = source.target_quantity
+    # Dates the same way: keep's win, a blank is filled from the source — its
+    # stock and its warranty paperwork now live on the keeper, so dropping the
+    # date would silence an expiry alert. A lifetime warranty has no end date to
+    # fill. Each fill is recorded so undo can take it back off the keeper, or
+    # the keeper would go on alerting for a date that left with the source.
+    undo["filled"] = {}
+    for key, attr in _MERGE_FILL_DATES:
+        if attr == "warranty_expires" and keep.lifetime_warranty:
+            continue
+        if getattr(keep, attr) is None and getattr(source, attr) is not None:
+            setattr(keep, attr, getattr(source, attr))
+            undo["filled"][key] = _day(getattr(source, attr))
 
     db.session.flush()
     db.session.delete(source)
@@ -553,6 +594,13 @@ def undo_merge():
     for tag in collected["qrTagIds"]:
         tag.item = item
 
+    # Take back the dates the merge filled onto the keeper — unless the keeper's
+    # date has been edited since, which is the user's, not the merge's.
+    filled = data.get("filled") if isinstance(data.get("filled"), dict) else {}
+    for key, attr in _MERGE_FILL_DATES:
+        if key in filled and _day(getattr(keep, attr)) == filled[key]:
+            setattr(keep, attr, None)
+
     resync_item(item)                          # quantity + primary from holdings
     resync_item(keep)                          # keeper shrinks back
     db.session.commit()
@@ -621,6 +669,9 @@ def restock_restocked(item_id):
                                "quantity HomeHoard can store")
     holding.quantity = total
     resync_item(item)
+    # Bought: the snooze ends with the purchase, in the same commit — a stale
+    # snooze must never mask the NEXT low-stock round.
+    item.snoozed_until = None
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),
@@ -632,10 +683,40 @@ def restock_restocked(item_id):
 def restock():
     """Consumables at/below their min threshold, with a suggested buy amount.
     The policy lives in services/restock.py, shared with the HA summary and the
-    notifier digest so all three agree on what "running low" means."""
+    notifier digest so all three agree on what "running low" means.
+
+    include_snoozed: this is the app's list — a snoozed row stays (the UI dims
+    it, from snoozedUntil) rather than vanishing; only the push surfaces drop it."""
     from ..services.restock import restock_suggestions
-    items = restock_suggestions(current_group().id)
+    items = restock_suggestions(current_group().id, include_snoozed=True)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.post("/items/<item_id>/snooze")
+@login_required
+def snooze_item(item_id):
+    """Quiet this item's LOW-STOCK attention until a calendar day. Body:
+    {"until": "YYYY-MM-DD"}, a day after the household's today; the row is back
+    ON that day. While it is snoozed the digest, the HA summary and the to-do
+    list go quiet on its low stock; /restock keeps it, carrying snoozedUntil.
+    A checkout has its own snooze (POST /items/<id>/checkout/snooze), so this
+    never quiets a late loan. Buying it, or a stock edit that takes it off the
+    list, ends the snooze too."""
+    item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    item.snoozed_until = snooze_until(json_body(), current_group())
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.delete("/items/<item_id>/snooze")
+@login_required
+def unsnooze_item(item_id):
+    """Clear the snooze. Idempotent: an item that is not snoozed answers the
+    same 200 with snoozedUntil null."""
+    item = _get(item_id)
+    item.snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
 
 
 @bp.post("/items")

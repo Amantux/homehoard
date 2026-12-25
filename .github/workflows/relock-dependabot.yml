@@ -1,0 +1,124 @@
+name: Relock (Dependabot)
+
+# A Dependabot bump edits backend/requirements.txt, but the image and CI install
+# backend/requirements.lock with --require-hashes, so the PR is red until
+# scripts/relock.sh is run. This workflow does that and pushes the lock to the
+# Dependabot branch. See "Dependabot and the lock" in docs/deployment.md.
+#
+# Why pull_request_target: a plain `pull_request` run for a Dependabot PR gets a
+# read-only GITHUB_TOKEN and no Actions secrets, so it could never push.
+# pull_request_target runs THIS file from the default branch, which is what makes
+# a write token acceptable. The price is the standing rule for this file:
+#
+#   NEVER execute anything that comes from the PR branch. The PR contributes
+#   exactly one file, backend/requirements.txt, and it is read as DATA (checked
+#   below, then handed to the base branch's scripts/relock.sh). No `run:` line
+#   may call a script, test, or tool from the PR tree, and no step may check the
+#   PR branch out into the workspace before the push step.
+#
+# Gating is untouched: this is a standalone workflow, not a `needs` of anything
+# in ci.yml, so a failure here never blocks or alters a release.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - backend/requirements.txt
+
+# No token at all unless a job asks for one.
+permissions: {}
+
+concurrency:
+  # One relock per PR; a newer push supersedes a running one. Only PR events
+  # exist here, so cancelling is always safe (nothing is pushed until the end,
+  # and a rejected non-fast-forward push is simply retried by the next run).
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+jobs:
+  relock:
+    name: Regenerate requirements.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Dependabot's own same-repo branch only: the PR author AND the actor who
+    # pushed this head must both be the bot (a human who edits the branch
+    # stops the relock), and forks never qualify.
+    if: >
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/pip/')
+    permissions:
+      contents: write   # pushes the lock commit to the Dependabot branch; nothing else
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Check out the BASE branch (trusted code), without credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          persist-credentials: false   # the token is supplied only to the final push
+
+      - name: Take backend/requirements.txt from the PR, as data
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=2 origin "$HEAD_SHA"
+          # A Dependabot pip bump touches exactly this one file (our own lock
+          # commit touches only the lock). Anything else (a workflow, a script)
+          # means this is not the PR we automate, so refuse rather than guess.
+          bad=$(git diff --name-only "$HEAD_SHA~1" "$HEAD_SHA" \
+                | grep -vxE 'backend/requirements\.(txt|lock)' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Head commit touches files other than the requirements pair; not relocking:"
+            echo "$bad"
+            exit 1
+          fi
+          git show "$HEAD_SHA:backend/requirements.txt" > "$RUNNER_TEMP/requirements.txt"
+          # Plain `name==version` pins only. An option line (-r, --index-url,
+          # --extra-index-url, -e ...) or a URL/VCS requirement would let the
+          # file steer pip-compile somewhere untrusted.
+          if grep -nE '^[[:space:]]*-|://|[[:space:]]@[[:space:]]' "$RUNNER_TEMP/requirements.txt"; then
+            echo "::error::requirements.txt contains an option or URL requirement; not relocking."
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/requirements.txt" backend/requirements.txt
+
+      - name: Regenerate the lock with the pinned relock tool
+        # scripts/relock.sh is the BASE branch's copy: a throwaway container of
+        # the Dockerfile's python image runs pip-compile with --generate-hashes.
+        # No token is in the environment or on disk at this point.
+        run: sh scripts/relock.sh
+
+      - name: Commit the lock onto the Dependabot branch and push
+        env:
+          # RELOCK_PUSH_TOKEN (create under both Actions and Dependabot secrets) is optional. A push made with
+          # GITHUB_TOKEN does not start new workflow runs, so without it the CI
+          # checks do not re-run on the lock commit (docs/deployment.md).
+          PUSH_TOKEN: ${{ secrets.RELOCK_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cp backend/requirements.lock "$RUNNER_TEMP/requirements.lock"
+          # Only now move onto the PR's tree. Nothing from it is executed: the
+          # remaining commands are git plumbing, and hooks are not part of a tree.
+          git checkout -q -f --detach "$HEAD_SHA"
+          cp "$RUNNER_TEMP/requirements.lock" backend/requirements.lock
+          if git diff --quiet -- backend/requirements.lock; then
+            echo "backend/requirements.lock already matches requirements.txt; nothing to push."
+            exit 0
+          fi
+          git add backend/requirements.lock
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --no-verify -q -m "chore(deps): relock backend/requirements.lock" \
+              -m "Regenerated by .github/workflows/relock-dependabot.yml with scripts/relock.sh."
+          # Plain push, never forced: if Dependabot moved the branch meanwhile
+          # this is rejected and the run for the newer head takes over.
+          auth=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=Authorization: Basic $auth" \
+              push "https://github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
+          echo "Pushed the relocked requirements.lock to ${HEAD_REF}."

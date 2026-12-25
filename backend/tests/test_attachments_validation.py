@@ -128,3 +128,16 @@ def test_the_generic_upload_cannot_create_a_video(auth_client, route):
         content_type="multipart/form-data")
     assert r.status_code == 422
     assert "type" in r.get_json()["fields"]
+
+def test_bin_download_of_a_linked_attachment_is_404_not_500(app, auth_client):
+    """A link has no Document, so bin_download used to read att.document.path and
+    500. It now returns the same 404 as the item download does for a link."""
+    from app.extensions import db
+    from app.models import Attachment
+    b = auth_client.post("/api/v1/bins", json={"name": "B"}).get_json()
+    with app.app_context():
+        att = Attachment(type="attachment", bin_id=b["id"], url="https://example.com/m")
+        db.session.add(att)
+        db.session.commit()
+        aid = att.id
+    assert auth_client.get(f"/api/v1/bins/{b['id']}/attachments/{aid}").status_code == 404

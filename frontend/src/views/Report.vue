@@ -7,6 +7,7 @@ import { shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { loadReport, downloadReportCsv, reportEnvelope } from '../utils/report'
 import { severityLabel } from '../utils/severityLabels'
+import RowReason from '../components/RowReason.vue'
 
 const ui = useUI()
 const route = useRoute()
@@ -233,7 +234,10 @@ async function downloadCsv() {
         </tr></thead>
         <tbody>
           <tr v-for="it in report.items" :key="it.id">
-            <td><strong>{{ it.name }}</strong></td>
+            <td>
+              <strong>{{ it.name }}</strong>
+              <RowReason :reason="it.reason" :row="it" />
+            </td>
             <td>{{ it.location || '—' }}</td>
             <td class="muted">{{ it.serialNumber || '—' }}</td>
             <td>{{ shortDate(it.purchaseDate) }}</td>

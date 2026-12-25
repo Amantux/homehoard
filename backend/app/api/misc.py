@@ -181,6 +181,33 @@ def diagnostics():
     )
 
 
+@bp.get("/mcp/status")
+@owner_required
+def mcp_status():
+    """Whether the MCP sidecar is serving and, when it is not, WHY: the code the
+    sidecar recorded when it refused to start, mapped to curated wording here
+    (nothing from the sidecar's own text or any exception is returned)."""
+    from .. import mcp_state
+    settings = current_app.config["SETTINGS"]
+    out = {"enabled": bool(settings.MCP_ENABLED), "running": False,
+           # What the sidecar's guard enforces: a key on every request when
+           # exposed externally or required, and a token whenever one is set.
+           "keyRequired": bool(settings.mcp_key_required
+                               or settings.MCP_EXPOSE_EXTERNAL
+                               or settings.MCP_SERVER_TOKEN),
+           "exposeExternal": bool(settings.MCP_EXPOSE_EXTERNAL), "refusal": None}
+    if not out["enabled"]:
+        return jsonify(out)
+    try:
+        with socket.create_connection(("127.0.0.1", settings.MCP_PORT), timeout=0.5):
+            out["running"] = True
+    except OSError:
+        code = mcp_state.read_refusal(current_app.config["DATA_DIR"])
+        if code is not None:
+            out["refusal"] = mcp_state.describe(code, settings.MCP_PORT)
+    return jsonify(out)
+
+
 @bp.get("/settings/chat")
 @login_required
 def get_chat_settings():
@@ -525,7 +552,8 @@ def zero_time_fields():
     items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
-        for attr in ("purchase_date", "sold_date", "warranty_expires"):
+        for attr in ("purchase_date", "sold_date", "warranty_expires",
+                     "expires_on"):
             val = getattr(i, attr)
             if val and (val.hour or val.minute or val.second):
                 setattr(i, attr, val.replace(hour=0, minute=0, second=0, microsecond=0))

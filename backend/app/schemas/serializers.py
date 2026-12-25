@@ -219,6 +219,10 @@ def maintenance_out(m):
         "completedDate": iso(m.completed_date),
         "recurMonths": m.recur_months,
         "itemId": m.item_id,
+        # The calendar day the job's snooze ends (null = not snoozed): the app
+        # list keeps a snoozed job and dims it; the digest and HA summary go
+        # quiet on it (services/report_dates.is_snoozed).
+        "snoozedUntil": iso(m.snoozed_until),
         # Videos for THIS job. Ride along in the existing per-item maintenance
         # payload, matching how the item detail page already loads its tabs.
         "videos": [attachment_out(a) for a in m.attachments],
@@ -255,6 +259,10 @@ def item_summary(i):
         "labels": [label_summary(lbl) for lbl in i.labels],
         "checkedOut": i.checked_out,
         "checkedOutTo": i.checked_out_to,
+        # On the SUMMARY (not just item_out): list rows badge expiry, and
+        # item_out inherits it via item_summary(i). Calendar date — see the
+        # column comment in models/item.py.
+        "expiresOn": iso(i.expires_on),
         "createdAt": iso(i.created_at),
         "updatedAt": iso(i.updated_at),
     }
@@ -283,6 +291,12 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
+            # The calendar day each of the item's snoozes ends (null = not
+            # snoozed): snoozedUntil is the low-stock one, checkoutSnoozedUntil
+            # the checkout one. The snooze endpoints answer with the item, so a
+            # caller dims/un-dims the row straight from the response.
+            "snoozedUntil": iso(i.snoozed_until),
+            "checkoutSnoozedUntil": iso(i.checkout_snoozed_until),
             "checkoutHistory": [
                 checkout_out(e)
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,

@@ -41,6 +41,7 @@ HEADERS = [
     # Not homebox's. Unlocked, an export includes hidden rows, and restoring one must not
     # bring them back in plain view. Locked, it holds no hidden rows to mark.
     "HB.hidden",
+    "HB.expires_on",
 ]
 
 
@@ -137,6 +138,7 @@ def export_items(group_id) -> str:
             i.sold_date.date().isoformat() if i.sold_date else "",
             i.sold_notes,
             i.hidden,
+            i.expires_on.date().isoformat() if i.expires_on else "",
         ]
         field_map = {f.name: f.text_value for f in i.fields}
         row += [field_map.get(n, "") for n in field_names]
@@ -258,6 +260,10 @@ def import_items(group_id, text: str) -> int:
             sold_date=_dt(row.get("HB.sold_time")),
             sold_notes=row.get("HB.sold_notes", ""),
             hidden=_bool(row.get("HB.hidden")),
+            # Missing OR empty cell -> None (row.get on a legacy CSV without
+            # the column yields None, which _dt maps to None): HB.* imports
+            # written before HB.expires_on existed keep importing unchanged.
+            expires_on=_dt(row.get("HB.expires_on")),
         )
         db.session.add(item)
         loc = _get_or_create_location(group_id, row.get("HB.location"), loc_cache)

@@ -44,6 +44,30 @@ def _hide(app, item_id):
         db.session.commit()
 
 
+def _figure_in(text, figure):
+    """True when ``figure`` — a hidden item's price ("999") or asset id
+    ("000-001") — appears in ``text`` as a figure of its own: a JSON number
+    (``"price":999.0``), a sentence ("cost 999 dollars"), a quoted id. A run of
+    the same digits INSIDE something else (a timestamp's microseconds
+    ``…41.999123``, a uuid, a token) is not a leak of it, and a bare substring
+    check matched those, which made these leak checks flaky."""
+    return re.search(rf"(?<![\w.-]){re.escape(figure)}(?![\w-])", text) is not None
+
+
+def test_figure_in_finds_a_figure_and_ignores_digits_inside_other_values():
+    """The leak checks below are only as good as this matcher: it must still see
+    the price and the asset id wherever they stand alone, so it can never turn a
+    real leak into a pass."""
+    for leaked in ('{"price":999.0}', '{"price": 999}', "it cost 999 dollars",
+                   "$999.00", '["999"]'):
+        assert _figure_in(leaked, "999"), leaked
+    assert _figure_in('{"assetId":"000-001"}', "000-001")
+    for benign in ('"createdAt":"2026-12-25T19:30:41.999123+00:00"',
+                   '"id":"3f2a999b-0c1d-4e5f-a999-0123456789ab"', "token=Xy999z",
+                   '"total":1999.5', '"id":"1000-0012-aa"'):
+        assert not _figure_in(benign, "999") and not _figure_in(benign, "000-001"), benign
+
+
 def _set_phrase(auth_client, phrase="open sesame"):
     return auth_client.post("/api/v1/vault/passphrase", json={"phrase": phrase})
 
@@ -321,7 +345,8 @@ def test_hidden_item_is_not_in_statistics_totals(auth_client, app):
     stats = r.get_json()
 
     assert r.status_code == 200 and stats["totalItemPrice"] == 10.0
-    assert "999" not in str(stats), f"a hidden item's value leaked into totals: {stats}"
+    assert not _figure_in(json.dumps(stats), "999"), \
+        f"a hidden item's value leaked into totals: {stats}"
 
 
 def test_hidden_item_is_not_reachable_through_sibling_routes(auth_client, app):
@@ -363,7 +388,8 @@ def test_hidden_item_is_not_in_the_spend_buckets(auth_client, app):
     r = auth_client.get("/api/v1/groups/statistics/purchase-price")
 
     assert r.status_code == 200
-    assert "999" not in r.get_data(as_text=True), "a hidden item's spend leaked into the buckets"
+    assert not _figure_in(r.get_data(as_text=True), "999"), \
+        "a hidden item's spend leaked into the buckets"
 
 
 def test_a_hidden_item_cannot_be_added_to_a_bin(auth_client, app):
@@ -448,6 +474,8 @@ def _param_values(w):
         # A completeness gap: the hidden item lacks some of these facts, so each narrows the
         # list to a set that would include it.
         "missing": [f.lower() for f in COMPLETENESS_FIELDS],
+        # The hidden item expires soon, so this narrows the list to a set including it.
+        "expiring": ["true"],
     }
 
 
@@ -566,6 +594,7 @@ def _vault_world(c, app):
         binId=box["id"], labelIds=[label["id"], secret_label["id"]], serialNumber=MARK,
         modelNumber=MARK, manufacturer=MARK, purchaseFrom=MARK, purchasePrice="999.00",
         purchaseDate="2026-01-15", warrantyExpires=soon, warrantyDetails=MARK,
+        expiresOn=soon,  # every expiry surface (digest, HA, ?expiring=) must miss it
         barcode="5012345678900", quantity=1, minQuantity=50, parentId=parent["id"],
         fields=[{"name": f"{MARK} field", "type": "text", "textValue": f"{MARK} value"}])
     sid = secret["id"]
@@ -1138,11 +1167,14 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     DELETE,PUT      /items/<item_id>/attachments/<attachment_id>
     POST            /items/<item_id>/checkin
     PATCH,POST      /items/<item_id>/checkout
+    DELETE,POST     /items/<item_id>/checkout/snooze
     POST            /items/<item_id>/describe
     POST            /items/<item_id>/holdings
     POST            /items/<item_id>/maintenance
     DELETE,PUT      /items/<item_id>/maintenance/<entry_id>
+    DELETE,POST     /items/<item_id>/maintenance/<entry_id>/snooze
     POST            /items/<item_id>/maintenance/<entry_id>/videos
+    DELETE,POST     /items/<item_id>/snooze
     POST            /items/<item_id>/videos
     POST            /items/import
     POST            /jobs/<kind>
@@ -2243,7 +2275,7 @@ def test_a_turn_about_an_item_hides_along_with_what_followed_it(auth_client, app
     assert session["title"] == "hi"
 
     _say(member, "/chat", "what was that serial again?", sid)
-    assert "SN-777" not in script.seen[-1] and "999" not in script.seen[-1]
+    assert "SN-777" not in script.seen[-1] and not _figure_in(script.seen[-1], "999")
     assert "Hello." in script.seen[-1]
     _say(member, "/chat", "thanks", sid)
 
@@ -2781,7 +2813,10 @@ _TAG_SURFACES = {
     "resolve":       (lambda c, t: c.get(f"/api/v1/qr-tags/resolve/{t['token']}"), 404),
     "scan":          (lambda c, t: c.get(f"/api/v1/barcode/{t['token']}"), 200),
 }
-_SECRET_BITS = ("Secret Telescope", "behind the panel", "999", "000-001")
+# Text that must never appear at all, and figures (price, asset id) that must
+# never appear as a value of their own (see _figure_in).
+_SECRET_BITS = ("Secret Telescope", "behind the panel")
+_SECRET_FIGURES = ("999", "000-001")
 
 
 @pytest.mark.parametrize("source", ["generated", "external"])
@@ -2798,6 +2833,9 @@ def test_a_hidden_items_qr_tag_reveals_nothing_while_locked(surface, source,
     assert r.status_code == expected, f"{surface}: {r.status_code} {body}"
     for bit in _SECRET_BITS:
         assert bit not in body, f"{surface} leaked {bit!r} from a hidden item's tag"
+    for figure in _SECRET_FIGURES:
+        assert not _figure_in(body, figure), \
+            f"{surface} leaked {figure!r} from a hidden item's tag"
     if surface.startswith("list"):
         assert r.get_json() == [], "a hidden item's tag was listed"
     if surface == "scan":
@@ -2893,8 +2931,10 @@ def test_a_code_on_a_hidden_item_reads_as_free_while_locked(auth_client, app):
     assert held.status_code == free.status_code == held_bin.status_code == free_bin.status_code == 201
     assert held.get_json()["code"] == "TAG-4711"
     assert held.get_json()["token"] != "TAG-4711" and free.get_json()["token"] != "TAG-0002"
-    for bit in ("Secret Telescope", "behind the panel", "999"):
-        assert bit not in held.get_data(as_text=True)
+    body = held.get_data(as_text=True)
+    for bit in _SECRET_BITS:
+        assert bit not in body
+    assert not _figure_in(body, "999")
 
 
 def test_a_code_shared_with_a_hidden_item_scans_as_what_this_session_may_see(auth_client, app):

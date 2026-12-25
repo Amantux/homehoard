@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
@@ -122,7 +122,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: npm
@@ -178,7 +178,7 @@ jobs:
         # Promote a rule into ruff.toml's blocking `select` only after its
         # backlog is fixed in its own commit.
         run: ruff check --select BLE,S608,DTZ --exit-zero --output-format=github backend
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: npm
@@ -220,7 +220,7 @@ jobs:
           fi
           # Shipped paths, minus dependency manifests (one bot PR per bump).
           shipped=$(grep -E '^(backend/|frontend/|custom_components/|blueprints/|docker-entrypoint\.sh$|Dockerfile$)' "$CHANGED_LIST" \
-            | grep -vE '(^|/)(requirements[^/]*\.txt|package\.json|package-lock\.json)$' || true)
+            | grep -vE '(^|/)(requirements[^/]*\.(txt|lock)|package\.json|package-lock\.json)$' || true)
           if [ -z "$shipped" ]; then
             echo "No shipped paths changed; no changelog entry needed."; exit 0
           fi
@@ -325,8 +325,12 @@ jobs:
           done
           if [ -z "$ok" ]; then echo "PREVIOUS RELEASE NEVER BECAME READY"; docker logs hh-prev; exit 1; fi
           base=http://127.0.0.1:7745/api/v1
+          # A standalone first registration takes the one-time setup code the
+          # entrypoint wrote (app/setup_code.py). Releases before it have no such
+          # file, so the code is empty, and they ignore the field.
+          code=$(docker exec hh-prev cat /data/.setup_code 2>/dev/null || true)
           curl -fsS -X POST "$base/users/register" -H 'Content-Type: application/json' \
-            -d '{"email":"smoke@example.com","name":"Smoke","password":"Smoke-upgrade-2026!"}'
+            -d "{\"email\":\"smoke@example.com\",\"name\":\"Smoke\",\"password\":\"Smoke-upgrade-2026!\",\"setupCode\":\"$code\"}"
           echo
           token=$(curl -fsS -X POST "$base/users/login" -H 'Content-Type: application/json' \
             -d '{"username":"smoke@example.com","password":"Smoke-upgrade-2026!"}' \
@@ -608,7 +612,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
@@ -724,7 +728,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -759,7 +763,7 @@ jobs:
     needs: [bump-version, docker-build]
     steps:
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

@@ -97,4 +97,27 @@ describe('QuickCreate', () => {
     expect(wrapper.emitted('created')).toBeUndefined()
     expect(wrapper.emitted('close')).toBeUndefined()
   })
+
+  it('submits the expiry date as expiresOn — the field rides with the consumables row', async () => {
+    await mountIt()
+    await nameInput().setValue('Milk')
+    await wrapper.get('input[type="date"]').setValue('2026-12-25')
+    await createBtn().trigger('click')
+    await flushPromises()
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const [url, body] = api.post.mock.calls[0]
+    expect(url).toBe('/items')
+    expect(body.expiresOn).toBe('2026-12-25')
+  })
+
+  it('sends a null expiry when no date is set', async () => {
+    await mountIt()
+    await nameInput().setValue('Cordless drill')
+    await createBtn().trigger('click')
+    await flushPromises()
+
+    const [, body] = api.post.mock.calls[0]
+    expect(body.expiresOn).toBeNull()
+  })
 })

@@ -35,6 +35,7 @@ from itertools import groupby
 from flask import g, has_request_context, request
 from passlib.hash import bcrypt
 
+from ..auth import bcrypt_secret
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
 from ..models import (
@@ -56,7 +57,7 @@ def _now():
 # to be invisible in normal use, short enough that an abandoned session closes.
 UNLOCK_TTL = timedelta(hours=12)
 
-# bcrypt silently truncates past 72 bytes; bound the work like users.py does.
+# bcrypt reads only the first 72 bytes (bcrypt_secret cuts there); bound the work too.
 _MAX_PHRASE = 1024
 
 
@@ -98,7 +99,7 @@ def set_passphrase(group, phrase: str) -> None:
     unlock closes, the caller's too: changing it is how an owner shuts out someone who has
     the old one, and there is no other way short of the reset."""
     refuse_during_backup()  # the bulk delete below bypasses before_flush
-    group.vault_passphrase_hash = bcrypt.hash(phrase[:_MAX_PHRASE])
+    group.vault_passphrase_hash = bcrypt.hash(bcrypt_secret(phrase[:_MAX_PHRASE]))
     db.session.query(VaultUnlock).filter_by(group_id=group.id).delete(
         synchronize_session=False)
     if has_request_context():
@@ -110,7 +111,7 @@ def check_passphrase(group, phrase: str) -> bool:
     if not stored:
         return False
     try:
-        return bcrypt.verify((phrase or "")[:_MAX_PHRASE], stored)
+        return bcrypt.verify(bcrypt_secret((phrase or "")[:_MAX_PHRASE]), stored)
     except ValueError:
         return False
 

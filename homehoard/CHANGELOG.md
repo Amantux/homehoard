@@ -1,5 +1,74 @@
 # Changelog
 
+## Unreleased
+
+**Changed — check these before updating**
+
+- **Standalone and Docker installs with sign-in on: creating the first (owner)
+  account now needs a one-time setup code.** It is printed in the container log
+  at startup and saved in `/data/.setup_code`, and it is deleted once used.
+  Existing installs that already have an account are not asked. The Home
+  Assistant add-on and open mode are unchanged: no code, no extra step.
+- **Too many wrong passwords pause sign-in for that email for a minute.** Failed
+  sign-ins are now counted in the database, shared by every worker and kept
+  across restarts. Behind a reverse proxy, set `HBOX_PROXY_HOPS`, or every
+  visitor looks like one address.
+- **MCP over a due date it cannot read is refused.** Checking an item out with a
+  due date such as "next Friday" now returns the expected format instead of
+  checking it out with no due date.
+- The image runs on Python 3.15, with bcrypt 5, the Anthropic SDK 2.5 and the
+  OpenAI SDK 3.46. Existing passwords and vault passphrases keep working.
+
+**New**
+
+- **Expiry dates.** Items can carry an optional expiry date. Anything expired or
+  expiring within 30 days shows in the daily digest, on the dashboard, in Home
+  Assistant's summary and in a filtered Items list, soonest first. CSV export
+  and import carry it. Hidden (vault) items are never included.
+- **Snooze.** Low-stock items, overdue checkouts and overdue maintenance jobs
+  can be snoozed for a week or until a day you pick. A snoozed row leaves the
+  daily notification and Home Assistant, stays in the app dimmed with the day it
+  returns, and comes back on its own. Buying the item, checking it in or
+  finishing the job ends the snooze, so an old snooze never hides a new problem.
+- **Rows say why they are flagged.** Restock, the dashboard, reports, the digest
+  and Home Assistant's summary show the rule behind each row, for example "At or
+  below the restock minimum (2 on hand, minimum 6)" or "Overdue by 3 days".
+- **MCP tools are grouped and described.** The 26 tools are sorted into six
+  families (Find, Place & stock, Checkouts, Reports & upkeep, Vault,
+  Housekeeping) with readable titles, each marked as read-only, changing or
+  deleting. Descriptions were rewritten so an assistant picks the right tool
+  first time. No tool or argument was renamed. New tool: `items_expiring`.
+  Results carry more (labels, notes, serial, warranty, due dates), list tools
+  accept a `limit`, and the full reference is in `docs/mcp-tools.md`.
+- **MCP status on the Home Assistant page.** It shows whether MCP is running and
+  whether clients need a key. If MCP could not start, for example because port
+  7766 is published without `mcp_expose_external` or `mcp_require_key`, the page
+  names the cause and the fix.
+
+**Fixed**
+
+- One rule for "overdue" everywhere: an item due today is due soon, and becomes
+  overdue after your local midnight, on Checkouts, Maintenance, reports, the
+  assistant, the digest and Home Assistant alike.
+- Merging duplicates keeps the source item's expiry and warranty dates when the
+  kept item has none, and undo puts them back.
+- Phones: the search box no longer overlaps Create, the top bar fits down to
+  320px, and the chat button no longer covers the last row's action button.
+- Registering with an email that already has an account now tells you to sign in
+  with that account's password, instead of "wrong password".
+- Maintenance cost can no longer be negative.
+- Downloading a link attachment from a bin returns not-found instead of a server
+  error.
+- When an MCP name lookup fails because the key was refused or the server had an
+  error, the assistant is told that, instead of "No item matching".
+
+**Maintenance**
+
+- Dependency updates: backend and frontend groups, vitest 5, GitHub Actions.
+  Dependabot bumps to `backend/requirements.txt` get their lock file
+  regenerated automatically.
+- The December 2026 security audit report is in `docs/security-audit-2026-12.md`.
+
 ## 1.1.65
 
 Security release: fixes from a full security audit. A few defaults change;

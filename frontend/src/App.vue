@@ -120,6 +120,8 @@ const nav = [
         <router-link to="/database" class="nav-link"><span class="ico">🗄️</span> Database</router-link>
         <router-link to="/household" class="nav-link"><span class="ico">👥</span> Household</router-link>
         <router-link to="/reports" class="nav-link"><span class="ico">📄</span> Reports</router-link>
+        <!-- The topbar bug button is hidden on the narrowest phones; keep it reachable here. -->
+        <a href="#" class="nav-link only-narrow" @click.prevent="menuOpen = false; showReport = true"><span class="ico">🐞</span> Report a bug</a>
         <div class="spacer"></div>
         <div class="nav-link" style="cursor:default">
           <span class="ico">👤</span>
@@ -140,9 +142,9 @@ const nav = [
                    style="cursor:pointer" @focus="showSearch = true" />
           </div>
           <div class="grow"></div>
-          <button @click="showCreate = true">＋ Create</button>
+          <button class="create-btn" aria-label="Create" @click="showCreate = true"><span aria-hidden="true">＋</span><span class="create-label"> Create</span></button>
           <button aria-label="Scan QR" class="secondary icon-btn" title="Scan QR" @pointerenter="prefetchZxing" @focus="prefetchZxing" @click="showScanner = true">📷</button>
-          <button class="secondary icon-btn" title="Report a bug" aria-label="Report a bug"
+          <button class="secondary icon-btn topbar-bug" title="Report a bug" aria-label="Report a bug"
                   @click="showReport = true">🐞</button>
           <button aria-label="Toggle theme" class="secondary icon-btn" title="Toggle theme" @click="ui.toggleTheme()">🌓</button>
           <div v-if="!auth.authDisabled" ref="userMenuWrap" class="dropdown"

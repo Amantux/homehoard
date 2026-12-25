@@ -109,8 +109,9 @@ def test_checkout_requires_auth(client):
 
 
 def test_checkouts_overdue_with_aware_now(auth_client):
-    """The list compares naive stored dues against an aware now (as_utc), and
-    emits checkedOutAt/checkoutDue with an explicit +00:00 offset."""
+    """A due given as a date or as an aware instant is flagged by its calendar
+    day (report_dates.is_past_due; boundaries in test_overdue_one_rule.py), and
+    the list emits checkedOutAt/checkoutDue with an explicit +00:00 offset."""
     import re
     iso_utc = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+\+00:00$")
     late = auth_client.post("/api/v1/items", json={"name": "Late"}).get_json()

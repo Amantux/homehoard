@@ -58,6 +58,18 @@ report-shaped rows:
   `vault.never_hidden` / `vault.readable` (`backend/app/services/vault.py`). Digest /
   HA surfaces that outlive the session use `never_hidden` or pass
   `include_hidden=False` explicitly.
+- **Row reasons (added after this inventory was taken):** a rule-flagged row may
+  carry an optional `reason: {rule, params}` built by
+  `backend/app/services/reasons.py::make_reason` where the flag is computed —
+  `below_minimum` (restock rows, also passed through by the digest and HA
+  summary), `warranty_expiring_soon` (digest, HA summary, inventory report),
+  `warranty_expired` (inventory report), `overdue_checkout` and
+  `maintenance_overdue` (digest, HA summary), `item_expiring_soon` and
+  `item_expired` (the digest's and HA summary's `expiringSoon` rows, built once in
+  `alerts.expiring_row` from `report_dates.expiry_state`; the MCP `items_expiring`
+  tool returns the summary's rows). Never free text; unflagged rows omit
+  the key. The SPA phrases it in `frontend/src/utils/reason.js`.
+  `SOURCE_RULES` in `reasons.py` is the source → rule map.
 
 ## 3. Per-report inventories
 
@@ -99,8 +111,10 @@ Aggregates & quirks:
   `round(sum(r["lineValue"] for r in rows if r["insured"]), 2)`; `uninsuredValue =
   round(totalValue - insuredValue, 2)`; `insuredCount = count(rows insured)`.
 - `warranty` buckets: `lifetime` if `lifetime_warranty`; else `none` if no
-  `warranty_expires`; else `expired` if `as_utc(warranty_expires) < now`; else
-  `expiring` if `< now + 60 days` (`_EXPIRING_SOON_DAYS`); else `active`.
+  `warranty_expires`; else `expired` if `report_dates.is_past_due(warranty_expires,
+  local today)` (the expiry day itself is not expired); else
+  `expiring` if `report_dates.is_expiring(warranty_expires, 60, local today)` — by
+  calendar day, both edges inclusive (`_EXPIRING_SOON_DAYS`); else `active`.
 - Value is the **documented** value (purchase price × quantity); no depreciation is
   invented.
 - `byLocation` aggregates only items that have a location; `byLabel` aggregates per
@@ -206,6 +220,18 @@ Quirks: warranty sub-lists use the local calendar day with 30/90-day windows;
 `overdue` flags use the local calendar day; aggregates are computed in SQL where
 possible but money sums in Python (`money.total`).
 
+Snooze (migration 0023): `checkedOutItems[]` and `maintenance.entries[]` carry
+`snoozedUntil` (the local day the row comes back on, or null). A snoozed row stays
+listed but is not flagged — `overdue` false, no `reason`, not in
+`maintenance.overdue` — and a snoozed consumable is left out of `restock`, so the
+sensors, the to-do entity, the daily-digest blueprint and the Dashboard go quiet
+together with the notifier digest. One predicate, `report_dates.is_snoozed`. The
+app's own lists (`/restock`, `/checkouts`, `/maintenance`) keep snoozed rows.
+Each list has its own snooze, so one never quiets another: an item's low stock
+(`items.snoozed_until`, `POST /items/<id>/snooze`) and its checkout
+(`items.checkout_snoozed_until`, `POST /items/<id>/checkout/snooze`) are separate
+columns; a maintenance job has its own. Warranties are never snoozed.
+
 ### 3.6 `GET /api/v1/ha/calendar` — HA calendar events
 
 Source: `backend/app/api/ha.py` — `calendar`.
@@ -232,8 +258,10 @@ Returns `{items: [...], total: n}`. Each item row = `item_summary(i)` plus
 archived, assetId, purchasePrice, imageId, location, bin, labels, checkedOut,
 checkedOutTo, createdAt, updatedAt`.
 
-Overdue comparison: `as_utc(checkout_due) < utcnow()` (instant-based), whereas the
-digest / HA summary use the **local calendar day** — a documented inconsistency.
+Overdue comparison: `report_dates.is_past_due(checkout_due, local today)` — the
+same **local calendar day** rule as the digest, the HA summary, the report and the
+assistant's `list_checkouts` (pinned across clock boundaries by
+`tests/test_overdue_one_rule.py`). An item due today is `dueSoon`, not `overdue`.
 
 ### 3.8 Maintenance entries
 
@@ -246,7 +274,8 @@ videos[]}`) plus `itemName`, `status` (`scheduled`/`completed`), `overdue`.
 `GET /api/v1/items/{id}/maintenance` → `{entries: [...], costTotal, costAverage}`.
 
 Quirks: group aggregate sums `cost` over **completed** entries only;
-`overdue` = not completed and `as_utc(scheduled_date) < now` (instant-based).
+`overdue` = not completed and `report_dates.is_past_due(scheduled_date, local today)`
+(local calendar day, like the digest and the HA summary).
 
 ### 3.9 CSV exports / item-row exports
 

@@ -23,10 +23,11 @@ from ..extensions import db
 from ..models import Group, Item
 from ..schemas.serializers import iso, num
 from ..services import money
+from ..services import reasons
 from ..services import vault
 from ..services.alerts import alert_digest
 from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
-from ..services.report_dates import is_expiring, today_local
+from ..services.report_dates import is_expiring, is_past_due, today_local
 from ..timeutil import as_utc, utcnow
 
 _EXPIRING_SOON_DAYS = 60
@@ -63,16 +64,35 @@ def _warranty_status(i, group, now) -> str:
         return "lifetime"
     if not i.warranty_expires:
         return "none"
-    if as_utc(i.warranty_expires) < now:
-        return "expired"
-    # Warranty dates are calendar days (stored as UTC midnight), so the
-    # "expiring soon" window compares the stored day against the household's
-    # local today — the day that rolls over at local midnight, never UTC's.
-    # Same rule the alert digest uses; the stored value is never shifted.
+    # Warranty dates are calendar days (stored as UTC midnight), so both
+    # "expired" and the "expiring soon" window compare the stored day against
+    # the household's local today — the day that rolls over at local midnight,
+    # never UTC's. Same rule the alert digest uses; the stored value is never
+    # shifted. A warranty ending today is still expiring, expired tomorrow.
     today = today_local(group, now=now)
+    if is_past_due(i.warranty_expires, today):
+        return "expired"
     if is_expiring(i.warranty_expires.date(), _EXPIRING_SOON_DAYS, today):
         return "expiring"
     return "active"
+
+
+def _warranty_reason(i, status):
+    """The structured reason for a warranty-flagged row, or None.
+
+    Built from the status ``_warranty_status`` just set and the same stored
+    calendar day it compared: expiring rows carry the window and the expiry
+    date, expired rows the expiry date. The other statuses carry no reason —
+    this report lists every item, so there is no selection rule to report.
+    """
+    if status == "expired":
+        return reasons.make_reason(
+            reasons.WARRANTY_EXPIRED, expires=i.warranty_expires.date().isoformat())
+    if status == "expiring":
+        return reasons.make_reason(
+            reasons.WARRANTY_EXPIRING_SOON, days=_EXPIRING_SOON_DAYS,
+            expires=i.warranty_expires.date().isoformat())
+    return None
 
 
 def _items(gid):
@@ -87,6 +107,7 @@ def _items(gid):
 
 
 def _row(i, group, now):
+    status = _warranty_status(i, group, now)
     r = {
         "id": i.id,
         "name": i.name,
@@ -99,9 +120,14 @@ def _row(i, group, now):
         "quantity": num(i.quantity) or 1,
         "lineValue": _value(i),
         "insured": bool(i.insured),
-        "warrantyStatus": _warranty_status(i, group, now),
+        "warrantyStatus": status,
         "imageId": next((a.document_id for a in i.attachments if a.primary), None),
     }
+    reason = _warranty_reason(i, status)
+    if reason is not None:
+        # Optional, present only on warranty-flagged rows; built from the very
+        # status and stored day that set the flag.
+        r["reason"] = reason
     # Data-completeness: which key facts this item actually has. Derived from the
     # item itself so the flags and the row can never disagree, and so _row stays
     # the single owner of the per-item shape.
@@ -140,7 +166,7 @@ def _attention(i, group, now):
         reasons.append({"reason": "warranty_expiring", "severity": "expiring",
                         "due": exp, "gap": f"warranty expires on {exp.date().isoformat()}"})
 
-    if i.checked_out and i.checkout_due and as_utc(i.checkout_due) < now:
+    if i.checked_out and is_past_due(i.checkout_due, today_local(group, now=now)):
         due = as_utc(i.checkout_due)
         reasons.append({"reason": "checkout_overdue", "severity": "stale", "due": due,
                         "gap": f"still out (to {i.checked_out_to or 'unknown person'})"
@@ -302,8 +328,8 @@ def inventory_payload(db, group_id) -> dict:
 def digest_payload(db, group_id) -> dict:
     """The attention digest report: what needs attention right now, for one group.
 
-    The digest itself — overdue lends, warranties expiring soon, overdue
-    maintenance, consumables running low — is owned by
+    The digest itself — overdue lends, warranties expiring soon, items expired
+    or expiring, overdue maintenance, consumables running low — is owned by
     :func:`app.services.alerts.alert_digest` and already consumed by the notifier
     dispatch and the HA summary sensor, so this report cannot disagree with them.
     The builder adds the report envelope (``generatedAt`` / ``currency``) and
@@ -319,6 +345,9 @@ def digest_payload(db, group_id) -> dict:
         "counts": digest["counts"],
         "overdueCheckouts": digest["overdueCheckouts"],
         "warrantyExpiringSoon": digest["warrantyExpiringSoon"],
+        # counts already carried expiringSoon; its rows (with their reasons)
+        # ride along so the report's sections and counts agree.
+        "expiringSoon": digest["expiringSoon"],
         "maintenanceOverdue": digest["maintenanceOverdue"],
         "text": digest["text"],
     }
