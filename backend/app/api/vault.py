@@ -117,15 +117,15 @@ def set_passphrase():
     data = json_body()
     phrase = _phrase(data).strip()
     if not phrase:
-        return jsonify({"error": "phrase required"}), 422
+        return jsonify({"error": "Enter a passphrase."}), 422
     if len(phrase.encode("utf-8")) > _MAX_PHRASE_BYTES:
-        return jsonify({"error": f"the passphrase can be at most {_MAX_PHRASE_BYTES} bytes "
-                                 "(accented letters and emoji count as more than one)"}), 422
+        return jsonify({"error": f"The passphrase can have at most {_MAX_PHRASE_BYTES} bytes. "
+                                 "Accented letters and emoji count as more than one byte."}), 422
     if len(phrase) < _MIN_PHRASE:
-        return jsonify({"error": f"the passphrase needs at least {_MIN_PHRASE} "
-                                 "characters"}), 422
+        return jsonify({"error": f"The passphrase must have at least {_MIN_PHRASE} "
+                                 "characters."}), 422
     if "\x00" in phrase:  # bcrypt raises on one
-        return jsonify({"error": "phrase has a character it can't hold"}), 422
+        return jsonify({"error": "The passphrase contains a character that is not allowed."}), 422
 
     group = current_group()
     if vault.configured(group):
@@ -137,7 +137,7 @@ def set_passphrase():
             db.session.commit()
             # 403, not 401: a wrong vault phrase is a refused action, not a
             # dead session. The SPA treats every 401 as "signed out".
-            return jsonify({"error": "current passphrase is incorrect"}), 403
+            return jsonify({"error": "The current passphrase is not correct."}), 403
 
     vault.set_passphrase(group, phrase)
     db.session.commit()
@@ -156,12 +156,12 @@ def unlock():
     phrase = _phrase(json_body()).strip()[:_MAX_PHRASE]
     group = current_group()
     if not vault.configured(group):
-        return jsonify({"error": "no vault passphrase is set"}), 409
+        return jsonify({"error": "There is no vault passphrase. Set one first."}), 409
     if not vault.unlock(group, current_user(), phrase):
         db.session.commit()  # the failed guess it recorded
         # Deliberately the same message whatever went wrong, and the attempted
         # value is never echoed or logged.
-        return jsonify({"error": "incorrect passphrase"}), 403
+        return jsonify({"error": "The passphrase is not correct."}), 403
     db.session.commit()
     return jsonify(vault.status(group))
 
@@ -176,13 +176,14 @@ def lock():
 
 
 _RESET_WARNING = (
-    "This permanently deletes the hidden items, with their files, QR codes and AI suggestions, "
-    "removes the passphrase and closes every open unlock. Visible items stored inside them stay. "
-    "In chat history it overwrites any turn where the assistant looked one up or was asked to "
-    "unlock, and the later turns of that chat, except those run locked after the item was hidden. "
-    "In older chats, which don't record when, that is every later turn. Their names are not shown "
-    "here, and nothing here can bring them back: take a Home Assistant or scripts/backup.py backup "
-    "first if you might want them."
+    "You cannot undo this. If you want to keep the hidden items, first make a Home Assistant or "
+    "scripts/backup.py backup. The reset permanently deletes the hidden items, with their files, "
+    "QR codes and AI suggestions. It also deletes the passphrase and closes every open unlock. "
+    "Visible items stored inside hidden items stay. In chat history, the reset overwrites each "
+    "turn where the assistant looked up a hidden item or was asked to unlock. It also overwrites "
+    "the later turns of that chat, except turns from a locked vault after the item was hidden. "
+    "Older chats do not record this, so the reset overwrites all their later turns. For privacy, "
+    "this message does not show the names of the hidden items."
 )
 
 
@@ -231,22 +232,22 @@ def reset():
         return jsonify(_reset_preview(group))
     expected = json_body().get("willDestroy")
     if type(expected) is not int:           # True is an int too
-        return jsonify({"error": "willDestroy is required: repeat the count the preview "
-                                 "showed"}), 422
+        return jsonify({"error": "Send willDestroy with the count from the preview."}), 422
 
     if not vault.configured(group):
         # No passphrase to forget: setting one opens whatever a member has hidden, so a
         # reset would only destroy what the owner could simply look at.
         if vault.hidden_count(group.id):
-            return jsonify({"error": "no vault passphrase is set, so nothing needs deleting: "
-                                     "set one, then unlock to see the hidden items"}), 409
+            return jsonify({"error": "There is no vault passphrase, so a reset is not "
+                                     "necessary. To see the hidden items, set one and "
+                                     "unlock the vault."}), 409
         return jsonify({"destroyed": 0, "filesLeft": 0, "confirmed": True,
                         **vault.status(group)})     # no vault: nothing to overwrite for one
 
     done = vault.destroy_hidden(group, expected)
     if done is None:
-        return jsonify({"error": "the hidden items changed since the preview, so nothing "
-                                 "was deleted", **_reset_preview(group)}), 409
+        return jsonify({"error": "Nothing was deleted, because the hidden items changed "
+                                 "after the preview. Check the new count, then try again.", **_reset_preview(group)}), 409
     count, files_left = done
     _LOGGER.info("vault reset for group %s by user %s: %s item(s) destroyed",
                  group.id, current_user().id, count)

@@ -34,7 +34,7 @@ def test_falls_back_to_the_container_hostname_when_supervisor_is_unreachable(mon
     host, source = ha_discovery.resolve_host()
 
     assert host == "9f3c1b2d4e5a"
-    assert "not resolvable" in source  # the log says why this is a last resort
+    assert "cannot resolve" in source  # the log says why this is a last resort
 
 
 def test_a_blank_supervisor_hostname_is_not_advertised(monkeypatch):

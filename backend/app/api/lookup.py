@@ -254,7 +254,7 @@ def resolve_one():
                         "error": f"Unknown type '{kind}'."}), 400
     if not q:
         return jsonify({"confidence": "none", "candidates": [],
-                        "error": "No name or id given."}), 400
+                        "error": "Enter a name or an ID."}), 400
     gid = current_group().id
 
     # An id is an unambiguous handle — never a fuzzy match.

@@ -79,7 +79,7 @@ def list_suggestions():
 def accept(sugg_id):
     s = _get(sugg_id)
     if s.status != "pending":
-        return jsonify({"error": "already resolved"}), 409
+        return jsonify({"error": "This suggestion is already accepted or rejected."}), 409
     return jsonify(apply_suggestion(s))
 
 
@@ -88,6 +88,6 @@ def accept(sugg_id):
 def reject(sugg_id):
     s = _get(sugg_id)
     if s.status != "pending":
-        return jsonify({"error": "already resolved"}), 409
+        return jsonify({"error": "This suggestion is already accepted or rejected."}), 409
     reject_suggestion(s)
     return jsonify({"rejected": True})

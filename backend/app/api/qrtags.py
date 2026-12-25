@@ -68,7 +68,7 @@ def list_tags():
         col = {"item": QrTag.item_id, "bin": QrTag.bin_id,
                "location": QrTag.location_id}.get(kind)
         if col is None:
-            return jsonify({"error": "invalid kind"}), 422
+            return jsonify({"error": "kind must be item, bin or location."}), 422
         q = q.filter(QrTag.kind == kind, col == target_id)
     return jsonify([qrtag_out(t, scan_url(t.token)) for t in q.all()
                     if vault.readable_tag(t)])
@@ -81,7 +81,7 @@ def create_tag():
     kind = data.get("kind")
     target_id = data.get("targetId")
     if kind not in KINDS or not target_id:
-        return jsonify({"error": "kind (item|bin|location) and targetId required"}), 422
+        return jsonify({"error": "Send kind (item, bin or location) and targetId."}), 422
     _target_or_404(kind, target_id)
 
     source = data.get("source", "generated")
@@ -97,13 +97,13 @@ def create_tag():
         # Register the user's own QR/barcode value.
         value = (data.get("code") or "").strip()
         if not value:
-            return jsonify({"error": "code is required for external tags"}), 422
+            return jsonify({"error": "Enter the code of the external tag."}), 422
         # A hidden item's code reads as free while locked: a scan calls it unknown, so
         # a refusal could only mean something hidden holds it. Its token stays generated
         # for the same reason: tokens are unique across every household, so one that was
         # the code would clash, or come back different, whenever anyone else holds it.
         if vault.readable_tags(current_group().id, value):
-            return jsonify({"error": "that code is already assigned"}), 409
+            return jsonify({"error": "This code is already in use."}), 409
         tag.code = value
         tag.code_format = data.get("codeFormat", "barcode")
     else:

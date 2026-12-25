@@ -121,13 +121,13 @@ def snooze_until(data: dict, group) -> datetime:
     except ValueError:
         day = None
     if day is None:
-        abort_fields({"until": "Pick the day this should come back (YYYY-MM-DD)."},
+        abort_fields({"until": "Select the day when this comes back (YYYY-MM-DD)."},
                      "until must be a calendar date (YYYY-MM-DD)")
     today = today_local(group)
     if day <= today:
-        abort_fields({"until": "Pick a day after today."},
+        abort_fields({"until": "Select a day after today."},
                      "until must be after today")
     if day > today + timedelta(days=SNOOZE_MAX_DAYS):
-        abort_fields({"until": "Pick a day within a year; snooze it again when it comes back."},
+        abort_fields({"until": "Select a day within a year. You can snooze it again when it comes back."},
                      "until must be within a year")
     return datetime(day.year, day.month, day.day)

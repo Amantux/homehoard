@@ -123,7 +123,7 @@ def delete_holding(holding_id):
     lock_item(h.item)
     item = h.item
     if len(item.holdings) <= 1:
-        return jsonify({"error": "an item must have at least one placement"}), 422
+        return jsonify({"error": "An item must have at least one placement."}), 422
     db.session.delete(h)
     item.holdings.remove(h)
     resync_item(item)
@@ -152,7 +152,7 @@ def move_holding(holding_id):
         if err:
             return err
     if amount > h.quantity:
-        return jsonify({"error": "can't move more than the placement holds"}), 422
+        return jsonify({"error": "You cannot move more than the quantity in this placement."}), 422
 
     dest = next((x for x in item.holdings if x.id != h.id
                  and x.location_id == dest_loc and x.bin_id == dest_bin), None)

@@ -175,7 +175,7 @@ def _enrich_job(job: Job) -> dict:
     from ..models import Item
 
     if not enrich.enabled():
-        raise JobError("Web search isn't configured (set an Ollama search key).")
+        raise JobError("Web search is off. To turn it on, set an Ollama search key.")
     gid = job.group_id
     opts = json.loads(job.params) if job.params else {}
     note = str(opts.get("note") or "")

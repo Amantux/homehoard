@@ -199,7 +199,7 @@ def alert_digest(group_id, now=None):
             f"{i.name} — {i.warranty_expires.date().isoformat()}"
             for i in sorted(warranty_soon, key=lambda x: x.warranty_expires)[:10])
         lines.append(
-            f"Warranty expiring within {WARRANTY_SOON_DAYS} days "
+            f"Warranty expires within {WARRANTY_SOON_DAYS} days "
             f"({len(warranty_soon)}): {names}")
     if expiring_rows:
         # Same shape as the warranty line, no tap-through link: the date is the
@@ -208,7 +208,7 @@ def alert_digest(group_id, now=None):
         names = ", ".join(
             f"{r['name']} — " + ("expired " if r["expired"] else "") + r["expires"]
             for r in expiring_rows[:10])
-        lines.append(f"Expired or expiring within {EXPIRING_SOON_DAYS} days "
+        lines.append(f"Expired, or expires within {EXPIRING_SOON_DAYS} days "
                      f"({len(expiring_rows)}): {names}")
     if maintenance_overdue:
         names = ", ".join(

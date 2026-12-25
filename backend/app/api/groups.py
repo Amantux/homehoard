@@ -50,17 +50,17 @@ def create_invitation():
     try:
         uses = int(data.get("uses", 1) or 1)
     except (TypeError, ValueError):
-        return jsonify({"error": "uses must be an integer"}), 422
+        return jsonify({"error": "uses must be a whole number"}), 422
     if not 1 <= uses <= MAX_INVITATION_USES:
         abort_fields({"uses": f"must be between 1 and {MAX_INVITATION_USES}"},
-                     f"an invitation can be used 1 to {MAX_INVITATION_USES} times")
+                     f"The number of uses must be from 1 to {MAX_INVITATION_USES}.")
     raw_days = data.get("expiresAt", 7)
     # A whole number of days; anything else (homebox clients send a date) keeps the
     # default, as before.
     days = raw_days if isinstance(raw_days, int) and not isinstance(raw_days, bool) else 7
     if not 1 <= days <= MAX_INVITATION_DAYS:
         abort_fields({"expiresAt": f"must be between 1 and {MAX_INVITATION_DAYS} days"},
-                     f"an invitation can last 1 to {MAX_INVITATION_DAYS} days")
+                     f"An invitation can last from 1 to {MAX_INVITATION_DAYS} days.")
     token = secrets.token_urlsafe(24)
     inv = GroupInvitation(
         # Only the hash is stored, like an API key: the raw token is shown once, here.
@@ -130,13 +130,13 @@ def remove_member(user_id):
     time they open HomeHoard through Home Assistant."""
     target = get_owned_or_404(User, user_id)
     if target.id == current_user().id:
-        return jsonify({"error": "you can't remove yourself: leave the household "
-                                 "from your own account instead"}), 409
+        return jsonify({"error": "You cannot remove yourself. Ask another "
+                                 "owner to remove you."}), 409
     if target.email == DEFAULT_EMAIL:
-        return jsonify({"error": "the built-in local account can't be removed: "
-                                 "Home Assistant's connection signs in as it"}), 409
+        return jsonify({"error": "You cannot remove the built-in local account. "
+                                 "Home Assistant uses it to connect."}), 409
     if target.is_owner and _other_owners(target) == 0:
-        return jsonify({"error": "that is the last owner of this household"}), 409
+        return jsonify({"error": "You cannot remove the last owner of this household."}), 409
     vault.lock_all_for_user(target.id)  # an unlock row names its user; commits
     db.session.query(VaultAttempt).filter_by(scope_key=f"user:{target.id}").delete(
         synchronize_session=False)
@@ -156,8 +156,8 @@ def set_member_owner(user_id):
     if type(is_owner) is not bool:
         abort_fields({"isOwner": "must be true or false"}, "isOwner must be true or false")
     if not is_owner and target.is_owner and _other_owners(target) == 0:
-        return jsonify({"error": "that is the last owner of this household: make someone "
-                                 "else an owner first"}), 409
+        return jsonify({"error": "This is the last owner of the household. Make "
+                                 "another member an owner first."}), 409
     target.is_owner = is_owner
     db.session.commit()
     return jsonify(_member_out(target))

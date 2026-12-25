@@ -154,8 +154,8 @@ def copy_database(source_url: str, target_url: str) -> dict:
             for t in tables:
                 if tconn.execute(select(func.count()).select_from(t)).scalar():
                     raise TargetNotEmpty(
-                        f"the target database already has rows in {t.name!r}; "
-                        "migrate only into an empty database"
+                        f"The target database already has rows in {t.name!r}. "
+                        "Use an empty database."
                     )
 
         # Read all source rows (typed, so bool/datetime/JSON convert correctly),
@@ -170,8 +170,8 @@ def copy_database(source_url: str, target_url: str) -> dict:
             from .ai.base import safe_upstream_detail
             _LOGGER.warning("migration: source database unreadable: %s",
                             safe_upstream_detail(exc))
-            raise SourceUnreadable("the built-in database could not be read; "
-                                   "see the HomeHoard log for details") from exc
+            raise SourceUnreadable("HomeHoard could not read the built-in database. "
+                                   "Details are in the HomeHoard log.") from exc
 
         # A column added by a later migration is NULL on pre-existing source rows,
         # but the target schema (from the models) declares it NOT NULL — fill those.
@@ -195,8 +195,8 @@ def copy_database(source_url: str, target_url: str) -> dict:
                 got = tconn.execute(select(func.count()).select_from(t)).scalar()
                 if got != counts[t.name]:
                     raise DbCopyError(
-                        f"row-count mismatch on {t.name!r}: copied {counts[t.name]}, "
-                        f"target has {got}"
+                        f"The copy of {t.name!r} is not complete: copied {counts[t.name]} rows, "
+                        f"but the target has {got}. No data was kept in the target."
                     )
 
         total = sum(counts.values())
@@ -222,7 +222,7 @@ def rebuild_target_url(url: str) -> str:
     try:
         parsed = make_url(url)
     except ArgumentError as exc:
-        raise DbCopyError("the target URL is not a valid database URL") from exc
+        raise DbCopyError("The target URL is not a valid database URL.") from exc
     query = {}
     mode = parsed.query.get("sslmode")
     if isinstance(mode, str) and mode in _SSLMODES:
@@ -235,10 +235,10 @@ def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
     """``copy_database`` with the SQLite -> Postgres policy enforced."""
     norm = Config._normalize_db_url(target_url.strip())
     if not source_url.startswith("sqlite"):
-        raise DbCopyError("the migration source must be the built-in SQLite database")
+        raise DbCopyError("The migration source must be the built-in SQLite database.")
     if not norm.startswith("postgresql"):
         raise DbCopyError(
-            "the migration target must be a postgresql:// URL "
+            "The migration target must be a postgresql:// URL "
             "(e.g. postgresql+psycopg://user:pass@host:5432/dbname)"
         )
     return copy_database(source_url, rebuild_target_url(norm))

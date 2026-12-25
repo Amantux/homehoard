@@ -86,7 +86,7 @@ def _allocate_asset_id(item, gid):
             return
         except IntegrityError:
             continue
-    abort(409, description="could not allocate an asset id — please retry")
+    abort(409, description="HomeHoard could not assign an asset ID. Try again.")
 
 
 def _require_owned(model, obj_id, gid):
@@ -111,7 +111,7 @@ def _refuse_parent_cycle(item) -> None:
     seen, node_id = {item.id}, item.parent_id
     while node_id:
         if node_id in seen:
-            abort(422, description="an item can't be inside itself")
+            abort(422, description="An item cannot be inside itself.")
         seen.add(node_id)
         node = db.session.get(Item, node_id)
         node_id = node.parent_id if vault.readable(node) else None
@@ -431,9 +431,9 @@ def merge_items(item_id):
         # The keeper would carry the hidden item's quantity, notes, photos and
         # history into plain view (HH-09); the chat merge preview refuses the same.
         # Only reachable while the vault is unlocked.
-        return jsonify({"error": "the duplicate is hidden in the vault and the item "
-                                 "to keep isn't, so merging would show hidden details "
-                                 "to everyone; hide the item to keep first"}), 409
+        return jsonify({"error": "The duplicate is a hidden item, and the item to keep is "
+                                 "not. The merge would show hidden details to everyone. "
+                                 "To merge them, hide the item to keep first."}), 409
 
     # Its QR codes: a code printed for the duplicate should open the item it went into,
     # and the row cascades with the source otherwise.
@@ -548,7 +548,7 @@ def undo_merge():
     src = data.get("source") or {}
     moved = data.get("moved") or {}
     if not data.get("keepId") or not isinstance(src, dict) or not src.get("name"):
-        abort(422, description="not an undo-merge payload")
+        abort(422, description="This is not a valid undo-merge payload.")
 
     keep = db.session.get(Item, str(data["keepId"]))
     if (keep is None or keep.group_id != current_group().id
@@ -557,14 +557,14 @@ def undo_merge():
         # so there is nothing left to move back. Another household's id, a hidden
         # keeper and a missing one all answer identically: a different status would
         # say which ids exist.
-        return jsonify({"error": "the item this was merged into no longer "
-                                 "exists — nothing to undo"}), 404
+        return jsonify({"error": "There is nothing to undo. The item that you "
+                                 "kept no longer exists."}), 404
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
     # a keeper edited since the merge must refuse cleanly, not half-restore.
-    stale = (jsonify({"error": "this merge was already undone, or the merged "
-                               "item has changed since — nothing to restore"}),
+    stale = (jsonify({"error": "Nothing was restored. This merge is already undone, "
+                               "or the merged item changed after the merge."}),
              409)
     collected = {}
     for model, key in ((ItemHolding, "holdingIds"), (Attachment, "attachmentIds"),
@@ -645,14 +645,14 @@ def restock_restocked(item_id):
 
     item = _get(item_id)
     if len(item.holdings) > 1:
-        abort(409, description="edit placements")
+        abort(409, description="This item is stocked in several places. To change the quantity, edit placements.")
 
     state = restock_state(item)
     if state is None:
         abort(422, description="This item no longer has a Min quantity, so it is "
                                "not on the restock list.")
     if item.archived or not state["isLow"]:
-        abort(422, description="This item is not on the restock list any more: it "
+        abort(422, description="This item is no longer on the restock list. It "
                                "is no longer low, or it was archived.")
 
     # An explicit null means "not given", as in _validate_quantity. Unlike there,
@@ -669,8 +669,8 @@ def restock_restocked(item_id):
     previous = holding.quantity
     total = to_quantity(previous + bought)
     if total is None:
-        abort(422, description="that would take this item past the largest "
-                               "quantity HomeHoard can store")
+        abort(422, description="This quantity is too large for HomeHoard. Enter "
+                               "a smaller quantity.")
     holding.quantity = total
     resync_item(item)
     # Bought: the snooze ends with the purchase, in the same commit — a stale
@@ -994,11 +994,11 @@ def describe_item(item_id):
 
     item = _get(item_id)
     if not enrich.enabled():
-        return jsonify({"error": "Web search isn't configured. Set an Ollama search "
-                                 "key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
+        return jsonify({"error": "Web search is off. To turn it on, set an Ollama "
+                                 "search key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
     result = enrich.describe(_describe_fields(item))
     if not result:
-        return jsonify({"error": "Couldn't find a description for this item online."}), 422
+        return jsonify({"error": "The web search found no description for this item."}), 422
     _apply_description(item, result)
     db.session.commit()
     return jsonify({"searchText": item.search_text, "description": result["description"],
@@ -1019,10 +1019,10 @@ def identify_item(code):
     from ..services.barcode import identify_barcode
 
     if not _BARCODE_RE.fullmatch(code):
-        return jsonify({"error": "invalid barcode"}), 400
+        return jsonify({"error": "This barcode is not valid."}), 400
     if not current_app.config.get("BARCODE_LOOKUP"):
         return jsonify({"status": "disabled",
-                        "error": "Barcode lookup is off (set HBOX_BARCODE_LOOKUP)."}), 409
+                        "error": "Barcode lookup is off. To turn it on, set HBOX_BARCODE_LOOKUP."}), 409
     hit = identify_barcode(code)
     if not hit:
         return jsonify({"status": "not_found", "code": code})

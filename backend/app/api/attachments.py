@@ -27,7 +27,7 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 def _clean_type(value: object) -> str:
     if value not in ATTACHMENT_TYPES:
         abort_fields({"type": "Type must be one of: " + ", ".join(ATTACHMENT_TYPES)},
-                     "Invalid attachment type")
+                     "The attachment type is not valid")
     return value
 
 
@@ -37,8 +37,8 @@ def _retype(att, value: object) -> str:
     generic edit can neither make a file a video nor turn a video into something else."""
     new = _clean_type(value)
     if new != att.type and "video" in (new, att.type):
-        abort_fields({"type": "A video can't be changed to or from another type"},
-                     "Invalid attachment type")
+        abort_fields({"type": "You cannot change a video to another type, or another type to a video"},
+                     "The attachment type is not valid")
     return new
 
 
@@ -46,15 +46,15 @@ def _upload_type(value: object) -> str:
     """The type of a file sent to the generic upload. Only the videos routes vet a
     file as playable, so this one may not create a video."""
     if value == "video":
-        abort_fields({"type": "Upload videos from the Videos section"},
-                     "Invalid attachment type")
+        abort_fields({"type": "Upload videos in the Videos section"},
+                     "The attachment type is not valid")
     return _clean_type(value)
 
 
 def _clean_title(value: object) -> str:
     if not isinstance(value, str) or len(value) > TITLE_MAX:
         abort_fields({"title": f"Title must be text of at most {TITLE_MAX} characters"},
-                     "Invalid attachment title")
+                     "The attachment title is not valid")
     # CR/LF and other control characters made the file undownloadable (500).
     return _CONTROL.sub("", value)
 
@@ -74,7 +74,7 @@ def _fit(name):
 def _send_stored(path: str, title: str):
     """send_file for a stored attachment; a file removed out of band is a 404."""
     if not os.path.isfile(path):
-        return jsonify({"error": "that file is no longer on disk"}), 404
+        return jsonify({"error": "HomeHoard cannot find this file on the disk."}), 404
     return send_file(path, download_name=title, as_attachment=True)
 
 
@@ -91,7 +91,7 @@ def upload(item_id):
     item = _get_item(item_id)
     file = request.files.get("file")
     if not file:
-        return jsonify({"error": "file required"}), 422
+        return jsonify({"error": "Select a file."}), 422
 
     atype = _upload_type(request.form.get("type", "attachment"))
     name = _clean_title(_fit(request.form.get("name") or file.filename))
@@ -179,7 +179,7 @@ def bin_upload(bin_id):
     b = _get_bin(bin_id)
     file = request.files.get("file")
     if not file:
-        return jsonify({"error": "file required"}), 422
+        return jsonify({"error": "Select a file."}), 422
 
     atype = _upload_type(request.form.get("type", "attachment"))
     name = _clean_title(_fit(request.form.get("name") or file.filename))
@@ -296,8 +296,8 @@ def _video_from_request(parent_kwargs: dict):
         mime = videos.video_mime(upload.filename or "")
         if not mime:
             raise videos.VideoError(
-                "that file is not a video we can play "
-                f"({', '.join(sorted(videos.VIDEO_MIME_BY_EXT))})")
+                "HomeHoard cannot play this file. Use one of these types: "
+                f"{', '.join(sorted(videos.VIDEO_MIME_BY_EXT))}.")
         path = os.path.join(current_app.config["attachments_dir"](),
                             _stored_video_name(upload.filename))
         doc = Document(title=upload.filename or "video", path=path,

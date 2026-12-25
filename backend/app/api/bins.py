@@ -67,7 +67,7 @@ def create_bin():
         # never leaves an orphan bin behind (mirrors POST /qr-tags' 409, and why a
         # hidden item's code reads as free).
         if vault.readable_tags(current_group().id, code):
-            return jsonify({"error": "that code is already assigned"}), 409
+            return jsonify({"error": "This code is already in use."}), 409
     b = Bin(
         name=data.get("name", ""),
         description=data.get("description", ""),
