@@ -99,7 +99,12 @@ class HomeHoardConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         existing_entry = self.hass.config_entries.async_entry_for_domain_unique_id(
             self.handler, self.unique_id
         )
-        if existing_entry is not None:
+        # A user-ignored entry (source ignore, empty data) takes the normal
+        # already-configured/ignored handling below.
+        if (
+            existing_entry is not None
+            and existing_entry.source != config_entries.SOURCE_IGNORE
+        ):
             pinned = existing_entry.data.get(CONF_ADDON_SLUG)
             slug_ok = (
                 discovery_info.slug == pinned
@@ -117,11 +122,26 @@ class HomeHoardConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 existing_entry.data.get(CONF_PORT),
             )
             if stored != (host.lower(), port):
-                _LOGGER.warning(
-                    "Ignoring HomeHoard discovery that moves the entry to %s:%s; "
-                    "remove and re-add the integration to change its host", host, port,
-                )
-                return self.async_abort(reason="host_changed")
+                if not pinned or discovery_info.slug != pinned:
+                    _LOGGER.warning(
+                        "Ignoring HomeHoard discovery that moves the entry to %s:%s; "
+                        "remove and re-add the integration to change its host",
+                        host, port,
+                    )
+                    return self.async_abort(reason="host_changed")
+                # Same Supervisor-attested add-on, new address (e.g. a rebuilt
+                # container id): follow it, but only once it answers with the
+                # advertised (or stored) token.
+                try:
+                    await self._async_validate(
+                        host, port, token or str(existing_entry.data.get(CONF_TOKEN, "") or "")
+                    )
+                except (ClientError, asyncio.TimeoutError):
+                    return self.async_abort(reason="cannot_connect")
+                updates[CONF_HOST] = host
+                updates[CONF_PORT] = port
+        if existing_entry is not None and existing_entry.source == config_entries.SOURCE_IGNORE:
+            updates = {}  # never write token/slug into a user-ignored entry
         self._abort_if_unique_id_configured(updates=updates)
 
         # A manual entry for the same server (unique_id "host:port", set in

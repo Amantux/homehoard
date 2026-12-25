@@ -38,7 +38,7 @@ RUN apt-get update \
 # Hash-locked install (HH-20): every package, including transitive ones, must
 # match a sha256 recorded in requirements.lock, so a changed or republished
 # release cannot slip in at build time. requirements.txt stays the human-edited
-# input; regenerate the lock with `sh tools/relock.sh` after editing it.
+# input; regenerate the lock with `scripts/relock.sh` after editing it.
 COPY backend/requirements.lock ./backend/requirements.lock
 RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
 

@@ -50,7 +50,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          # Same Python as the image (Dockerfile: python:3.14-slim) so the
+          # lock's environment markers evaluate as they do in production.
+          python-version: "3.14"
       # Installing the scanner is separate from running it: a finding is
       # advisory, but "the tool could not run" is silent non-coverage, so it
       # fails the job on scheduled runs (PRs stay advisory so a PyPI hiccup
@@ -59,14 +61,30 @@ jobs:
         id: install
         continue-on-error: ${{ github.event_name != 'schedule' }}
         run: pip install "pip-audit==2.10.1"
+      # Audit the hash-locked file the image actually installs, not
+      # requirements.txt (which would re-resolve to the latest transitive
+      # versions and never see the shipped pins). A hashed file implies
+      # --require-hashes; --disable-pip makes it a pure lookup of the pins.
       - name: pip-audit
+        id: audit
         if: steps.install.outcome == 'success'
         continue-on-error: true
         run: |
           # The step is continue-on-error, so a finding only shows as a quiet
           # orange mark; the summary line makes it visible on the run page.
-          pip-audit -r backend/requirements.txt --desc \
+          pip-audit -r backend/requirements.lock --require-hashes --disable-pip \
+            --desc -f json -o pip-audit.json \
             || { echo "### pip-audit found issues (advisory)" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+      # Findings exit non-zero too, so the exit code cannot tell "vulnerable"
+      # from "could not run". A complete audit always leaves parsable JSON.
+      - name: Verify the audit completed
+        if: always() && steps.install.outcome == 'success'
+        continue-on-error: ${{ github.event_name != 'schedule' }}
+        run: |
+          if ! python -c 'import json; json.load(open("pip-audit.json"))' 2>/dev/null; then
+            echo "### pip-audit could not complete (no usable report)" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
   npm-deps:
     name: npm dependency audit

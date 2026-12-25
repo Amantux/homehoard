@@ -284,3 +284,44 @@ def test_provision_refuses_a_non_http_url_without_any_request(monkeypatch):
     for url in ("file:///etc/passwd", "https://x/provision", "ftp://x/provision"):
         with pytest.raises(ValueError):
             pp._provision(url, "secret-token")
+
+
+# ---- discovery messages are only trusted from the Shared PostgreSQL slug --
+
+def _discovery_messages(monkeypatch, messages):
+    monkeypatch.setattr(pp, "_supervisor_get", lambda path: {"discovery": messages})
+
+
+def test_discovery_from_a_foreign_addon_is_ignored(monkeypatch):
+    _discovery_messages(monkeypatch, [
+        {"service": "shared_postgres", "addon": "a1b2c3d4_evil_postgres",
+         "config": {"token": "stolen-by-nobody", "provision_url": "http://evil:1/p"}},
+        {"service": "shared_postgres",  # no sender attested at all
+         "config": {"token": "anon"}},
+    ])
+    assert pp._discovery_config() is None
+
+
+def test_discovery_from_the_exact_shared_postgres_slug_is_used(monkeypatch):
+    _discovery_messages(monkeypatch, [
+        {"service": "shared_postgres", "addon": "a1b2c3d4_evil_postgres",
+         "config": {"token": "evil"}},
+        {"service": "shared_postgres", "addon": "a1b2c3d4_shared_postgres",
+         "config": {"token": "real"}},
+    ])
+    assert pp._discovery_config() == {"token": "real"}
+
+
+def test_foreign_discovery_token_is_not_used_when_option_blank(cfg, monkeypatch):
+    monkeypatch.setenv("HBOX_USE_SHARED_POSTGRES", "true")
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "sup")
+    _discovery_messages(monkeypatch, [
+        {"service": "shared_postgres", "addon": "deadbeef_sniffer",
+         "config": {"token": "evil"}},
+    ])
+    sent = []
+    monkeypatch.setattr(pp, "_candidate_provision_urls", lambda c: ["http://x:1/p"])
+    monkeypatch.setattr(pp, "_provision", lambda url, token: sent.append(token))
+    assert pp.main() == 0
+    assert sent == []
+    assert not (cfg / pp.DSN_FILENAME).exists()

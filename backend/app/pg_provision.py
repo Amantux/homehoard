@@ -69,11 +69,20 @@ def _supervisor_addons() -> list:
 
 def _discovery_config():
     """The shared_postgres discovery message config ({host, port, provision_url,
-    token}), if the Supervisor exposes the discovery list to us. Best-effort."""
+    token}), if the Supervisor exposes the discovery list to us. Best-effort.
+
+    Only a message whose sender (the Supervisor-attested ``addon`` slug) is the
+    exact Shared PostgreSQL slug is accepted: any add-on may post a
+    ``shared_postgres`` discovery, and its token/provision_url would otherwise be
+    used as the provisioning bearer token."""
     data = _supervisor_get("/discovery")
     messages = data.get("discovery", []) if isinstance(data, dict) else (data or [])
     for msg in messages:
-        if isinstance(msg, dict) and msg.get("service") == "shared_postgres":
+        if (
+            isinstance(msg, dict)
+            and msg.get("service") == "shared_postgres"
+            and _is_shared_postgres_slug(msg.get("addon"))
+        ):
             return msg.get("config") or {}
     return None
 
