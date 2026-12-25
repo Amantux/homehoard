@@ -39,13 +39,24 @@ DEFAULT_EMAIL = "local@easyinventory"
 DEFAULT_GROUP = "Home"
 
 
+# bcrypt only ever used the first 72 bytes of a secret. bcrypt < 5 dropped the rest
+# silently; 5.x raises instead. Cutting here keeps every hash made before the 72-byte
+# limit (users.py, api/vault.py refuse longer NEW secrets) verifying exactly as it did.
+_BCRYPT_MAX_BYTES = 72
+
+
+def bcrypt_secret(secret):
+    """The bytes bcrypt reads. A non-str passes through so passlib's TypeError stands."""
+    return secret.encode("utf-8")[:_BCRYPT_MAX_BYTES] if isinstance(secret, str) else secret
+
+
 def hash_password(password: str) -> str:
-    return bcrypt.hash(password)
+    return bcrypt.hash(bcrypt_secret(password))
 
 
 def verify_password(password: str, hashed: str) -> bool:
     try:
-        return bcrypt.verify(password, hashed)
+        return bcrypt.verify(bcrypt_secret(password), hashed)
     except (ValueError, TypeError):
         return False
 

@@ -2,7 +2,7 @@
 
 # HomeHoard add-on AppArmor profile.
 #
-# Runtime: python:3.14-slim base (no s6-overlay; init: false). /app/docker-entrypoint.sh
+# Runtime: python:3.15-slim base (no s6-overlay; init: false). /app/docker-entrypoint.sh
 # reads /data/options.json as root, fixes /data ownership, then drops privileges with
 # gosu to run gunicorn (the web/API app) and, alongside it, the in-container MCP server.
 # Data lives in /data (the add-on maps no other volume).

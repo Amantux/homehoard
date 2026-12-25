@@ -57,7 +57,7 @@ def test_pip_audit_audits_the_lock_and_scheduled_runs_fail_when_it_cannot_comple
     # The shipped pins (hash-locked file), not the re-resolved requirements.txt.
     assert "pip-audit -r backend/requirements.lock --require-hashes" in job
     assert "pip-audit -r backend/requirements.txt" not in job
-    assert 'python-version: "3.14"' in job  # same Python as the image
+    assert 'python-version: "3.15"' in job  # same Python as the image
     # Findings stay advisory; a report-less (incomplete) run fails on schedule.
     assert "-f json -o pip-audit.json" in job
     verify = job[job.index("Verify the audit completed"):]
