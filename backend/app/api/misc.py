@@ -190,7 +190,11 @@ def mcp_status():
     from .. import mcp_state
     settings = current_app.config["SETTINGS"]
     out = {"enabled": bool(settings.MCP_ENABLED), "running": False,
-           "keyRequired": bool(settings.mcp_key_required),
+           # What the sidecar's guard enforces: a key on every request when
+           # exposed externally or required, and a token whenever one is set.
+           "keyRequired": bool(settings.mcp_key_required
+                               or settings.MCP_EXPOSE_EXTERNAL
+                               or settings.MCP_SERVER_TOKEN),
            "exposeExternal": bool(settings.MCP_EXPOSE_EXTERNAL), "refusal": None}
     if not out["enabled"]:
         return jsonify(out)
@@ -200,7 +204,7 @@ def mcp_status():
     except OSError:
         code = mcp_state.read_refusal(current_app.config["DATA_DIR"])
         if code is not None:
-            out["refusal"] = mcp_state.describe(code)
+            out["refusal"] = mcp_state.describe(code, settings.MCP_PORT)
     return jsonify(out)
 
 

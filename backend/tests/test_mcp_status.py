@@ -118,7 +118,7 @@ def test_status_down_with_curated_reason(auth_client, app, tmp_path):
     assert body["enabled"] and not body["running"]
     r = body["refusal"]
     assert r["code"] == "port_published"
-    assert "mcp_expose_external" in r["fix"] and "7766" in r["fix"] and "restart" in r["fix"]
+    assert "mcp_expose_external" in r["fix"] and "restart" in r["fix"]
 
 
 def test_status_never_echoes_state_file_text(auth_client, app):
@@ -145,3 +145,25 @@ def test_status_down_without_a_recorded_reason(auth_client, app):
     _settings(app, MCP_ENABLED=True, MCP_PORT=_free_port())
     body = auth_client.get(f"{H}/mcp/status").get_json()
     assert body["running"] is False and body["refusal"] is None
+
+
+def test_status_key_required_matches_what_the_guard_enforces(auth_client, app):
+    """mcp_server._guard demands a key whenever exposed externally and a token
+    whenever one is set, whatever MCP_KEY_REQUIRED says."""
+    _settings(app, MCP_ENABLED=True, MCP_KEY_REQUIRED=False, MCP_EXPOSE_EXTERNAL=False,
+              MCP_SERVER_TOKEN="")
+    app.config["SETTINGS"].sources["MCP_KEY_REQUIRED"] = "option"  # explicit, as the add-on ships it
+    assert auth_client.get(f"{H}/mcp/status").get_json()["keyRequired"] is False
+    _settings(app, MCP_EXPOSE_EXTERNAL=True)
+    assert auth_client.get(f"{H}/mcp/status").get_json()["keyRequired"] is True
+    _settings(app, MCP_EXPOSE_EXTERNAL=False, MCP_SERVER_TOKEN="tok")
+    assert auth_client.get(f"{H}/mcp/status").get_json()["keyRequired"] is True
+
+
+def test_refusal_copy_names_the_configured_port(auth_client, app):
+    _settings(app, MCP_ENABLED=True, MCP_PORT=_free_port())
+    port = app.config["SETTINGS"].MCP_PORT
+    mcp_state.record_refusal(app.config["DATA_DIR"], Refusal.PORT_PUBLISHED)
+    r = auth_client.get(f"{H}/mcp/status").get_json()["refusal"]
+    assert f"Port {port} " in r["message"] and f"port {port} " in r["fix"]
+    assert "7766" not in r["message"] + r["fix"]
