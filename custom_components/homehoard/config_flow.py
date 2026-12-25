@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -12,6 +13,7 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from .const import (
+    CONF_ADDON_SLUG,
     CONF_HOST,
     CONF_PORT,
     CONF_TOKEN,
@@ -26,6 +28,10 @@ from .helpers import build_url
 
 _LOGGER = logging.getLogger(__name__)
 _TIMEOUT = ClientTimeout(total=10)
+# Slug of a legacy entry (set up before the slug was pinned): the add-on is
+# `<repo hash>_homehoard` from the store, `local_homehoard` when installed
+# locally, or plain `homehoard`.
+_ADDON_SLUG_RE = re.compile(r"^(?:(?:[0-9a-f]{8}|local)_)?homehoard$")
 
 
 class HomeHoardOptionsFlow(config_entries.OptionsFlow):
@@ -77,15 +83,45 @@ class HomeHoardConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # authenticated on the direct (non-ingress) REST path — works whether
         # or not disable_auth is set on the add-on.
         token = str(discovery_info.config.get(CONF_TOKEN, "") or "")
-        # Refresh the stored host, and the token ONLY when the add-on actually
-        # advertised one. The mint is best-effort, so a re-fired discovery can
-        # carry token="" (mint failed / not yet minted); overwriting a good
-        # stored CONF_TOKEN with "" would 401 the next poll and silently break
-        # the entry. An empty token still heals an entry that never had one,
-        # because a missing key reads back as "" anyway.
-        updates = {CONF_HOST: host, CONF_PORT: port}
+        # Re-discovery of an existing entry updates ONLY the token, and only
+        # when the announcement comes from the add-on this entry was set up
+        # with and still points at the stored host and port. Applying a changed
+        # host/port would hand the stored (owner-level) token to whatever
+        # answers there, so that case aborts without touching the entry.
+        # The token is refreshed ONLY when the add-on actually advertised one:
+        # the mint is best-effort, so a re-fired discovery can carry token=""
+        # and overwriting a good stored CONF_TOKEN with "" would 401 the next
+        # poll. An empty token still heals an entry that never had one, because
+        # a missing key reads back as "" anyway.
+        updates: dict[str, Any] = {CONF_ADDON_SLUG: discovery_info.slug}
         if token:
             updates[CONF_TOKEN] = token
+        existing_entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            self.handler, self.unique_id
+        )
+        if existing_entry is not None:
+            pinned = existing_entry.data.get(CONF_ADDON_SLUG)
+            slug_ok = (
+                discovery_info.slug == pinned
+                if pinned
+                else bool(_ADDON_SLUG_RE.match(discovery_info.slug or ""))
+            )
+            if not slug_ok:
+                _LOGGER.warning(
+                    "Ignoring HomeHoard discovery from add-on %r: it does not match "
+                    "the configured add-on", discovery_info.slug,
+                )
+                return self.async_abort(reason="addon_mismatch")
+            stored = (
+                str(existing_entry.data.get(CONF_HOST, "")).lower(),
+                existing_entry.data.get(CONF_PORT),
+            )
+            if stored != (host.lower(), port):
+                _LOGGER.warning(
+                    "Ignoring HomeHoard discovery that moves the entry to %s:%s; "
+                    "remove and re-add the integration to change its host", host, port,
+                )
+                return self.async_abort(reason="host_changed")
         self._abort_if_unique_id_configured(updates=updates)
 
         # A manual entry for the same server (unique_id "host:port", set in
@@ -136,6 +172,7 @@ class HomeHoardConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         self._hassio_discovery.config.get(CONF_PORT, DEFAULT_PORT)
                     ),
                     CONF_TOKEN: str(self._hassio_discovery.config.get(CONF_TOKEN, "") or ""),
+                    CONF_ADDON_SLUG: self._hassio_discovery.slug,
                 },
             )
         self._set_confirm_only()

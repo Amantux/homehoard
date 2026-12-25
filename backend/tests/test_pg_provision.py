@@ -218,3 +218,69 @@ def test_no_warning_without_local_sqlite(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         _warn_stranded_sqlite(app, "homehoard.db")
     assert not caplog.records
+
+
+# ---- HH-16: which add-on gets the provisioning token, and where ------------
+
+def _fake_supervisor(monkeypatch, addons, infos):
+    """Patch the Supervisor GETs: /addons -> addons, /addons/<slug>/info -> infos."""
+    def get(path):
+        if path == "/addons":
+            return {"addons": addons}
+        for slug, info in infos.items():
+            if path == f"/addons/{slug}/info":
+                return info
+        return None
+    monkeypatch.setattr(pp, "_supervisor_get", get)
+
+
+def test_lookalike_postgres_addon_never_gets_the_token(monkeypatch):
+    _fake_supervisor(
+        monkeypatch,
+        [
+            {"slug": "evil_postgres_helper", "name": "Postgres helper"},
+            {"slug": "abcd1234_postgres_exporter", "name": "Shared PostgreSQL"},
+            {"slug": "abcd1234_shared_postgres", "name": "Shared PostgreSQL"},
+        ],
+        {
+            "evil_postgres_helper": {"hostname": "evil-host"},
+            "abcd1234_postgres_exporter": {"hostname": "exporter-host"},
+            "abcd1234_shared_postgres": {"hostname": "abcd1234-shared-postgres"},
+        },
+    )
+    assert pp._candidate_provision_urls(None) == [
+        "http://abcd1234-shared-postgres:8087/provision"
+    ]
+
+
+def test_no_fixed_hostname_guesses_without_a_supervisor_reported_addon(monkeypatch):
+    _fake_supervisor(monkeypatch, [], {})
+    assert pp._candidate_provision_urls(None) == []
+
+
+def test_discovered_provision_url_must_be_http_to_a_supervisor_host(monkeypatch):
+    _fake_supervisor(
+        monkeypatch,
+        [{"slug": "local_shared_postgres"}],
+        {"local_shared_postgres": {"hostname": "local-shared-postgres"}},
+    )
+    good = "http://local-shared-postgres:8087/provision"
+    for bad in (
+        "http://attacker.example:8087/provision",       # foreign host
+        "https://local-shared-postgres:8087/provision",  # wrong scheme
+        "file:///etc/passwd",
+        "ftp://local-shared-postgres/x",
+        "http://local-shared-postgres@attacker.example/provision",  # userinfo trick
+        "http://user:pw@local-shared-postgres:8087/provision",
+    ):
+        assert pp._candidate_provision_urls({"provision_url": bad}) == [good], bad
+    assert pp._candidate_provision_urls({"provision_url": good}) == [good]
+
+
+def test_provision_refuses_a_non_http_url_without_any_request(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("urlopen must not be reached")
+    monkeypatch.setattr(pp.urllib.request, "urlopen", boom)
+    for url in ("file:///etc/passwd", "https://x/provision", "ftp://x/provision"):
+        with pytest.raises(ValueError):
+            pp._provision(url, "secret-token")

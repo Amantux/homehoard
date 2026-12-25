@@ -51,11 +51,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      # Advisory: report known-vulnerable Python deps without blocking releases.
+      # Installing the scanner is separate from running it: a finding is
+      # advisory, but "the tool could not run" is silent non-coverage, so it
+      # fails the job on scheduled runs (PRs stay advisory so a PyPI hiccup
+      # cannot block an unrelated change).
+      - name: Install pip-audit (pinned)
+        id: install
+        continue-on-error: ${{ github.event_name != 'schedule' }}
+        run: pip install "pip-audit==2.10.1"
       - name: pip-audit
+        if: steps.install.outcome == 'success'
         continue-on-error: true
         run: |
-          pip install pip-audit
           # The step is continue-on-error, so a finding only shows as a quiet
           # orange mark; the summary line makes it visible on the run page.
           pip-audit -r backend/requirements.txt --desc \
@@ -96,26 +103,37 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Trivy
+      - name: Install Trivy (pinned version + sha256)
+        env:
+          TRIVY_VERSION: "0.77.0"
+          # sha256 of trivy_0.77.0_Linux-64bit.tar.gz, from the release's own
+          # trivy_0.77.0_checksums.txt. Bump both together.
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
         run: |
-          # Retry the download: this is a third-party CDN, and a transient 302 or
-          # 5xx here means "the tool could not run", which is not a security
-          # finding and must not fail the job. The SBOM job went red exactly
-          # this way. The SCAN below still fails on a real finding.
+          # Retry the download only: a transient CDN failure is "the tool could
+          # not run", not a finding. On PRs that stays a warning; on the weekly
+          # scheduled run it fails the job so silent non-coverage is visible.
+          # A checksum MISMATCH always fails: that is never transient.
           for attempt in 1 2 3; do
-            curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-              | sh -s -- -b /usr/local/bin && exit 0
-            echo "trivy install attempt $attempt failed; retrying in $((attempt * 10))s"
+            curl -sfL -o trivy.tar.gz \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" && break
+            echo "trivy download attempt $attempt failed; retrying in $((attempt * 10))s"
             sleep $((attempt * 10))
           done
-          echo "::warning::could not install Trivy after 3 attempts — skipping the scan"
-          exit 0
+          if [ ! -s trivy.tar.gz ]; then
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              echo "::error::could not download Trivy on a scheduled run"; exit 1
+            fi
+            echo "::warning::could not download Trivy - skipping the scan"
+            exit 0
+          fi
+          echo "${TRIVY_SHA256}  trivy.tar.gz" | sha256sum -c -
+          tar -xzf trivy.tar.gz trivy
+          sudo install -m 0755 trivy /usr/local/bin/trivy
       - name: Scan repo (vulns, misconfig, secrets) → SARIF
         run: |
-          # If the install gave up, skip rather than fail on a missing binary:
-          # otherwise the retry above just moves the red one step to the right.
           if ! command -v trivy >/dev/null; then
-            echo "::warning::Trivy is not installed — scan skipped"
+            echo "::warning::Trivy is not installed - scan skipped"
             exit 0
           fi
           trivy fs --scanners vuln,misconfig,secret \
@@ -133,20 +151,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Install & run gitleaks
+      - name: Install & run gitleaks (pinned version + sha256)
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          # sha256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's own
+          # gitleaks_8.30.1_checksums.txt. Bump both together.
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
-          # Retry the download only. A transient CDN failure is not a secret
-          # leak; the scan itself still fails the job when it finds one.
+          # Retry the download only. On PRs a transient CDN failure stays a
+          # warning; on the scheduled run "could not run" fails the job. A
+          # checksum mismatch always fails.
           for attempt in 1 2 3; do
             curl -sfL -o gitleaks.tar.gz \
-              https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz && break
+              "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" && break
             echo "gitleaks download attempt $attempt failed; retrying in $((attempt * 10))s"
             sleep $((attempt * 10))
           done
           if [ ! -s gitleaks.tar.gz ]; then
-            echo "::warning::could not download gitleaks — scan skipped"
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+              echo "::error::could not download gitleaks on a scheduled run"; exit 1
+            fi
+            echo "::warning::could not download gitleaks - scan skipped"
             exit 0
           fi
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           # Blocking on purpose: a committed credential is a defect in THIS diff
           # and is actionable immediately, unlike an upstream CVE or an outage.

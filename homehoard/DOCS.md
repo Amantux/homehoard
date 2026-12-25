@@ -393,6 +393,11 @@ Deliberate trade-offs, so you can decide whether they fit your setup:
   AI and chat settings, because those reach every household. That copy includes other
   households' hidden items. Registering with an email that already exists answers
   "already registered", which reveals that the email has an account.
+- **Add-on privileges.** The add-on holds the Supervisor `manager` role
+  (`hassio_role: manager`). That is needed only by `use_shared_postgres`, which
+  lists your add-ons to find the Shared PostgreSQL add-on; with it off (the
+  default) the app never lists add-ons. The add-on does not mount `/share`; all
+  data lives in its private `/data` volume.
 - **Sessions.** Signing in issues a token that stays valid for 72 hours
   (`HBOX_JWT_HOURS`, standalone only) and is kept in the browser's local
   storage. Logging out closes your vault unlocks but cannot revoke the token

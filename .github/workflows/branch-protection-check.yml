@@ -1,0 +1,45 @@
+name: Branch protection check
+
+# Read-only control for HH-03: main has no required status checks unless the
+# owner configures them, and nothing in the repo can enforce that setting. This
+# weekly job FAILS (red run, visible in the Actions tab and notification mail)
+# whenever main has neither classic required status checks nor a ruleset that
+# requires them, so the gap cannot go unnoticed. It changes no setting.
+on:
+  schedule:
+    - cron: "41 5 * * 1" # weekly, Monday 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  required-checks:
+    name: main requires status checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if main lacks required status checks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Both endpoints are readable with a plain read token on a public repo.
+          gh api "repos/${REPO}/branches/main" > branch.json
+          gh api "repos/${REPO}/rules/branches/main" > rules.json
+          python3 - <<'PY'
+          import json, sys
+          b = json.load(open("branch.json"))
+          rules = json.load(open("rules.json"))
+          rsc = ((b.get("protection") or {}).get("required_status_checks")) or {}
+          classic = list(rsc.get("contexts") or []) + [c.get("context") for c in rsc.get("checks") or []]
+          ruleset = [r for r in rules if r.get("type") == "required_status_checks"]
+          print("classic required checks:", classic or "none")
+          print("ruleset required-checks rules:", len(ruleset))
+          if classic or ruleset:
+              sys.exit(0)
+          print("::error::main has no required status checks (classic protection or ruleset). "
+                "See docs/release-gate.md to turn them on.")
+          sys.exit(1)
+          PY

@@ -67,7 +67,10 @@ Three steps:
 
 1. **Create your household** — register from the sign-in page (**Sign in →
    Need an account? Register**); the household is created with it (API:
-   `POST /users/register`). Running behind the Home Assistant add-on, or with
+   `POST /users/register`). The bundled `docker-compose.yml` ships with
+   registration **closed**; to create the first account set
+   `HBOX_ALLOW_REGISTRATION=true` in your `.env`, start it, register, then
+   remove the line and restart. Running behind the Home Assistant add-on, or with
    `HBOX_DISABLE_AUTH`? Auth is off and a default household already exists, so
    this step is done for you.
 2. **Add your first item** — use the **＋ Create** quick-add in the top bar, or
@@ -144,7 +147,7 @@ manual configuration needed.
 [![Start setting up HomeHoard integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=homehoard)
 
 The add-on opens from the sidebar (Ingress, no separate login), stores data in
-`/share/homehoard`, and builds for **aarch64** (Raspberry Pi 5) and amd64.
+the add-on's private `/data` volume, and builds for **aarch64** (Raspberry Pi 5) and amd64.
 
 #### Connecting a **standalone** HomeHoard (auth enabled)
 
