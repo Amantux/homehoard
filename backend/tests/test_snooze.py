@@ -215,12 +215,18 @@ def test_snooze_needs_a_calendar_day_after_today(auth_client, app):
                 f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"):
         for bad in ({}, {"until": None}, {"until": "next tuesday"}, {"until": 42},
                     {"until": "2026-02-30"}, {"until": today},
-                    {"until": _future_day(app, -1)}):
+                    {"until": _future_day(app, -1)}, {"until": "9999-12-31"},
+                    {"until": _future_day(app, 366)}):
             r = auth_client.post(url, json=bad)
             assert r.status_code == 422, (url, bad)
             assert "until" in r.get_json()["fields"]
     after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
     assert after["snoozedUntil"] is None and after["checkoutSnoozedUntil"] is None
+    # A year out is the furthest a snooze reaches, and it is accepted.
+    for url in (f"/api/v1/items/{item['id']}/snooze",
+                f"/api/v1/items/{item['id']}/checkout/snooze",
+                f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/snooze"):
+        assert auth_client.post(url, json={"until": _future_day(app, 365)}).status_code == 200
 
 
 def test_a_hidden_item_cannot_be_snoozed_while_locked(auth_client, app):

@@ -722,16 +722,20 @@ describe('Restock one-tap Bought', () => {
       expect(row('Bags').classes()).not.toContain('snoozed')
     })
 
-    it('a chosen day is posted as that day; today or earlier cannot be set', async () => {
+    it('a chosen day is posted as that day; today or earlier, or past a year, cannot be set', async () => {
       api.post.mockResolvedValue({ ...BAGS, snoozedUntil: '2099-01-02T00:00:00+00:00' })
       await open('Bags')
       const input = row('Bags').find('input[type="date"]')
       await input.setValue(localToday())
       expect(rowButton('Bags', 'Set').attributes('disabled')).toBeDefined()
-      await input.setValue('2099-01-02')
+      await input.setValue(addDays(localToday(), 366))
+      expect(rowButton('Bags', 'Set').attributes('disabled')).toBeDefined()
+      expect(input.attributes('max')).toBe(addDays(localToday(), 365))
+      const day = addDays(localToday(), 365)
+      await input.setValue(day)
       await rowButton('Bags', 'Set').trigger('click')
       await flushPromises()
-      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: '2099-01-02' })
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: day })
     })
 
     it('a snoozed row offers Clear; an expired snooze leaves the row plain', async () => {

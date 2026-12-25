@@ -6,7 +6,7 @@ handler in ``app/__init__.py`` adds ``fields``), so the SPA can render each
 message under its input instead of a single toast.
 """
 import unicodedata
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import NoReturn
 
 from flask import request
@@ -101,12 +101,18 @@ def list_limit() -> int | None:
     return min(max(1, n), LIST_LIMIT_MAX)
 
 
+# The furthest a snooze reaches: one call must never silence an alert for good
+# (9999-12-31 would). A longer quiet is a re-snooze when it comes back.
+SNOOZE_MAX_DAYS = 365
+
+
 def snooze_until(data: dict, group) -> datetime:
     """The ``until`` of a snooze body: an ISO calendar day (``YYYY-MM-DD``), the
     household-local day the attention row comes back on. Returned as UTC
     midnight, how every calendar date is stored. 422 (on ``until``) unless it is
     a real day strictly after the household's today — a snooze that is already
-    over would be a write that changes nothing the user can see."""
+    over would be a write that changes nothing the user can see — and at most
+    ``SNOOZE_MAX_DAYS`` after it."""
     from ..services.report_dates import today_local  # local: api -> services only here
 
     raw = data.get("until")
@@ -117,7 +123,11 @@ def snooze_until(data: dict, group) -> datetime:
     if day is None:
         abort_fields({"until": "Pick the day this should come back (YYYY-MM-DD)."},
                      "until must be a calendar date (YYYY-MM-DD)")
-    if day <= today_local(group):
+    today = today_local(group)
+    if day <= today:
         abort_fields({"until": "Pick a day after today."},
                      "until must be after today")
+    if day > today + timedelta(days=SNOOZE_MAX_DAYS):
+        abort_fields({"until": "Pick a day within a year; snooze it again when it comes back."},
+                     "until must be within a year")
     return datetime(day.year, day.month, day.day)

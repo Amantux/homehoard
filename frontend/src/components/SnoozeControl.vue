@@ -7,7 +7,7 @@
 // only ever emits YYYY-MM-DD — the day the row comes back on.
 import { computed, ref } from 'vue'
 import { shortDate } from '../format'
-import { addDays, isSnoozed, localToday } from '../utils/snooze'
+import { SNOOZE_MAX_DAYS, addDays, isSnoozed, localToday } from '../utils/snooze'
 
 const props = defineProps({
   item: { type: String, required: true }, // the row's name, so the control says what it snoozes
@@ -19,6 +19,8 @@ const emit = defineEmits(['snooze', 'clear'])
 const open = ref(false)
 const day = ref('')
 const tomorrow = computed(() => addDays(localToday(), 1))
+// The server caps a snooze at a year (api/_validation.py SNOOZE_MAX_DAYS).
+const latest = computed(() => addDays(localToday(), SNOOZE_MAX_DAYS))
 
 function pick(d) {
   open.value = false
@@ -40,9 +42,9 @@ function pick(d) {
       <button type="button" class="secondary sm" :disabled="busy"
               @click="pick(addDays(localToday(), 7))">1 week</button>
       <label class="snooze-day">Back on
-        <input v-model="day" type="date" :min="tomorrow" :disabled="busy">
+        <input v-model="day" type="date" :min="tomorrow" :max="latest" :disabled="busy">
       </label>
-      <button type="button" class="secondary sm" :disabled="busy || !day || day < tomorrow"
+      <button type="button" class="secondary sm" :disabled="busy || !day || day < tomorrow || day > latest"
               @click="pick(day)">Set</button>
     </span>
   </span>

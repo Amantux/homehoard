@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
 }))
 
 const { api } = await import('../api')
+const { addDays, localToday } = await import('../utils/snooze')
 const Checkouts = (await import('./Checkouts.vue')).default
 
 // One checkout row as GET /api/v1/checkouts returns it: the server computes
@@ -99,10 +100,11 @@ describe('Checkouts snooze', () => {
     // list's, so the row must dim from checkoutSnoozedUntil alone.
     api.post.mockResolvedValueOnce({ snoozedUntil: null, checkoutSnoozedUntil: '2099-01-02T00:00:00+00:00' })
     await wrapper.find('button[aria-label="Snooze Ladder"]').trigger('click')
-    await wrapper.find('input[type="date"]').setValue('2099-01-02')
+    const day = addDays(localToday(), 30)
+    await wrapper.find('input[type="date"]').setValue(day)
     await wrapper.findAll('button').find((b) => b.text() === 'Set').trigger('click')
     await flushPromises()
-    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: '2099-01-02' })
+    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: day })
     expect(wrapper.find('tbody tr').classes()).toContain('snoozed')
   })
 })

@@ -6,6 +6,10 @@
 
 const day = (v) => String(v).slice(0, 10)
 
+// The furthest day a snooze may reach, in days after today — the server's cap
+// (backend/app/api/_validation.py SNOOZE_MAX_DAYS).
+export const SNOOZE_MAX_DAYS = 365
+
 // Today in the viewer's zone, as YYYY-MM-DD.
 export function localToday(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0')
