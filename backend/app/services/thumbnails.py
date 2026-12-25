@@ -23,6 +23,11 @@ QUALITY = 80
 # a tuple: a set raises TypeError, which generate() swallows as "no thumbnail".
 ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP", "GIF")
 
+# Refuse to decode anything larger than this many pixels. A tiny PNG can expand to
+# gigabytes of pixels; 40 MP covers every phone camera. Checked from the header,
+# before any pixel data is loaded.
+MAX_PIXELS = 40_000_000
+
 
 def thumb_path(path: str) -> str:
     """Where ``path``'s thumbnail lives (whether or not it exists)."""
@@ -37,9 +42,16 @@ def generate(path: str) -> bool:
     fail because its thumbnail did.
     """
     try:
+        import warnings
+
         from PIL import Image, ImageOps
 
-        with Image.open(path, formats=ALLOWED_FORMATS) as im:
+        # A decompression-bomb warning is a refusal here, not a log line.
+        with warnings.catch_warnings(), Image.open(path, formats=ALLOWED_FORMATS) as im:
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            if im.width * im.height > MAX_PIXELS:
+                _LOGGER.info("thumbnail skipped, image too large: %s", os.path.basename(path))
+                return False
             im = ImageOps.exif_transpose(im)  # bake in phone-camera rotation
             im.thumbnail((MAX_EDGE, MAX_EDGE))
             if im.mode not in ("RGB", "L"):
