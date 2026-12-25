@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.66
 
 **Changed — check these before updating**
 
