@@ -9,7 +9,8 @@ Two endpoints keep HA polling cheap and power the richer entities:
 Flagged rows in the summary carry a structured ``reason`` built where the
 flag is computed (services/reasons.py): low-stock rows (passed through from
 restock_suggestions(), which only returns low items and explains every one),
-expiring-warranty rows, overdue maintenance entries and overdue checkouts.
+expiring-warranty rows, expired/expiring item rows (alerts.expiring_row),
+overdue maintenance entries and overdue checkouts.
 Additive — row selection, counts and the existing row shapes are unchanged.
 """
 from datetime import datetime, timedelta

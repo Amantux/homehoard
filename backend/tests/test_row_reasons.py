@@ -24,6 +24,10 @@ authoritative):
 * digest overdue checkouts / maintenance: date < today, STRICT — due/scheduled
   today is not yet overdue;
 * HA summary warranty: today <= expires <= today + _EXPIRING_WINDOW_DAYS (90);
+* item expiry, digest and HA summary alike (services/alerts.py): expired
+  (expires < today, STRICT — the expiry day itself is expiring) or
+  today <= expires <= today + EXPIRING_SOON_DAYS, with something left
+  (quantity > 0 or never counted);
 * report warranty branches (api/reports_registry.py): expired is an INSTANT
   comparison against utcnow() (the expiry instant has passed); expiring is the
   calendar-day window of _EXPIRING_SOON_DAYS (60) against the local today. An
@@ -49,7 +53,7 @@ from app.api.reports_registry import _EXPIRING_SOON_DAYS
 from app.extensions import db
 from app.models import Item, MaintenanceEntry
 from app.services import reasons
-from app.services.alerts import WARRANTY_SOON_DAYS, alert_digest
+from app.services.alerts import EXPIRING_SOON_DAYS, WARRANTY_SOON_DAYS, alert_digest
 from app.services.restock import restock_suggestions
 from app.timeutil import to_local, utcnow
 
@@ -106,6 +110,48 @@ def test_restock_feed_every_low_row_explains_itself(auth_client, app, gid):
         "rule": "below_minimum", "params": {"min": 4, "current": 1}}
 
 
+def _add_expiring_fixtures(gid, today):
+    """Item expiry: 2 days past and today/+5/the window edge qualify; the day
+    past the window and an empty carton do not."""
+    _add_item(gid, "Old yogurt", expires_on=_midnight(today - timedelta(days=2)))
+    _add_item(gid, "Milk", expires_on=_midnight(today))
+    _add_item(gid, "Cheese", expires_on=_midnight(today + timedelta(days=5)))
+    _add_item(gid, "Jam", expires_on=_midnight(
+        today + timedelta(days=EXPIRING_SOON_DAYS)))
+    _add_item(gid, "Rice", expires_on=_midnight(
+        today + timedelta(days=EXPIRING_SOON_DAYS + 1)))
+    _add_item(gid, "Empty carton", quantity=0,
+              expires_on=_midnight(today - timedelta(days=1)))
+
+
+_EXPIRING_NAMES = {"Old yogurt", "Milk", "Cheese", "Jam"}
+
+
+def _assert_expiry_rows_explain_themselves(rows, source, today):
+    """Every expiry row carries the rule its own date earns, recomputed here:
+    item_expired (with the whole days since) strictly before today, else
+    item_expiring_soon with the window — and `expired` agrees with the rule."""
+    assert {r["name"] for r in rows} == _EXPIRING_NAMES
+    for row in rows:
+        reason = row["reason"]
+        assert reason["rule"] in reasons.SOURCE_RULES[source]
+        expires = date.fromisoformat(row["expires"])
+        assert reason["params"]["expires"] == row["expires"]  # the row's own date
+        if expires < today:  # STRICT, recomputed
+            assert row["expired"] is True
+            assert reason == {"rule": "item_expired", "params": {
+                "expires": row["expires"], "daysExpired": (today - expires).days}}
+            assert reason["params"]["daysExpired"] >= 1
+        else:
+            assert row["expired"] is False
+            assert reason == {"rule": "item_expiring_soon", "params": {
+                "days": EXPIRING_SOON_DAYS, "expires": row["expires"]}}
+            assert today <= expires <= today + timedelta(days=EXPIRING_SOON_DAYS)
+    by_name = {r["name"]: r for r in rows}
+    assert by_name["Old yogurt"]["reason"]["params"]["daysExpired"] == 2
+    assert by_name["Milk"]["reason"]["rule"] == "item_expiring_soon"  # the day itself
+
+
 def test_digest_every_section_row_explains_itself(app, auth_client, gid):
     """All three emitted digest sections plus the low rows: every row carries
     the rule that selected it, with params equal to the filter's own terms.
@@ -146,6 +192,7 @@ def test_digest_every_section_row_explains_itself(app, auth_client, gid):
         _add_item(gid, "Tape", quantity=4, min_quantity=4)
         _add_item(gid, "Glue", quantity=1, min_quantity=4)
         _add_item(gid, "Stamp", quantity=0)
+        _add_expiring_fixtures(gid, today)
         db.session.commit()
 
         digest = alert_digest(gid, now=now)
@@ -158,6 +205,7 @@ def test_digest_every_section_row_explains_itself(app, auth_client, gid):
                                 # Ladder, due today, is due SOON (not overdue).
                                 "checkoutDueSoon": 1,
                                 "warrantyExpiringSoon": 2,
+                                "expiringSoon": len(_EXPIRING_NAMES),
                                 "maintenanceOverdue": 1}
     assert digest["isEmpty"] is False
     assert {r["name"] for r in digest["overdueCheckouts"]} == {"Drill"}
@@ -195,6 +243,8 @@ def test_digest_every_section_row_explains_itself(app, auth_client, gid):
         assert params["scheduled"] == row["scheduled"]  # the row's own date
         # STRICT again: scheduled today is not overdue.
         assert date.fromisoformat(params["scheduled"]) < today
+    _assert_expiry_rows_explain_themselves(
+        digest["expiringSoon"], "digest.expiringSoon", today)
     # digest.low: the pass-through carries the same registered rule and the
     # same inclusive check on the row's own values.
     for row in low_rows:
@@ -244,6 +294,7 @@ def test_summary_lists_flagged_rows_explain_themselves(app, auth_client, gid):
         _add_item(gid, "Tape", quantity=4, min_quantity=4)
         _add_item(gid, "Glue", quantity=1, min_quantity=4)
         _add_item(gid, "Above", quantity=5, min_quantity=4)
+        _add_expiring_fixtures(gid, today)
         db.session.commit()
 
         s = auth_client.get("/api/v1/ha/summary").get_json()
@@ -297,6 +348,13 @@ def test_summary_lists_flagged_rows_explain_themselves(app, auth_client, gid):
         else:
             assert name in ("Due today", "No due date")
             assert "reason" not in c
+
+    # Expiry list: rule-selected, the digest's own rows (alerts.expiring_row);
+    # the expired count is the rows' own flag.
+    _assert_expiry_rows_explain_themselves(
+        s["expiringSoon"]["items"], "ha.expiringSoon.items", today)
+    assert s["expiringSoon"]["count"] == len(_EXPIRING_NAMES)
+    assert s["expiringSoon"]["expired"] == 1
 
     # Low-stock list: rule-selected — every row carries the below_minimum the
     # filter selected it with, on the row's own numbers.
@@ -448,10 +506,12 @@ _SUITE_SOURCES = {
     "digest.overdueCheckouts",     # digest test
     "digest.warrantyExpiringSoon",
     "digest.maintenanceOverdue",
+    "digest.expiringSoon",
     "ha.restock.items",            # summary test
     "ha.warrantiesExpiring.items",
     "ha.maintenance.entries",
     "ha.checkedOutItems",
+    "ha.expiringSoon.items",
     "report.warranty.expiring",    # report test
     "report.warranty.expired",
 }

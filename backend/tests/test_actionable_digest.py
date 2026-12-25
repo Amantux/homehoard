@@ -17,7 +17,8 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from app.extensions import db
 from app.models import Group, Item, MaintenanceEntry
-from app.services.alerts import CHECKOUT_DUE_SOON_DAYS, WARRANTY_SOON_DAYS, alert_digest
+from app.services.alerts import (CHECKOUT_DUE_SOON_DAYS, EXPIRING_SOON_DAYS,
+                                 WARRANTY_SOON_DAYS, alert_digest)
 from app.services.restock import restock_suggestions
 from app.timeutil import to_local, utcnow
 
@@ -246,6 +247,12 @@ def test_every_digest_row_carries_a_reason_matching_its_filter(app, auth_client,
             # Maintenance host: one entry scheduled 2 days ago (overdue),
             # one scheduled today (not yet).
             Item(name="Furnace", group_id=gid),
+            # Item expiry: three days in is expiring; past the window is not.
+            Item(name="Milk", group_id=gid,
+                 expires_on=_midnight(today + timedelta(days=3))),
+            Item(name="Rice", group_id=gid,
+                 expires_on=_midnight(
+                     today + timedelta(days=EXPIRING_SOON_DAYS + 1))),
         ])
         db.session.flush()
         furnace = db.session.query(Item).filter_by(name="Furnace").one()
@@ -264,6 +271,7 @@ def test_every_digest_row_carries_a_reason_matching_its_filter(app, auth_client,
                                 # Ladder, due today, is due SOON (not overdue).
                                 "checkoutDueSoon": 1,
                                 "warrantyExpiringSoon": 2,
+                                "expiringSoon": 1,
                                 "maintenanceOverdue": 1}
     assert digest["isEmpty"] is False
 
@@ -291,6 +299,14 @@ def test_every_digest_row_carries_a_reason_matching_its_filter(app, auth_client,
         "rule": "maintenance_overdue",
         "params": {"scheduled": (today - timedelta(days=2)).isoformat()}}
     assert maintenance["reason"]["params"]["scheduled"] == maintenance["scheduled"]
+
+    (expiring,) = digest["expiringSoon"]
+    assert expiring["name"] == "Milk" and expiring["expired"] is False
+    assert expiring["reason"] == {
+        "rule": "item_expiring_soon",
+        "params": {"days": EXPIRING_SOON_DAYS,
+                   "expires": (today + timedelta(days=3)).isoformat()}}
+    assert expiring["reason"]["params"]["expires"] == expiring["expires"]
 
 
 def test_low_rows_pass_the_restock_reason_through(app, auth_client, gid):

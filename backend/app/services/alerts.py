@@ -80,10 +80,22 @@ def expiring_row(i, today) -> dict:
     """The wire shape of one expiring item (digest + HA summary + the MCP
     items_expiring tool, which reads the summary's rows). ``expired`` is the
     shared calendar-day rule (report_dates.expiry_state), the one the restock
-    rows' isExpiringSoon flag and the digest's text line use too."""
+    rows' isExpiringSoon flag and the digest's text line use too.
+
+    The flag and the row's reason come from that one comparison, so a row can
+    never say "expired" while its sentence says "expires today": an expired
+    row carries item_expired with the whole days since, the rest
+    item_expiring_soon with the window (services/reasons.py owns the shapes)."""
     day = i.expires_on.date()
+    expired = expiry_state(day, EXPIRING_SOON_DAYS, today) == "expired"
+    if expired:
+        reason = reasons.make_reason(reasons.ITEM_EXPIRED, expires=day.isoformat(),
+                                     daysExpired=(today - day).days)
+    else:
+        reason = reasons.make_reason(reasons.ITEM_EXPIRING_SOON,
+                                     days=EXPIRING_SOON_DAYS, expires=day.isoformat())
     return {"id": i.id, "name": i.name, "expires": day.isoformat(),
-            "expired": expiry_state(day, EXPIRING_SOON_DAYS, today) == "expired"}
+            "expired": expired, "reason": reason}
 
 
 def open_maintenance(group_id):

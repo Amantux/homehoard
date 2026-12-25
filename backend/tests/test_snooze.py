@@ -81,9 +81,27 @@ def test_snoozed_subjects_leave_the_digest_and_come_back_on_the_day(auth_client,
 
     back = _digest(app, gid, now=NOW + timedelta(days=7))
     assert back["counts"] == {"restock": 1, "overdueCheckouts": 1, "checkoutDueSoon": 0,
-                              "warrantyExpiringSoon": 0, "maintenanceOverdue": 1}
+                              "warrantyExpiringSoon": 0, "expiringSoon": 0,
+                              "maintenanceOverdue": 1}
     for name in ("AA batteries", "Ladder", "Filter change"):
         assert name in back["text"]
+
+
+def test_a_low_stock_snooze_never_quiets_the_items_expiry(auth_client, app, gid):
+    """Expiry has no snooze of its own (yet), and one list's snooze never quiets
+    another's alert: quieting the low-stock row of a carton that is going off
+    leaves it in the digest's expiring section, reason and all."""
+    milk = _item(auth_client, "Milk", quantity=1, minQuantity=4, expiresOn="2026-06-22")
+    _set_snooze(app, Item, milk["id"], BACK_ON)
+
+    digest = _digest(app, gid)
+
+    assert digest["counts"]["restock"] == 0
+    assert digest["counts"]["expiringSoon"] == 1
+    (row,) = digest["expiringSoon"]
+    assert row["name"] == "Milk"
+    assert row["reason"] == {"rule": "item_expiring_soon",
+                             "params": {"days": 30, "expires": "2026-06-22"}}
 
 
 def test_a_snoozed_checkout_leaves_the_due_soon_section_too(auth_client, app, gid):

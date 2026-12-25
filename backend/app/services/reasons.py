@@ -28,6 +28,13 @@ authoritative, not any spec text:
   ``daysOverdue`` (int >= 1).
 * ``maintenance_overdue`` — Params: ``scheduled`` (ISO date string),
   optional ``daysOverdue`` (int >= 1).
+* ``item_expiring_soon`` — an item's own expiry date (``Item.expires_on``:
+  food, medicine), not its warranty. Params: ``days`` (positive int window)
+  and ``expires`` (ISO date string) — the warranty_expiring_soon shape.
+* ``item_expired`` — the expiry day has passed (report_dates.is_past_due:
+  the day itself is not expired). Params: ``expires`` (ISO date string),
+  optional ``daysExpired`` (int >= 1) — the overdue rules' day-count shape,
+  so the sentence never contradicts the flag in a zone behind the household.
 
 ``SOURCE_RULES`` maps each row-source key to the rule keys its rows may
 carry; it drives the follow-up invariant suite and the docs. A source not
@@ -50,6 +57,8 @@ WARRANTY_EXPIRING_SOON = "warranty_expiring_soon"
 WARRANTY_EXPIRED = "warranty_expired"
 OVERDUE_CHECKOUT = "overdue_checkout"
 MAINTENANCE_OVERDUE = "maintenance_overdue"
+ITEM_EXPIRING_SOON = "item_expiring_soon"
+ITEM_EXPIRED = "item_expired"
 
 RULES = (
     BELOW_MINIMUM,
@@ -57,6 +66,8 @@ RULES = (
     WARRANTY_EXPIRED,
     OVERDUE_CHECKOUT,
     MAINTENANCE_OVERDUE,
+    ITEM_EXPIRING_SOON,
+    ITEM_EXPIRED,
 )
 
 # --- param validation -------------------------------------------------------
@@ -167,12 +178,42 @@ def _check_maintenance_overdue(params):
         )
 
 
+def _check_item_expiring_soon(params):
+    _check_params(ITEM_EXPIRING_SOON, params, {"days", "expires"}, set())
+    if not _is_positive_int(params["days"]):
+        raise ValueError(
+            f"{ITEM_EXPIRING_SOON}: days must be a positive int, "
+            f"got {params['days']!r}"
+        )
+    if not _is_iso_date(params["expires"]):
+        raise ValueError(
+            f"{ITEM_EXPIRING_SOON}: expires must be an ISO date string "
+            f"(YYYY-MM-DD), got {params['expires']!r}"
+        )
+
+
+def _check_item_expired(params):
+    _check_params(ITEM_EXPIRED, params, {"expires"}, {"daysExpired"})
+    if not _is_iso_date(params["expires"]):
+        raise ValueError(
+            f"{ITEM_EXPIRED}: expires must be an ISO date string "
+            f"(YYYY-MM-DD), got {params['expires']!r}"
+        )
+    if "daysExpired" in params and not _is_positive_int(params["daysExpired"]):
+        raise ValueError(
+            f"{ITEM_EXPIRED}: daysExpired must be an int >= 1, "
+            f"got {params['daysExpired']!r}"
+        )
+
+
 _CHECKS = {
     BELOW_MINIMUM: _check_below_minimum,
     WARRANTY_EXPIRING_SOON: _check_warranty_expiring_soon,
     WARRANTY_EXPIRED: _check_warranty_expired,
     OVERDUE_CHECKOUT: _check_overdue_checkout,
     MAINTENANCE_OVERDUE: _check_maintenance_overdue,
+    ITEM_EXPIRING_SOON: _check_item_expiring_soon,
+    ITEM_EXPIRED: _check_item_expired,
 }
 
 
@@ -198,6 +239,7 @@ SOURCE_RULES = {
     "digest.overdueCheckouts": (OVERDUE_CHECKOUT,),
     "digest.warrantyExpiringSoon": (WARRANTY_EXPIRING_SOON,),
     "digest.maintenanceOverdue": (MAINTENANCE_OVERDUE,),
+    "digest.expiringSoon": (ITEM_EXPIRED, ITEM_EXPIRING_SOON),
     # services/restock.py restock_suggestions() rows (the GET /restock feed)
     "restock.items": (BELOW_MINIMUM,),
     # api/ha.py summary() lists
@@ -205,6 +247,7 @@ SOURCE_RULES = {
     "ha.warrantiesExpiring.items": (WARRANTY_EXPIRING_SOON,),
     "ha.maintenance.entries": (MAINTENANCE_OVERDUE,),
     "ha.checkedOutItems": (OVERDUE_CHECKOUT,),
+    "ha.expiringSoon.items": (ITEM_EXPIRED, ITEM_EXPIRING_SOON),
     # api/reports_registry.py _row() warranty status flags
     "report.warranty.expiring": (WARRANTY_EXPIRING_SOON,),
     "report.warranty.expired": (WARRANTY_EXPIRED,),

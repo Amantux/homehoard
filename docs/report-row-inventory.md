@@ -64,7 +64,10 @@ report-shaped rows:
   `below_minimum` (restock rows, also passed through by the digest and HA
   summary), `warranty_expiring_soon` (digest, HA summary, inventory report),
   `warranty_expired` (inventory report), `overdue_checkout` and
-  `maintenance_overdue` (digest, HA summary). Never free text; unflagged rows omit
+  `maintenance_overdue` (digest, HA summary), `item_expiring_soon` and
+  `item_expired` (the digest's and HA summary's `expiringSoon` rows, built once in
+  `alerts.expiring_row` from `report_dates.expiry_state`; the MCP `items_expiring`
+  tool returns the summary's rows). Never free text; unflagged rows omit
   the key. The SPA phrases it in `frontend/src/utils/reason.js`.
   `SOURCE_RULES` in `reasons.py` is the source → rule map.
 

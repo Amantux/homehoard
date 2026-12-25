@@ -9,6 +9,8 @@ import pytest
 
 from app.services.reasons import (
     BELOW_MINIMUM,
+    ITEM_EXPIRED,
+    ITEM_EXPIRING_SOON,
     MAINTENANCE_OVERDUE,
     OVERDUE_CHECKOUT,
     RULES,
@@ -178,6 +180,61 @@ def test_maintenance_overdue_rejects_missing_scheduled():
         make_reason(MAINTENANCE_OVERDUE)
 
 
+# --- item_expiring_soon / item_expired ----------------------------------------
+
+
+def test_item_expiring_soon_accepts_valid():
+    assert make_reason(ITEM_EXPIRING_SOON, days=30, expires="2026-12-31") == {
+        "rule": ITEM_EXPIRING_SOON,
+        "params": {"days": 30, "expires": "2026-12-31"},
+    }
+
+
+@pytest.mark.parametrize("days", [0, -1, 1.5, "30", True, None])
+def test_item_expiring_soon_rejects_bad_days(days):
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRING_SOON, days=days, expires="2026-12-31")
+
+
+@pytest.mark.parametrize("expires", ["not-a-date", "2026-02-30", "", None, 20261231])
+def test_item_expiring_soon_rejects_bad_expires(expires):
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRING_SOON, days=30, expires=expires)
+
+
+def test_item_expiring_soon_rejects_missing_params():
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRING_SOON, days=30)
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRING_SOON, expires="2026-12-31")
+
+
+def test_item_expired_accepts_valid():
+    assert make_reason(ITEM_EXPIRED, expires="2026-01-01", daysExpired=3) == {
+        "rule": ITEM_EXPIRED,
+        "params": {"expires": "2026-01-01", "daysExpired": 3},
+    }
+    make_reason(ITEM_EXPIRED, expires="2026-01-01")
+
+
+@pytest.mark.parametrize("days_expired", [0, -1, 1.5, "3", True])
+def test_item_expired_rejects_bad_days_expired(days_expired):
+    # The expiry day itself is not expired (is_past_due), so 0 contradicts the rule.
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRED, expires="2026-01-01", daysExpired=days_expired)
+
+
+@pytest.mark.parametrize("expires", ["", "yesterday", "2026-02-30", None, 123])
+def test_item_expired_rejects_bad_expires(expires):
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRED, expires=expires)
+
+
+def test_item_expired_rejects_missing_expires():
+    with pytest.raises(ValueError):
+        make_reason(ITEM_EXPIRED, daysExpired=2)
+
+
 # --- no free text -------------------------------------------------------------
 
 
@@ -187,6 +244,8 @@ def test_maintenance_overdue_rejects_missing_scheduled():
     (WARRANTY_EXPIRED, {"expires": "2026-01-01", "why": "lapsed"}),
     (OVERDUE_CHECKOUT, {"due": "2026-11-30", "extra": 2}),
     (MAINTENANCE_OVERDUE, {"scheduled": "2026-11-30", "text": "service it"}),
+    (ITEM_EXPIRING_SOON, {"days": 30, "expires": "2026-12-31", "text": "eat it"}),
+    (ITEM_EXPIRED, {"expires": "2026-01-01", "daysExpired": 2, "why": "off"}),
 ])
 def test_unknown_params_are_rejected(rule, params):
     with pytest.raises(ValueError):
