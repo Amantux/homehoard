@@ -40,6 +40,9 @@ panel_title: HomeHoard
 # Advertise to Home Assistant so the companion integration auto-discovers us.
 discovery:
   - homehoard
+  # Home Assistant's own "Model Context Protocol" client, so Assist can be
+  # connected in one click (ha_discovery.py; only while MCP needs no key).
+  - mcp
 # The MCP server (SSE :7766) is UNPUBLISHED by default (null) — inside HA it's
 # reached over the internal Supervisor network (http://<slug>-homehoard:7766/sse),
 # authenticated by nothing because it's not host-reachable. To use it from OUTSIDE

@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install "pip==26.2.1"
           # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
-          pip install --require-hashes -r requirements.lock
+          pip install --require-hashes -r requirements.txt
           pip install "pytest==9.2.0"
       - name: Run pytest
         working-directory: backend
@@ -51,7 +51,7 @@ jobs:
         run: |
           python -m pip install "pip==26.2.1"
           # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
-          pip install --require-hashes -r requirements.lock
+          pip install --require-hashes -r requirements.txt
           pip install "pytest==9.2.0"
       - name: Settings + precedence tests
         working-directory: backend
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "26"  # match the image (Dockerfile: node:26-alpine)
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install & build
@@ -180,7 +180,7 @@ jobs:
         run: ruff check --select BLE,S608,DTZ --exit-zero --output-format=github backend
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "26"  # match the image (Dockerfile: node:26-alpine)
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: ESLint (frontend)
@@ -220,7 +220,7 @@ jobs:
           fi
           # Shipped paths, minus dependency manifests (one bot PR per bump).
           shipped=$(grep -E '^(backend/|frontend/|custom_components/|blueprints/|docker-entrypoint\.sh$|Dockerfile$)' "$CHANGED_LIST" \
-            | grep -vE '(^|/)(requirements[^/]*\.(txt|lock)|package\.json|package-lock\.json)$' || true)
+            | grep -vE '(^|/)(requirements[^/]*\.(in|txt)|package\.json|package-lock\.json)$' || true)
           if [ -z "$shipped" ]; then
             echo "No shipped paths changed; no changelog entry needed."; exit 0
           fi
@@ -618,7 +618,7 @@ jobs:
         run: |
           python -m pip install "pip==26.2.1"
           # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
-          pip install --require-hashes -r requirements.lock
+          pip install --require-hashes -r requirements.txt
           pip install "pytest==9.2.0"
       - name: Create second database
         run: python -c "import psycopg; psycopg.connect('postgresql://homehoard:homehoard@localhost:5432/homehoard', autocommit=True).execute('CREATE DATABASE hh_roundtrip')"
@@ -740,6 +740,8 @@ jobs:
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
+          build-args: |
+            APP_VERSION=${{ needs.bump-version.outputs.new_version }}
           # Per-arch tags; merged into a multi-arch manifest by the next job.
           tags: |
             ghcr.io/amantux/homehoard:${{ needs.bump-version.outputs.new_version }}-${{ matrix.arch }}

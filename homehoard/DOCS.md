@@ -277,8 +277,9 @@ your host/LAN** — it's reachable only on Home Assistant's internal network, so
 HomeHoard stays entirely inside the HA boundary (UI/API via Ingress, MCP
 internal-only). With an **LLM-powered** Assist conversation agent this is the
 simplest way to talk to your inventory — full natural language, no sentence files.
-Add it in **Settings → Devices & Services → Add Integration → Model Context
-Protocol** using the add-on's internal container hostname (shown on the add-on's
+On Home Assistant 2026.11 or newer, confirm the _Model Context Protocol_ entry it
+discovers in **Settings → Devices & Services**. On older versions, add it in
+**Settings → Devices & Services → Add Integration → Model Context Protocol** using the add-on's internal container hostname (shown on the add-on's
 info page):
 
 ```

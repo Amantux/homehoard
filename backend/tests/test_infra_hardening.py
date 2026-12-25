@@ -54,9 +54,9 @@ def test_scheduled_runs_fail_when_a_scanner_could_not_run():
 def test_pip_audit_audits_the_lock_and_scheduled_runs_fail_when_it_cannot_complete():
     wf = _security_scan()
     job = wf[wf.index("  python-deps:"): wf.index("  npm-deps:")]
-    # The shipped pins (hash-locked file), not the re-resolved requirements.txt.
-    assert "pip-audit -r backend/requirements.lock --require-hashes" in job
-    assert "pip-audit -r backend/requirements.txt" not in job
+    # The shipped pins (hash-locked file), not the hand-edited requirements.in.
+    assert "pip-audit -r backend/requirements.txt --require-hashes" in job
+    assert "-r backend/requirements.in" not in job
     assert 'python-version: "3.15"' in job  # same Python as the image
     # Findings stay advisory; a report-less (incomplete) run fails on schedule.
     assert "-f json -o pip-audit.json" in job
@@ -79,9 +79,9 @@ def _norm(name: str) -> str:
 
 
 def _lock_entries() -> dict[str, tuple[str, int]]:
-    """{normalised name: (version, number of hashes)} from requirements.lock."""
+    """{normalised name: (version, number of hashes)} from the compiled requirements.txt."""
     out: dict[str, tuple[str, int]] = {}
-    text = (ROOT / "backend/requirements.lock").read_text()
+    text = (ROOT / "backend/requirements.txt").read_text()
     for block in re.split(r"\n(?=[A-Za-z0-9][A-Za-z0-9._-]*==)", text):
         m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)", block)
         if m:
@@ -92,22 +92,22 @@ def _lock_entries() -> dict[str, tuple[str, int]]:
 def test_image_installs_only_hash_locked_requirements():
     # HH-20
     df = _dockerfile()
-    assert "pip install --no-cache-dir --require-hashes -r backend/requirements.lock" in df
-    assert "-r backend/requirements.txt" not in df
+    assert "pip install --no-cache-dir --require-hashes -r backend/requirements.txt" in df
+    assert "-r backend/requirements.in" not in df
 
 
-def test_lock_matches_requirements_txt_and_every_entry_has_hashes():
-    # A Dependabot bump of requirements.txt must be followed by `scripts/relock.sh`;
-    # this fails until it is, so the image never silently keeps the old pin.
+def test_compiled_requirements_match_the_input_and_every_entry_has_hashes():
+    # An edit of requirements.in must be followed by `scripts/relock.sh`; this
+    # fails until it is, so the image never silently keeps the old pin.
     lock = _lock_entries()
     assert len(lock) > 40
     for name, (_ver, n) in lock.items():
         assert n >= 1, f"{name} has no hashes"
-    for line in (ROOT / "backend/requirements.txt").read_text().splitlines():
+    for line in (ROOT / "backend/requirements.in").read_text().splitlines():
         m = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^\s#]+)", line)
         if m:
             assert lock.get(_norm(m.group(1)), (None,))[0] == m.group(3), (
-                f"requirements.lock is stale for {m.group(1)}: run scripts/relock.sh and commit backend/requirements.lock"
+                f"requirements.txt is stale for {m.group(1)}: run scripts/relock.sh and commit backend/requirements.txt"
             )
 
 
@@ -137,7 +137,7 @@ def test_ci_python_installs_are_pinned():
 
 def test_addon_does_not_map_share_and_documents_manager_role():
     # HH-21: nothing uses /share, so the add-on must not request it.
-    # Read as text: PyYAML is not in backend/requirements.txt, so CI's backend
+    # Read as text: PyYAML is not in backend/requirements.in, so CI's backend
     # job does not have it (same reason test_config_contract hand-parses).
     cfg = (ROOT / "homehoard/config.yaml").read_text()
     assert not re.search(r"^map:", cfg, re.M)
@@ -165,10 +165,6 @@ def test_ha_validate_workflow_is_read_only_at_workflow_level():
     assert re.search(r"^permissions:\n  contents: read\n", top, re.M)
 
 
-def _relock_wf() -> str:
-    return (ROOT / ".github/workflows/relock-dependabot.yml").read_text()
-
-
 def test_every_workflow_action_is_pinned_to_a_commit_sha_with_a_version_comment():
     for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
         for line in wf.read_text().splitlines():
@@ -177,78 +173,21 @@ def test_every_workflow_action_is_pinned_to_a_commit_sha_with_a_version_comment(
                 assert re.search(r"@[0-9a-f]{40}\s+# ", line), f"{wf.name}: {line.strip()}"
 
 
-def _relock_run_lines(wf: str) -> list[str]:
-    """Every command line of every `run:` body (single- and multi-line), in order."""
-    out: list[str] = []
-    src = wf.splitlines()
-    i = 0
-    while i < len(src):
-        m = re.match(r"^(\s+)run:\s*(.*)$", src[i])
-        i += 1
-        if not m:
-            continue
-        indent, rest = len(m.group(1)), m.group(2).strip()
-        if rest and rest not in ("|", ">", "|-", ">-"):
-            out.append(rest)
-            continue
-        while i < len(src) and (not src[i].strip() or len(src[i]) - len(src[i].lstrip()) > indent):
-            if src[i].strip() and not src[i].strip().startswith("#"):
-                out.append(src[i].strip())
-            i += 1
-    return out
+def test_no_workflow_runs_privileged_on_pull_request_content():
+    # GitHub blocks pull_request_target on public repos by default, and nothing
+    # here needs it: Dependabot compiles requirements.in -> requirements.txt.
+    for wf in (ROOT / ".github/workflows").glob("*.yml"):
+        assert not re.search(r"^\s*pull_request_target\b", wf.read_text(), re.M), wf.name
 
 
-def test_relock_workflow_is_dependabot_only_and_least_privilege():
-    wf = _relock_wf()
-    # Runs the base branch's copy with a write token, so the trigger and the
-    # actor gate are the whole security boundary.
-    assert re.search(r"^on:\n  pull_request_target:", wf, re.M)
-    assert "pull_request:" not in wf.split("\njobs:")[0].replace("pull_request_target:", "")
-    cond = wf[wf.index("    if: >"):wf.index("    permissions:")]
-    assert "user.login == 'dependabot[bot]'" in cond
-    assert "github.actor == 'dependabot[bot]'" in cond
-    assert "head.repo.full_name == github.repository" in cond
-    # No token by default; contents: write only on the one job.
-    head = wf.split("\njobs:")[0]
-    assert re.search(r"^permissions: \{\}$", head, re.M)
-    assert not re.search(r"^\s*[\w-]+: write", head, re.M)
-    assert wf.count("contents: write") == 1
-    assert not re.search(r"^\s*(packages|id-token|actions|pull-requests): write", wf, re.M)
-    assert re.search(r"cancel-in-progress: \$\{\{ github\.event_name == 'pull_request_target' \}\}", wf)
+def test_requirements_use_the_layout_dependabot_can_recompile():
+    # Dependabot treats a .txt as compiled output only when a same-named .in sits
+    # beside it (or the header names it); a rename stops the automatic relock.
+    assert (ROOT / "backend/requirements.in").is_file()
+    head = (ROOT / "backend/requirements.txt").read_text()[:600]
+    assert "--output-file=requirements.txt" in head and "--generate-hashes" in head
 
 
-def test_relock_workflow_never_runs_code_from_the_pr_branch():
-    wf = _relock_wf()
-    # The only checkout is of the BASE sha, with no persisted credentials.
-    assert wf.count("actions/checkout@") == 1
-    assert "ref: ${{ github.event.pull_request.base.sha }}" in wf
-    assert "persist-credentials: false" in wf
-    # The PR head is never the checkout ref, and the only thing run from the
-    # workspace is the base copy of scripts/relock.sh.
-    assert "ref: ${{ github.event.pull_request.head" not in wf
-    lines = _relock_run_lines(wf)
-    # Before the head checkout only scripts/relock.sh (base copy) may be run.
-    head_i = next(i for i, ln in enumerate(lines) if re.search(r"git checkout\b.*\$HEAD_SHA", ln))
-    interp = re.compile(r"^(?:sh|bash|python3?|node|make|pip3?|source|\.|\./\S*|\S+\.(?:sh|py))\b|^(?:sh|bash|python3?)\s")
-    execs_before = [ln for ln in lines[:head_i] if interp.match(ln)]
-    assert execs_before == ["sh scripts/relock.sh"], execs_before
-    # After the PR tree is checked out nothing may execute from it: only
-    # git plumbing and trivial shell. This covers the multi-line push step.
-    allowed = ("cp ", "git ", "echo ", "exit ", "fi", "if ", "set ", "auth=", "printf ",
-               "-c ", "-m ", "commit ", "push ", "backend/")
-    for ln in lines[head_i + 1:]:
-        assert ln.startswith(allowed) and not interp.match(ln), f"runs code after the PR checkout: {ln}"
-    # The requirements file is vetted as data before it reaches pip-compile:
-    # the head-commit file-set refusal and the option/URL grep, by exact text.
-    joined = "\n".join(lines)
-    assert r"grep -vxE 'backend/requirements\.(txt|lock)'" in joined
-    assert 'git diff --name-only "$HEAD_SHA~1" "$HEAD_SHA"' in joined
-    assert r"grep -nE '^[[:space:]]*-|://|[[:space:]]@[[:space:]]' " in joined
-    assert "not relocking" in joined and joined.count("exit 1") >= 2
-    # No force push.
-    assert "--force" not in wf and "push -f" not in wf
-
-
-def test_changelog_gate_exempts_the_lock_like_requirements_txt():
+def test_changelog_gate_exempts_both_requirements_files():
     wf = (ROOT / ".github/workflows/ci.yml").read_text()
-    assert r"requirements[^/]*\.(txt|lock)" in wf
+    assert r"requirements[^/]*\.(in|txt)" in wf

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**Fixed**
+
+- **Home Assistant sensors, calendar and to-do list were missing when the add-on
+  was set up by discovery.** Home Assistant refused the entities because of a
+  malformed device link. Update the HomeHoard integration (HACS) as well as the
+  add-on, then restart Home Assistant.
+- Bug reports from the published app show the real version instead of "dev".
+
+**New**
+
+- **One-click MCP setup.** On Home Assistant 2026.11 or newer the add-on offers
+  its MCP server under Settings → Devices & Services, so connecting Assist no
+  longer needs a typed address. It is not offered when MCP needs an API key.
+
+**Maintenance**
+
+- `backend/requirements.in` is now the hand-edited dependency list and
+  `backend/requirements.txt` the compiled, hash-locked one, which Dependabot
+  keeps in step by itself.
+
 ## 1.1.66
 
 **Changed — check these before updating**
