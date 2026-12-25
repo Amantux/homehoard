@@ -18,3 +18,11 @@
 # `habluetooth.util.recover_adapter`.
 habluetooth==7.1.2
 pytest-homeassistant-custom-component==0.13.375
+# HA's own deps float the same way the `minimum` leg's do (see
+# requirements_test_min.txt): home-assistant-bluetooth==2.0.0 asks for
+# `habluetooth>=4.0`, so pip takes the newest, and habluetooth 10 dropped
+# `habluetooth.util.recover_adapter` — which the harness's autouse bluetooth
+# fixture patches, so EVERY integration test errors in setup before it runs.
+# HA 2026.10.4 ships this version in its own package_constraints.txt; pin it
+# until the harness release for a newer HA moves.
+habluetooth==7.1.2
