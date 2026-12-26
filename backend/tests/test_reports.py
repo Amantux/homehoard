@@ -576,19 +576,19 @@ def test_inventory_report_expiring_buckets(app, auth_client, gid):
 
     by_name = {e["name"]: e for e in exp["items"]}
     assert by_name["Expired warranty"] == {
-        "id": ids["Expired warranty"], "name": "Expired warranty",
+        "id": ids["Expired warranty"], "name": "Expired warranty", "hidden": False,
         "kind": "warranty", "due": (today - timedelta(days=1)).isoformat(),
         "bucket": "expired"}
     assert by_name["Week warranty"] == {
-        "id": ids["Week warranty"], "name": "Week warranty",
+        "id": ids["Week warranty"], "name": "Week warranty", "hidden": False,
         "kind": "warranty", "due": (today + timedelta(days=3)).isoformat(),
         "bucket": "thisWeek"}
     assert by_name["Month warranty"] == {
-        "id": ids["Month warranty"], "name": "Month warranty",
+        "id": ids["Month warranty"], "name": "Month warranty", "hidden": False,
         "kind": "warranty", "due": (today + timedelta(days=20)).isoformat(),
         "bucket": "thisMonth"}
     assert by_name["Overdue loan"] == {
-        "id": ids["Overdue loan"], "name": "Overdue loan",
+        "id": ids["Overdue loan"], "name": "Overdue loan", "hidden": False,
         "kind": "checkoutDue", "due": (today - timedelta(days=1)).isoformat(),
         "bucket": "expired"}
 

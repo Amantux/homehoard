@@ -12,7 +12,7 @@ import sqlite3
 import uuid
 import zipfile
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import product
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -186,15 +186,75 @@ def test_hidden_items_can_be_listed_and_unhidden_after_unlock(auth_client, app):
     assert "Secret Telescope" in auth_client.get("/api/v1/items").get_data(as_text=True)
 
 
-def test_status_reports_a_count_but_never_the_contents(auth_client, app):
-    secret = _item(auth_client, "Secret Telescope")
-    _hide(app, secret["id"])
+def test_status_gives_a_count_only_to_a_session_that_may_see_the_items(auth_client, app):
+    """The owner's rule: while locked it returns nothing. A 0 tells as much as a 2, so a
+    locked vault gives the same answer full and empty."""
+    _set_phrase(auth_client)
+    empty = auth_client.get("/api/v1/vault/status").get_json()
+    _hide(app, _item(auth_client, "Secret Telescope")["id"])
+
+    locked = auth_client.get("/api/v1/vault/status").get_json()
+
+    assert locked == empty == {"configured": True, "locked": True, "hiddenCount": None,
+                               "unlockedUntil": None}
+    opened = auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"}).get_json()
+    assert opened["hiddenCount"] == 1 and "Secret Telescope" not in str(opened)
+    assert auth_client.post("/api/v1/vault/lock", json={}).get_json() == empty
+
+
+def test_status_counts_what_was_hidden_before_a_passphrase_was_necessary(auth_client, app):
+    """The one exception: without the count nothing says that there is something to get back."""
+    _hide(app, _item(auth_client, "Secret Telescope")["id"])
+
+    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 1
+
+
+def test_status_says_when_the_unlock_ends(auth_client, app):
+    _unlock(auth_client)
+
+    until = auth_client.get("/api/v1/vault/status").get_json()["unlockedUntil"]
+
+    left = datetime.fromisoformat(until) - datetime.now(timezone.utc)
+    assert timedelta(hours=11, minutes=59) < left <= timedelta(hours=12)
+    with app.app_context():
+        db.session.query(VaultUnlock).one().expires_at = datetime.utcnow() - timedelta(seconds=1)
+        db.session.commit()
+    after = auth_client.get("/api/v1/vault/status").get_json()
+    assert after["locked"] is True and after["unlockedUntil"] is None
+
+
+def test_no_locked_answer_says_whether_the_vault_holds_anything(auth_client, app):
+    """The writes the GET sweep doesn't make, against a full and an empty vault."""
     _set_phrase(auth_client)
 
-    body = auth_client.get("/api/v1/vault/status").get_json()
+    def answers():
+        out = [(r.status_code, r.get_json()) for r in (
+            auth_client.post("/api/v1/vault/lock", json={}),
+            auth_client.post("/api/v1/vault/reset", json={}),
+            auth_client.post("/api/v1/vault/reset", json={"confirm": True}),
+            *(auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": n})
+              for n in (0, 1, 2)),
+            auth_client.post("/api/v1/vault/unlock", json={"phrase": "wrong guess"}),
+            auth_client.post("/api/v1/migrate/postgres", json={"targetUrl": "postgresql://h/d"}))]
+        with app.test_request_context():
+            gid = db.session.query(Group).one().id
+        return [*out, _tool_in_a_request(app, gid, "lock_items")]
 
-    assert body["locked"] is True and body["hiddenCount"] == 1
-    assert "Secret Telescope" not in str(body)
+    empty = answers()
+    _hide(app, _item(auth_client, "Secret Telescope")["id"])
+
+    assert answers() == empty
+    assert [status for status, _ in empty[:-1]] == [200, 200, 422, 409, 409, 409, 403, 403]
+    done = [auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": None})]
+    _set_phrase(auth_client)
+    done.append(auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": None}))
+    assert done[0].get_json() == done[1].get_json(), "a full and an empty vault reset alike"
+    assert done[0].status_code == 200
+
+
+def _tool_in_a_request(app, gid, name, **args):
+    with app.test_request_context():
+        return _tool(gid, name, **args)
 
 
 def test_export_contains_them_only_when_unlocked(auth_client, app):
@@ -234,7 +294,8 @@ def test_a_csv_round_trip_keeps_a_hidden_item_hidden(auth_client, app):
     auth_client.post("/api/v1/vault/lock", json={})
     listed = auth_client.get("/api/v1/items").get_data(as_text=True)
     assert "Secret Telescope" not in listed and "Ordinary Hammer" in listed
-    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 1
+    with app.app_context():
+        assert [i.name for i in db.session.query(Item).filter_by(hidden=True)] == ["Secret Telescope"]
 
 
 def test_a_csv_with_no_hidden_column_hides_nothing(auth_client):
@@ -558,9 +619,6 @@ _SHOWN_WHEN_UNLOCKED = {
 
 # A locked vault answers exactly as if the hidden item did not exist, apart from these.
 _ALLOWED_TO_DIFFER = {
-    "/api/v1/vault/status": "hiddenCount: a count, so the UI can show a vault exists",
-    "/api/v1/backup": "refuses while there are hidden items, as hiddenCount already says "
-                      "there are, and is a ZIP of whatever else there is once there are none",
     "/api/v1/changes": "a cursor: a hidden item's edit moves it, but a timestamp is not "
                        "contents (see its docstring)",
     "/api/v1/users/refresh": "a fresh JWT on every call",
@@ -913,9 +971,14 @@ def test_no_registered_get_route_leaks_a_hidden_item(auth_client, app):
 
 
 def _forget_hidden_item(app, w):
-    """What a confirmed reset does, so the comparison below also checks what it leaves."""
+    """What a confirmed reset does, so the comparison below also checks what it leaves. The
+    passphrase goes back: a locked vault with nothing in it must answer as a full one."""
     with app.app_context():
-        vault.destroy_hidden(db.session.get(Item, w.secret).group)
+        group = db.session.get(Item, w.secret).group
+        phrase = group.vault_passphrase_hash
+        vault.destroy_hidden(group)
+        group.vault_passphrase_hash = phrase
+        db.session.commit()
 
 
 _VOLATILE = re.compile(rb'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)?'
@@ -2216,8 +2279,8 @@ def test_a_passphrase_given_to_the_assistant_is_not_readable_while_locked(
 ])
 def test_a_passphrase_given_to_the_assistant_is_not_kept(typed, handed, path, auth_client, app,
                                                          gid, monkeypatch):
-    """The database goes further than the API does: with nothing hidden any more a locked
-    owner can download the backup, and a phrase from it opens whatever is hidden next. It
+    """The database goes further than the API does: a backup is a file that travels, and a
+    phrase from it opens whatever is hidden next. It
     goes back to the provider with every later turn, too. It isn't kept anywhere, then."""
     _set_phrase(auth_client, "open sesame")
     script = _Scripted(("unhide_items", {"phrase": handed}), "Done with open sesame.", "Hello.")
@@ -2232,7 +2295,7 @@ def test_a_passphrase_given_to_the_assistant_is_not_kept(typed, handed, path, au
     assert title == lines[0][0][:60], "a title only stands while its first line vouches for it"
     assert "sesam" not in script.seen[-1].lower(), "the next turn sent it back to the provider"
 
-    auth_client.post("/api/v1/vault/lock", json={})
+    auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
     r = auth_client.get("/api/v1/backup")
     assert r.status_code == 200, r.get_data(as_text=True)
     assert b"sesam" not in zipfile.ZipFile(io.BytesIO(r.get_data())).read("homehoard.db").lower()
@@ -2416,7 +2479,8 @@ def test_a_guess_is_not_confirmed_by_what_is_hidden_later(auth_client, app, monk
     assert auth_client.post("/api/v1/items", json={"name": "Pearl Earrings", "hidden": True}).status_code == 201
     auth_client.patch(f"/api/v1/items/{box['id']}", json={"name": "Silver Spoon", "hidden": True})
 
-    assert auth_client.get("/api/v1/vault/status").get_json()["hiddenCount"] == 3
+    with app.app_context():
+        assert db.session.query(Item).filter_by(hidden=True).count() == 3
     assert seen() == before
 
 
@@ -2467,7 +2531,7 @@ def test_reset_overwrites_what_the_chat_history_said_about_the_vault(auth_client
 
     r = _reset(auth_client)
 
-    assert r.status_code == 200 and r.get_json()["destroyed"] == 1
+    assert r.status_code == 200 and r.get_json()["confirmed"] is True
     body = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
     assert "Secret Telescope" not in body
     with app.app_context():
@@ -3361,10 +3425,9 @@ def test_status_tells_the_ui_whether_a_vault_exists_yet(auth_client):
 
 # ---- forgot the passphrase: reset, at the price of the contents ------------
 
-def test_reset_previews_a_count_and_destroys_nothing_without_confirm(auth_client, app):
-    """The destructive-op rule says a preview must name exactly what is lost —
-    but NAMING it here would defeat the vault. A count is the most that can be
-    told to someone who cannot prove they may see the contents."""
+def test_reset_previews_no_count_and_destroys_nothing_without_confirm(auth_client, app):
+    """The destructive-op rule says a preview must name exactly what is lost, but this
+    session cannot prove that it may know what is in there, or that anything is."""
     a = _item(auth_client, "Secret Telescope")
     b = _item(auth_client, "Secret Ledger")
     _item(auth_client, "Ordinary Hammer")
@@ -3376,7 +3439,9 @@ def test_reset_previews_a_count_and_destroys_nothing_without_confirm(auth_client
 
     body = r.get_json()
     assert r.status_code == 200
-    assert body["willDestroy"] == 2 and body["confirmed"] is False
+    assert body["willDestroy"] is None and body["confirmed"] is False
+    assert "does not tell you if there are hidden items" in body["warning"]
+    assert body["warning"] == " ".join([*body["points"], body["details"]])
     assert "Secret" not in str(body), "the preview named the contents"
     with app.app_context():
         assert db.session.get(Item, a["id"]) is not None, "destroyed without confirm"
@@ -3390,7 +3455,7 @@ def test_reset_with_confirm_wipes_the_hidden_items_and_clears_the_phrase(auth_cl
 
     r = _reset(auth_client)
 
-    assert r.status_code == 200 and r.get_json()["destroyed"] == 1
+    assert r.status_code == 200 and r.get_json()["destroyed"] is None
     with app.app_context():
         assert db.session.get(Item, a["id"]) is None, "hidden item survived the reset"
         assert db.session.get(Item, keep["id"]) is not None, "a visible item was destroyed"
@@ -3413,10 +3478,11 @@ def test_only_a_real_true_confirms_a_reset(confirm, auth_client, app):
         assert db.session.get(Item, a["id"]) is not None, "destroyed without a real confirm"
 
 
-def test_a_reset_deletes_only_what_its_preview_counted(auth_client, app):
+def test_an_unlocked_reset_deletes_only_what_its_preview_counted(auth_client, app):
     """Any member can hide something while the owner reads the warning, and the confirm took
-    whatever was hidden by then: a member's keepsake went with what the owner agreed to."""
-    _set_phrase(auth_client, "forgotten")
+    whatever was hidden by then: a member's keepsake went with what the owner agreed to. A
+    locked session can't have this check, as a refusal over a count would tell the count."""
+    _unlock(auth_client)
     old = _secret(auth_client, app, "Old Secret")
     member = _member(auth_client, app)
     keepsake = _item(member, "Grandma's Letters")
@@ -3430,6 +3496,19 @@ def test_a_reset_deletes_only_what_its_preview_counted(auth_client, app):
         assert db.session.get(Item, old["id"]) and db.session.get(Item, keepsake["id"])
     assert auth_client.get("/api/v1/vault/status").get_json()["configured"] is True
     assert _reset(auth_client).get_json()["destroyed"] == 2
+
+
+def test_a_reset_counted_while_open_is_not_confirmed_once_locked(auth_client, app):
+    a = _secret(auth_client, app)
+    _unlock(auth_client)
+    n = auth_client.post("/api/v1/vault/reset", json={}).get_json()["willDestroy"]
+    auth_client.post("/api/v1/vault/lock", json={})
+
+    r = auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": n})
+
+    assert n == 1 and r.status_code == 409 and r.get_json()["willDestroy"] is None
+    with app.app_context():
+        assert db.session.get(Item, a["id"]) is not None
 
 
 def test_no_reset_with_no_passphrase_to_forget(auth_client, app):
@@ -3446,11 +3525,11 @@ def test_no_reset_with_no_passphrase_to_forget(auth_client, app):
     assert auth_client.get(f"/api/v1/items/{letters['id']}").get_json()["name"] == "Grandma's Letters"
 
 
-@pytest.mark.parametrize("count", [None, True, "1", 1.0])
+@pytest.mark.parametrize("count", ["left out", None, True, "1", 1.0])
 def test_a_reset_confirm_repeats_the_previews_count(count, auth_client, app):
     a = _secret(auth_client, app)
-    _set_phrase(auth_client, "forgotten")
-    body = {"confirm": True} if count is None else {"confirm": True, "willDestroy": count}
+    _unlock(auth_client)
+    body = {"confirm": True} if count == "left out" else {"confirm": True, "willDestroy": count}
 
     r = auth_client.post("/api/v1/vault/reset", json=body)
 
@@ -3547,7 +3626,9 @@ def test_a_parent_cycle_cannot_stop_a_reset(shape, auth_client, app):
 
     r = _reset(auth_client)
 
-    assert r.status_code == 200 and r.get_json()["destroyed"] == 2, r.get_data(as_text=True)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    with app.app_context():
+        assert not {a["id"], b["id"]} & {i.id for i in db.session.query(Item)}
     assert auth_client.get(f"/api/v1/items/{child['id']}").get_json()["parent"] is None
 
 
@@ -3646,9 +3727,10 @@ def test_a_reset_overwrites_only_the_chats_of_what_it_deletes(auth_client, app, 
 
     monkeypatch.setattr("app.services.vault.seal_chat", a_hide_lands_first)
 
-    assert _reset(auth_client).get_json()["destroyed"] == 1
+    assert _reset(auth_client).status_code == 200
 
     with app.app_context():
+        assert [i.name for i in db.session.query(Item)] == ["Cordless Drill"]
         assert db.session.get(Item, drill["id"]).hidden
     assert [line for line, _ in _stored_lines(app, sid)[1]] == ["where is my drill?", "In the shed."]
 
@@ -4082,28 +4164,27 @@ def test_an_unlocked_session_gets_the_whole_database_until_it_locks(owner, monke
     assert copied == ["postgresql://h/d"], "copied while locked"
 
 
-def test_with_no_hidden_items_the_whole_database_needs_no_unlock(owner, monkeypatch):
-    """A passphrase with nothing behind it, or a vault that has been emptied, keeps nothing
-    from anyone: asking for a phrase here would only stop someone backing up."""
+def test_a_locked_vault_refuses_the_whole_database_full_or_empty(owner, monkeypatch):
+    """It refused only with something hidden, which told a locked session that there was.
+    With no passphrase and nothing hidden there is nothing to ask for."""
     c, app = owner
-    _set_phrase(c)
     item = _item(c, "Ordinary Telescope")
     monkeypatch.setattr("app.services.db_copy.migrate_sqlite_to_postgres",
                         lambda _source, _target: {"total": 1})
-    assert c.get("/api/v1/vault/status").get_json()["locked"] is True
 
     def answers():
-        return (c.get("/api/v1/backup").status_code,
-                c.post("/api/v1/migrate/postgres",
-                       json={"targetUrl": "postgresql://h/d"}).status_code)
+        copies = (c.get("/api/v1/backup"),
+                  c.post("/api/v1/migrate/postgres", json={"targetUrl": "postgresql://h/d"}))
+        return [(r.status_code, r.get_json()["error"] if r.status_code == 403 else "")
+                for r in copies]
 
-    assert answers() == (200, 200)
+    assert [s for s, _ in answers()] == [200, 200]
+    _set_phrase(c)
+    empty = answers()
     _hide(app, item["id"])
-    assert answers() == (403, 403)
+    assert answers() == empty and [s for s, _ in empty] == [403, 403]
     _open(c)
-    assert c.patch(f"/api/v1/items/{item['id']}", json={"hidden": False}).status_code == 200
-    c.post("/api/v1/vault/lock", json={})
-    assert answers() == (200, 200)
+    assert [s for s, _ in answers()] == [200, 200]
 
 
 def test_a_reset_frees_the_whole_database(owner):
@@ -4119,3 +4200,87 @@ def test_a_reset_frees_the_whole_database(owner):
     assert r.status_code == 200, r.get_data(as_text=True)
     assert b"Secret Telescope" not in _readable(r)
     assert MARK.encode() not in _readable(r)
+
+
+def test_an_old_chat_reads_the_same_with_a_full_and_an_empty_vault(auth_client, app, gid):
+    """A turn with no stamp was withheld only while something was hidden, so the list of
+    chats told a locked session whether anything was."""
+    sid = _old_chat(app, gid, ("hello there", "hi", []))
+    _set_phrase(auth_client)
+
+    def read():
+        return (auth_client.get("/api/v1/chat/sessions").get_json()["items"][0]["title"],
+                [m["content"] for m in auth_client.get(
+                    f"/api/v1/chat/sessions/{sid}").get_json()["messages"]])
+
+    empty = read()
+    _secret(auth_client, app)
+    assert read() == empty == (vault.WITHHELD, [vault.WITHHELD] * 2)
+    _unlock(auth_client)
+    assert read()[1] == ["hello there", "hi"]
+
+
+def test_a_hidden_item_is_marked_for_the_session_that_can_see_it(auth_client, app):
+    crate = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()["id"]
+    secret = _secret(auth_client, app, binId=crate, minQuantity=5)
+    _item(auth_client, "Plain Hammer", binId=crate, minQuantity=5)
+    _unlock(auth_client)
+
+    count = auth_client.post("/api/v1/stocktakes", json={"binId": crate}).get_json()["id"]
+
+    for path, key in (("items", "items"), (f"bins/{crate}", "items"), ("restock", "items"),
+                      ("search?q=e", "results"), (f"stocktakes/{count}", "rows")):
+        rows = [r for r in auth_client.get(f"/api/v1/{path}").get_json()[key]
+                if r.get("type", "item") == "item"]
+        assert {r["name"]: r["hidden"] for r in rows} == {"Secret Telescope": True,
+                                                         "Plain Hammer": False}, path
+    out = auth_client.patch(f"/api/v1/items/{secret['id']}", json={"hidden": False}).get_json()
+    assert out["hidden"] is False
+
+
+def test_jobs_reports_reviews_and_the_trash_mark_a_hidden_item_too(auth_client, app, gid):
+    crate = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()["id"]
+    facts = {"binId": crate, "quantity": 5, "warrantyExpires": "2020-01-01"}
+    secret = _secret(auth_client, app, **facts)
+    plain = _item(auth_client, "Plain Hammer", **facts)
+    with app.app_context():
+        db.session.add_all([AiSuggestion(group_id=gid, kind="categorize", status="pending",
+                                         label="Tools", payload="{}", item_id=i["id"])
+                            for i in (secret, plain)])
+        db.session.add(AiSuggestion(group_id=gid, kind="cluster", status="pending", label="Kit",
+                                    payload=json.dumps({"itemIds": [secret["id"], plain["id"]]})))
+        db.session.commit()
+    _unlock(auth_client)
+
+    def get(path):
+        return auth_client.get(f"/api/v1/{path}").get_json()
+
+    for i in (secret, plain):
+        r = auth_client.post(f"/api/v1/items/{i['id']}/maintenance",
+                             json={"name": "Clean", "scheduledDate": "2027-01-01"})
+        assert r.status_code == 201
+    marks = {"Secret Telescope": True, "Plain Hammer": False}
+
+    def check(where, rows, name="name"):
+        assert {r[name]: r["hidden"] for r in rows} == marks, where
+
+    check("maintenance", get("maintenance")["entries"], "itemName")
+    inventory = get("reports/inventory")
+    check("inventory", inventory["items"])
+    check("needs attention", inventory["summary"]["attention"])
+    check("due dates", inventory["expiring"]["items"])
+    for report in ("completeness", "stale"):
+        check(report, get(f"reports/{report}")["rows"])
+    check("labels", [s["item"] for s in get("suggestions?kind=categorize")["items"]])
+    check("grouping", get("suggestions?kind=cluster")["items"][0]["members"])
+
+    count = f"stocktakes/{auth_client.post('/api/v1/stocktakes', json={'binId': crate}).get_json()['id']}"
+    for row in get(count)["rows"]:
+        r = auth_client.post(f"/api/v1/{count}/lines", json={
+            "holdingId": row["holdingId"], "recorded": 5, "outcome": "quantity", "quantity": 3})
+        assert r.status_code < 300, r.get_data(as_text=True)
+    check("changes of a count", get(count)["changes"])
+
+    for i in (secret, plain):
+        auth_client.delete(f"/api/v1/items/{i['id']}")
+    check("trash", get("trash")["items"])

@@ -63,7 +63,7 @@ const doneFor = ref(null) // the job in the "Mark done" dialog
           <div class="job">
             <router-link :to="'/items/' + m.itemId"><strong>{{ m.name }}</strong></router-link>
             <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span>
-            <div class="muted txt-sm">{{ m.itemName }}<template v-if="m.description"> · {{ m.description }}</template></div>
+            <div class="muted txt-sm">{{ m.itemName }} <span v-if="m.hidden" class="badge">🔒 Hidden</span><template v-if="m.description"> · {{ m.description }}</template></div>
           </div>
           <div class="when">
             <span v-if="m.overdue" class="badge danger">Overdue</span>
@@ -87,7 +87,7 @@ const doneFor = ref(null) // the job in the "Mark done" dialog
           <div class="job">
             <router-link :to="'/items/' + m.itemId"><strong>{{ m.name }}</strong></router-link>
             <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span>
-            <div class="muted txt-sm">{{ m.itemName }}<template v-if="m.description"> · {{ m.description }}</template></div>
+            <div class="muted txt-sm">{{ m.itemName }} <span v-if="m.hidden" class="badge">🔒 Hidden</span><template v-if="m.description"> · {{ m.description }}</template></div>
           </div>
           <div class="when">{{ shortDate(m.completedDate) }}
             <span v-if="m.cost" class="muted"> · {{ money(m.cost) }}</span></div>

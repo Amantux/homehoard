@@ -127,6 +127,7 @@ onMounted(async () => {
               <span class="search-name">{{ r.name }}</span>
               <span class="search-where">{{ subtitle(r) }}</span>
             </span>
+            <span v-if="r.hidden" class="badge">🔒 Hidden</span>
             <span v-if="r.type === 'item' && r.quantity !== undefined && Number(r.quantity) !== 1" class="badge">×{{ r.quantity }}</span>
             <span class="search-go">→</span>
           </button>

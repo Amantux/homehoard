@@ -55,7 +55,7 @@ async function remove(l) {
   <div class="page-head">
     <h1>Labels</h1><span class="badge">{{ labels.length }}</span>
     <div class="grow"></div>
-    <router-link class="btn secondary" to="/labels/print">🖨️ Print QR labels</router-link>
+    <router-link class="btn secondary" to="/labels/print">🖨️ Print QR stickers</router-link>
     <button @click="openNew">＋ New label</button>
   </div>
 

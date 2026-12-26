@@ -187,3 +187,16 @@ def test_a_new_due_day_ends_the_checkout_snooze_and_the_same_day_keeps_it(auth_c
     assert same["checkoutSnoozedUntil"].startswith(day)
     moved = auth_client.patch(url, json={"due": "2020-02-01"}).get_json()
     assert moved["checkoutSnoozedUntil"] is None
+
+
+def test_an_item_says_that_its_loan_is_overdue_as_the_list_does(auth_client):
+    from datetime import date, timedelta
+    item = auth_client.post("/api/v1/items", json={"name": "Drill"}).get_json()
+    assert item["overdue"] is False and item["dueSoon"] is False
+    url = f"/api/v1/items/{item['id']}/checkout"
+    auth_client.post(url, json={})
+    for days, flags in ((-1, (True, False)), (0, (False, True)), (60, (False, False))):
+        due = (date.today() + timedelta(days=days)).isoformat()
+        out = auth_client.patch(url, json={"due": due}).get_json()
+        row = auth_client.get("/api/v1/checkouts").get_json()["items"][0]
+        assert (out["overdue"], out["dueSoon"]) == (row["overdue"], row["dueSoon"]) == flags, days

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import Combobox from '../components/Combobox.vue'
+import CheckoutSheet from '../components/CheckoutSheet.vue'
 import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
@@ -85,13 +86,11 @@ async function resolve() {
   }
 }
 
-async function checkOut() {
-  busy.value = true
-  try {
-    await api.post(`/items/${item.value.id}/checkout`, {})
-    ui.toast('Checked out ' + item.value.name)
-    router.replace('/items/' + item.value.id)
-  } catch (e) { ui.error(e.message); busy.value = false }
+const checkingOut = ref(false) // the check out sheet is open
+function onCheckedOut() {
+  checkingOut.value = false
+  ui.toast('Checked out ' + item.value.name)
+  router.replace('/items/' + item.value.id)
 }
 async function checkIn() {
   busy.value = true
@@ -159,6 +158,7 @@ onMounted(resolve)
 </script>
 
 <template>
+  <CheckoutSheet v-if="checkingOut" :item="item" @close="checkingOut = false" @done="onCheckedOut" />
   <div class="center-screen">
     <div class="card" style="width:460px;max-width:100%">
       <h1 class="visually-hidden">Scan result</h1>
@@ -173,10 +173,11 @@ onMounted(resolve)
           {{ item.bin?.name || item.location?.name || 'Unassigned' }}
           <span v-if="item.checkedOut" class="badge danger" style="margin-left:6px">📤 Checked out{{ item.checkedOutTo ? ' to ' + item.checkedOutTo : '' }}</span>
           <span v-else class="badge ok" style="margin-left:6px">✅ Here</span>
+          <span v-if="item.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
         </p>
 
         <div class="row" style="gap:8px">
-          <button v-if="!item.checkedOut" :disabled="busy" @click="checkOut">📤 {{ busy ? 'Checking out…' : 'Check out' }}</button>
+          <button v-if="!item.checkedOut" :disabled="busy" @click="checkingOut = true">📤 Check out</button>
           <button v-else :disabled="busy" @click="checkIn">📥 {{ busy ? 'Checking in…' : 'Check in' }}</button>
           <button class="secondary" @click="router.replace('/items/' + item.id)">Open</button>
           <button class="ghost" @click="router.push('/')">Cancel</button>
@@ -197,6 +198,7 @@ onMounted(resolve)
         <ul v-if="(container.items || []).length" style="margin:0 0 12px;padding-left:18px;max-height:220px;overflow:auto">
           <li v-for="i in container.items" :key="i.id">
             {{ i.name }}<span v-if="i.checkedOut" class="badge danger" style="margin-left:6px">out</span>
+            <span v-if="i.hidden" class="badge">🔒 Hidden</span>
           </li>
         </ul>
         <p v-else class="muted">There are no items here.</p>

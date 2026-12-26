@@ -46,7 +46,7 @@ describe('Stocktake', () => {
     })
     api.del.mockReset().mockImplementation(async () => wrote(''))
   })
-  afterEach(() => wrapper?.unmount())
+  afterEach(() => { wrapper?.unmount(); sessionStorage.clear() })
 
   async function open(path = '/stocktakes/s') {
     router = createRouter({
@@ -205,9 +205,11 @@ describe('Stocktake', () => {
     it('applies the revision that was reviewed, after a confirm that says what happens', async () => {
       await open('/stocktakes/s?step=review')
       await click('Apply 1 change')
-      expect(ui.confirmRequest.body).toContain('The quantity of 1 missing item becomes 0 here. HomeHoard does not delete missing items.')
-      expect(ui.confirmRequest.body).toContain('1 item that you did not count does not change.')
-      expect(ui.confirmRequest.body).toContain('After this, Undo is not available.')
+      expect(ui.confirmRequest.points).toEqual([
+        'Quantity becomes 0 here: Screws. HomeHoard does not delete it.',
+        'Not counted, no change: 1 item.',
+        'You cannot undo this.',
+      ])
       expect(api.post).not.toHaveBeenCalled()
       api.post.mockResolvedValueOnce({ ...server, status: 'applied', finishedAt: '2026-12-25T11:00:00+00:00', skipped: [] })
       ui.resolveConfirm(true)
@@ -234,6 +236,54 @@ describe('Stocktake', () => {
       expect(api.del).toHaveBeenCalledWith('/stocktakes/s/lines/l-b')
       expect(listed()).toEqual(['Screws', 'Tape'])
     })
+  })
+
+  it('keeps a typed quantity that was not saved, and shows no review without it', async () => {
+    await open()
+    await click('Change quantity: Screws')
+    await click('One less: Screws')
+    wrapper.unmount()
+    await open()
+    expect(wrapper.find('input[aria-label="How many are here: Screws"]').element.value).toBe('9')
+    await click('Found: Drill')
+    await click('Review')
+    expect(ui.toasts.at(-1).message).toContain('not saved: Screws')
+    expect(router.currentRoute.value.query.step).toBeUndefined()
+    await click('Cancel')
+    await click('Review')
+    expect(router.currentRoute.value.query.step).toBe('review')
+    wrapper.unmount()
+    await open()
+    expect(wrapper.find('input[type="number"]').exists()).toBe(false)
+  })
+
+  it('forgets the kept quantity once it is saved', async () => {
+    await open()
+    await click('Change quantity: Screws')
+    await click('One less: Screws')
+    await wrapper.find('.st-row form').trigger('submit')
+    await flushPromises()
+    expect(sessionStorage).toHaveLength(0)
+  })
+
+  it('offers Undo for a check in', async () => {
+    await open()
+    api.post.mockImplementationOnce(async () => wrote({ checkoutHistory: [{ id: 'h9' }] }))
+    await click('Check in: Ladder')
+    expect(ui.toasts.at(-1).message).toBe('“Ladder” is back. Count it now.')
+    api.post.mockImplementationOnce(async () => wrote({}))
+    await ui.toasts.at(-1).action.run()
+    expect(api.post).toHaveBeenLastCalledWith('/items/i-d/checkin/undo', { entryId: 'h9' })
+  })
+
+  it('names the sub-locations that it leaves out, and starts a count of one', async () => {
+    server.place.subLocations = [{ id: 'w', name: 'Workbench' }]
+    await open()
+    expect(wrapper.find('.subs').text()).toContain('does not include 1 sub-location')
+    api.post.mockImplementationOnce(async () => ({ id: 's2' }))
+    await click('Count Workbench')
+    expect(api.post).toHaveBeenLastCalledWith('/stocktakes', { locationId: 'w' })
+    expect(router.currentRoute.value.path).toBe('/stocktakes/s2')
   })
 
   it('says a count is gone rather than showing a broken page', async () => {

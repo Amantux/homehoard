@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { useAuth } from '../stores/auth'
 import { money, loadCurrency } from '../format'
+import { someNames } from '../utils/names'
 import { severityLabel } from '../utils/severityLabels'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -47,6 +48,11 @@ const { loading, error, reload: load } = useLoader(async () => {
     expiringItems: ha.expiringSoon?.items || [],
     maintOverdue: ha.maintenance?.overdue || 0,
     restock: ha.restock?.count || 0,
+    // Up to 3 names per line. The warranty rows are the soonest of 90 days, first ones first.
+    maintNames: (ha.maintenance?.entries || []).filter((m) => m.overdue)
+      .map((m) => (m.itemName ? `${m.itemName} (${m.name})` : m.name)),
+    restockNames: (ha.restock?.items || []).map((i) => i.name),
+    warrantyNames: (ha.warrantiesExpiring?.items || []).slice(0, ha.warrantiesExpiring?.days30 || 0).map((i) => i.name),
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
       || (ha.expiringSoon?.count || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
@@ -108,6 +114,8 @@ const tiles = () => [
       v-if="stats && stats.totalItems === 0"
       :item-count="stats.totalItems"
       :household-ready="!!auth.user?.groupId"
+      :joined="auth.user?.isOwner === false"
+      :household-name="auth.user?.groupName || ''"
     />
 
     <!-- Polite live region: screen readers announce the attention digest's
@@ -130,20 +138,20 @@ const tiles = () => [
               {{ i.to ? `${i.name} (${i.to})` : i.name }}
               <RowReason :reason="i.reason" :row="i" />
             </span>
-            <span v-if="attention.overdueLends.length > 3">…</span>
+            <span v-if="attention.overdueLends.length > 3">and {{ attention.overdueLends.length - 3 }} more</span>
           </span>
         </router-link>
         <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
           <span class="badge danger">{{ severityLabel('maintenanceOverdue') }}</span>
-          <span>maintenance job{{ attention.maintOverdue === 1 ? '' : 's' }} overdue</span>
+          <span>Maintenance: {{ someNames(attention.maintNames, attention.maintOverdue) }}</span>
         </router-link>
         <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ severityLabel('runningLow') }}</span>
-          <span>consumable{{ attention.restock === 1 ? '' : 's' }} running low</span>
+          <span>{{ someNames(attention.restockNames, attention.restock) }}</span>
         </router-link>
         <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ severityLabel('warrantyExpiringSoon') }}</span>
-          <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
+          <span>Warranty: {{ someNames(attention.warrantyNames, attention.warranty30) }}</span>
         </router-link>
         <!-- Two groups, so an item that expires later never stands under "Expired".
              Like the lends above: each named item carries, under it, the rule that
@@ -158,7 +166,7 @@ const tiles = () => [
               <RowReason :reason="i.reason" :row="i" />
             </span>
             <span v-if="!g.items.length">{{ g.count }} item{{ g.count === 1 ? '' : 's' }}</span>
-            <span v-else-if="g.count > 3">…</span>
+            <span v-else-if="g.count > 3">and {{ g.count - 3 }} more</span>
           </span>
         </router-link>
       </div>

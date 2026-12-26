@@ -64,12 +64,14 @@ While the vault is locked, a **hidden** item does not show anywhere: not in list
 counts, totals, exports, QR codes, photos, files, Home Assistant sensors, notifications,
 chat history or assistant answers. Home Assistant sensors, the calendar and notifications
 never name a hidden item, even while the vault is unlocked, because their history stays.
+A locked vault also does not say if it contains items, or how many.
 
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
-- **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
-- **Unlock:** click **🔒 N hidden**, or tell the assistant "unhide my items" and enter the
+- **Hide:** select items, or open one, → **More actions** → **Hide in vault**, or tell the assistant "hide the telescope".
+- **Take out of the vault:** unlock it. Then select items, or open one, → **Remove from the vault**.
+- **Unlock:** Items → **🔒 Unlock vault**, or tell the assistant "unhide my items" and enter the
   phrase when it asks.
-- **Lock:** lock it yourself, or wait 12 hours. A passphrase change also closes all unlocks,
+- **Lock:** select **Lock now** in the banner on each page, or wait 12 hours. A passphrase change also closes all unlocks,
   yours too.
 
 How you open HomeHoard sets who an unlock applies to:
@@ -89,7 +91,8 @@ owner can select **Reset vault** on the Items page.
 > **Warning: a reset permanently deletes all hidden items**, with their files, QR codes and AI
 > suggestions, and removes the passphrase. To keep them, make a Home Assistant backup first.
 
-- The button shows a count and asks you to confirm.
+- The button shows what the reset deletes and asks you to confirm. It cannot tell you how many items
+  are hidden, because the vault is locked.
 - The reset also overwrites each chat turn where the assistant looked up a hidden item or was
   asked to unlock, and the later turns of that chat. Turns that ran locked after the item was
   hidden stay. In older chats, all later turns go.
@@ -103,8 +106,8 @@ The vault is **not encryption**.
 - Hidden items are plain text in the database. Anyone with the database file or a Home Assistant
   backup can read them, locked or not. After a reset, the text stays in the file until SQLite uses
   the space again.
-- **Database → Download full backup** and **Move to PostgreSQL** copy hidden items. While you
-  have hidden items, unlock the vault first. If you forgot the passphrase, a reset lets you use both
+- **Database → Download full backup** and **Move to PostgreSQL** copy hidden items. If
+  the vault has a passphrase, unlock it first, also when nothing is hidden. If you forgot the passphrase, a reset lets you use both
   again. An API key cannot use them or reset the vault.
 - When the assistant asks for the passphrase, your answer goes directly to the vault. A passphrase
   in your first message goes to your LLM provider, but not into the history. To prevent this, unlock
@@ -112,8 +115,8 @@ The vault is **not encryption**.
 - What you enter in a chat while the vault is locked stays readable in that chat, even the name of a
   hidden item. To withhold it would confirm a correct guess. Only the person who started a chat can
   open it. Owners can also open old chats with no recorded starter.
-- Older chats have no record of what they showed. While any item is hidden, they show a placeholder
-  until you unlock. After a reset they are readable again, and can contain an earlier name of an item.
+- Older chats have no record of what they showed. While the vault is locked, they show a
+  placeholder. After a reset they are readable again, and can contain an earlier name of an item.
 - Anyone can delete a location, bin or label that a hidden item uses, because HomeHoard cannot tell
   them about the item. The item stays, and its notes record the deleted place.
 - A hidden item that you delete goes to the Trash. While the vault is locked, the Trash does not show

@@ -86,7 +86,8 @@ def _json(spec):
         # from their table.
         payload["columns"] = [{"key": c.key, "label": c.label, "kind": c.kind}
                               for c in spec.columns]
-        payload["rows"] = [{"itemId": r["itemId"], **{c.key: r[c.key] for c in spec.columns}}
+        payload["rows"] = [{"itemId": r["itemId"], "hidden": r["hidden"],
+                            **{c.key: r[c.key] for c in spec.columns}}
                            for r in spec.rows(payload)]
     return jsonify(payload)
 

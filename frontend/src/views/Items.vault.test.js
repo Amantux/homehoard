@@ -37,9 +37,9 @@ describe('the Items page vault controls', () => {
     localStorage.clear()
     vi.clearAllMocks()
     items = []
-    status = { configured: true, locked: true, hiddenCount: 2 }
+    status = { configured: true, locked: true, hiddenCount: null, unlockedUntil: null }
     me = { isOwner: true }
-    preview = { willDestroy: 2, confirmed: false, warning: 'This permanently deletes things.' }
+    preview = { willDestroy: null, confirmed: false, points: ['This permanently deletes things.'], details: 'Chats too.' }
     confirmReply = undefined
   })
   afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals() })
@@ -69,8 +69,9 @@ describe('the Items page vault controls', () => {
 
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.post).toHaveBeenCalledWith('/vault/reset', {})
-    expect(ui.confirmRequest.title).toContain('delete 2 hidden items')
-    expect(ui.confirmRequest.body).toBe('This permanently deletes things.')
+    expect(ui.confirmRequest.title).toBe('Reset the vault and delete all hidden items?')
+    expect(ui.confirmRequest.points).toEqual(['This permanently deletes things.'])
+    expect(ui.confirmRequest.details).toBe('Chats too.')
     expect(ui.confirmRequest.danger).toBe(true)
     ui.resolveConfirm(false)
     await flushPromises()
@@ -80,8 +81,8 @@ describe('the Items page vault controls', () => {
     await flushPromises()
     ui.resolveConfirm(true)
     await flushPromises()
-    expect(api.post).toHaveBeenLastCalledWith('/vault/reset', { confirm: true, willDestroy: 2 })
-    expect(ui.toasts.map((t) => t.message)).toEqual(['Vault reset: 2 hidden items deleted.'])
+    expect(api.post).toHaveBeenLastCalledWith('/vault/reset', { confirm: true, willDestroy: null })
+    expect(ui.toasts.map((t) => t.message)).toEqual(['Vault reset. You can set a new passphrase.'])
   })
 
   async function confirmReset() {
@@ -93,13 +94,17 @@ describe('the Items page vault controls', () => {
     return ui.toasts.map((t) => [t.type, t.message])
   }
 
-  it('says what the server deleted, not what the preview counted', async () => {
+  it('says nothing about what is in a locked vault, whatever the server sent', async () => {
+    status = { ...status, hiddenCount: 2 }
     confirmReply = { destroyed: 3, filesLeft: 0, confirmed: true }
-    expect(await confirmReset()).toEqual([['success', 'Vault reset: 3 hidden items deleted.']])
+    await mountItems()
+    expect(wrapper.find('.vault-row').text()).not.toMatch(/\d|hidden/)
+    wrapper.unmount()
+    expect(await confirmReset()).toEqual([['success', 'Vault reset. You can set a new passphrase.']])
   })
 
   it('does not say it reset when the server only previewed', async () => {
-    confirmReply = { willDestroy: 2, confirmed: false, warning: 'w' }
+    confirmReply = { willDestroy: null, confirmed: false, warning: 'w' }
     const toasts = await confirmReset()
     expect(toasts.map(([type]) => type)).toEqual(['error'])
     expect(toasts[0][1]).toContain('It deleted nothing')
@@ -120,7 +125,7 @@ describe('the Items page vault controls', () => {
     await flushPromises()
     ui.resolveConfirm(true)
     await flushPromises()
-    expect(ui.toasts.filter((t) => t.type === 'error').map((t) => t.message).join()).toContain('1 of their files')
+    expect(ui.toasts.filter((t) => t.type === 'error').map((t) => t.message).join()).toContain('cannot delete 1 file from the disk')
   })
 
   it('offers it to nobody else, and not while unlocked', async () => {
@@ -200,7 +205,10 @@ describe('the Items page vault controls', () => {
     api.post.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 403 }))
     await submit()
     expect(wrapper.find('[role="dialog"] .field-error').text()).toBe('The passphrase is not correct.')
-    expect(fields()[0].element.value).toBe('wrong')
+    const field = fields()[0].element
+    expect(field.value).toBe('wrong')
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]) // the next key replaces it
+    expect(wrapper.find('[role="dialog"]').text()).toMatch(/forgot the passphrase.*Reset vault/s)
     expect(ui.toasts).toEqual([])
   })
 
@@ -284,6 +292,37 @@ describe('the Items page vault controls', () => {
     const ui = await hideOne()
     expect(api.patch).not.toHaveBeenCalled()
     expect(ui.toasts.at(-1).message).toContain('Ask a household owner')
+  })
+
+  it('takes selected hidden items out of the open vault, with Undo', async () => {
+    status = { configured: true, locked: false, hiddenCount: 1, unlockedUntil: '2026-12-27T00:00:00+00:00' }
+    items = [{ id: 'i1', name: 'Laptop', labels: [], hidden: true }, { id: 'i2', name: 'Saw', labels: [], hidden: false }]
+    const ui = await mountItems()
+    for (const name of ['Laptop', 'Saw']) await wrapper.get(`input[aria-label="Select ${name}"]`).setValue(true)
+    await wrapper.get('button[aria-label="More actions"]').trigger('click')
+    expect(button('Hide in vault')).toBeDefined()
+    await button('Remove from the vault').trigger('click')
+    await flushPromises()
+    expect(api.patch.mock.calls).toEqual([['/items/i1', { hidden: false }]])
+    await ui.toasts.at(-1).action.run()
+    expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { hidden: true })
+    expect(ui.toasts.at(-1).message).toBe('Hidden again: 1 item')
+  })
+
+  it('offers no way out of the vault for items that are not in it', async () => {
+    items = [{ id: 'i1', name: 'Laptop', labels: [], hidden: false }]
+    await mountItems()
+    await wrapper.get('input[aria-label="Select Laptop"]').setValue(true)
+    await wrapper.get('button[aria-label="More actions"]').trigger('click')
+    expect(button('Remove from the vault')).toBeUndefined()
+  })
+
+  it('marks hidden and archived rows in the table', async () => {
+    localStorage.setItem(ITEM_VIEW, 'table')
+    items = [{ id: 'i1', name: 'Laptop', labels: [], hidden: true, archived: true }]
+    await mountItems()
+    expect(wrapper.findAll('tbody .badge').map((b) => b.text())).toEqual(['Archived', '🔒 Hidden'])
+    expect(wrapper.find('.archived').text()).toBe('Include archived')
   })
 
   it('asks for no passphrase when there is one', async () => {

@@ -224,7 +224,7 @@ async function remove() {
 
     <div class="page-head detail-head">
       <h1>📍 {{ loc.name }}</h1>
-      <span class="badge">{{ money(loc.totalPrice) }}</span>
+      <span class="badge">{{ money(loc.totalPrice) }}{{ loc.children?.length ? ' here, without sub-locations' : '' }}</span>
       <div class="grow"></div>
       <template v-if="editing">
         <button class="secondary" @click="cancelEdit">Cancel</button>

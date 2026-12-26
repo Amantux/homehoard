@@ -213,6 +213,15 @@ describe('places', () => {
       expect(wrapper.find('.warn-note').exists()).toBe(true)
     })
 
+    it('shows the quantity in this bin, and marks hidden and archived items', async () => {
+      answers['/bins/b'].items = [
+        { ...item('i1', 'Saw'), quantity: 5, quantityHere: 2, placementCount: 2, hidden: true, archived: true },
+        { ...item('i2', 'Bolts'), quantity: 9, quantityHere: 9 }]
+      await open('BinDetail', '/bins/b')
+      expect(wrapper.findAll('.item-card .sub').map((e) => e.text())).toEqual(['Qty here: 2 of 5', 'Qty: 9'])
+      expect(wrapper.findAll('.item-card .badge').map((e) => e.text())).toEqual(['Archived', '🔒 Hidden'])
+    })
+
     it('gives the full path of each location in the form', async () => {
       await open('BinDetail', '/bins/b')
       await click('Edit')

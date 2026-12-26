@@ -50,6 +50,7 @@ def restock_state(item, now=None) -> dict | None:
     state = {
         "id": item.id,
         "name": item.name,
+        "hidden": bool(item.hidden),  # true only for a session with the vault open
         "onHand": num(on_hand),
         "threshold": num(threshold),
         "target": num(target),

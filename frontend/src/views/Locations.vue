@@ -92,7 +92,7 @@ async function create() {
         <span class="tree-name">📍 {{ m.path }}</span>
         <span class="tree-counts">
           <!-- An empty location says so. Without a badge it reads as "not loaded". -->
-          <span v-if="m.itemCount || (!m.bins?.length && !m.childCount)" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}</span>
+          <span v-if="m.itemCount || (!m.bins?.length && !m.childCount)" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}{{ m.childCount ? ' here' : '' }}</span>
           <span v-if="m.bins?.length" class="badge">{{ m.bins.length }} bin{{ m.bins.length === 1 ? '' : 's' }}</span>
         </span>
       </button>

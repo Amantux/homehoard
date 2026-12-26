@@ -92,6 +92,21 @@ describe('Dashboard', () => {
     expect(wrapper.find('.price-hint a').attributes('href')).toContain('/items?missing=value')
   })
 
+  it('names the items of each line, up to 3', async () => {
+    wrapper.unmount()
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation(async (url) => (url !== '/ha/summary' ? get(url) : {
+      checkedOutItems: [],
+      warrantiesExpiring: { days30: 1, days90: 2, items: [{ id: 'w1', name: 'Laptop' }, { id: 'w2', name: 'Phone' }] },
+      maintenance: { overdue: 1, entries: [{ name: 'Clean', itemName: 'Blender', overdue: false }, { name: 'Oil', itemName: 'Lawn mower', overdue: true }] },
+      restock: { count: 25, items: ['Flour', 'Olive oil', 'Plasters', 'Salt'].map((name, i) => ({ id: 'r' + i, name })) },
+    }))
+    wrapper = mount(Dashboard, { global: { plugins: [router] }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.findAll('.brief a').map((a) => a.findAll('span').at(-1).text())).toEqual([
+      'Maintenance: Lawn mower (Oil)', 'Flour, Olive oil, Plasters and 22 more', 'Warranty: Laptop'])
+  })
+
   it('renders a plain-language severity label next to every colored attention badge', () => {
     const badges = wrapper.findAll('.badge')
     const texts = badges.map((b) => b.text())
@@ -172,7 +187,7 @@ describe('Dashboard expired / expiring row', () => {
     expect(soon.find('.badge').text()).toBe('Expiring soon')
     for (const n of ['B', 'C', 'D']) expect(soon.text()).toContain(n)
     expect(soon.text()).not.toContain('F')
-    expect(soon.text()).toContain('…')
+    expect(soon.text()).toContain('and 2 more')
   })
 
   it('shows the count when the summary has no rows for a group', async () => {

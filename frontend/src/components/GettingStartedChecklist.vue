@@ -13,6 +13,8 @@ import { useRoute } from 'vue-router'
 //                       has been opened (the user landed on /report, which loads it)
 const props = defineProps({
   householdReady: { type: Boolean, default: true },
+  joined: { type: Boolean, default: false }, // into a household that someone else made
+  householdName: { type: String, default: '' },
   itemCount: { type: Number, default: 0 },
 })
 
@@ -25,7 +27,8 @@ watch(() => route.fullPath, (path) => {
 })
 
 const steps = computed(() => [
-  {
+  // Not a step for a member who joined: somebody else did it.
+  ...(props.joined ? [] : [{
     key: 'household',
     icon: '🏠',
     title: 'Create your household',
@@ -33,7 +36,7 @@ const steps = computed(() => [
     to: '/login',
     cta: 'Create household',
     done: !!props.householdReady,
-  },
+  }]),
   {
     key: 'item',
     icon: '📦',
@@ -65,6 +68,8 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
       <div class="grow">
         <h2 style="margin:0 0 2px">Getting started</h2>
         <div class="muted txt-sm">{{ doneCount }} of {{ steps.length }} steps done</div>
+        <p v-if="joined" class="gs-joined">You joined {{ householdName ? `the household “${householdName}”` : 'a household' }}.
+          You and the other members share one inventory.</p>
       </div>
     </div>
 
@@ -82,6 +87,7 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
 </template>
 
 <style scoped>
+.gs-joined { margin: 6px 0 0; overflow-wrap: anywhere; }
 .gs-checklist {
   margin-bottom: 16px;
 }

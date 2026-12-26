@@ -103,6 +103,8 @@ def test_an_item_hidden_with_no_passphrase_comes_back_by_setting_one(app, rest):
     assert mcp_server.list_hidden() == [{"id": item["id"], "name": "Laptop"}]
     # Already in the vault: an edit that repeats hidden=true is not a new hide.
     assert rest.patch(f"/items/{item['id']}", json={"hidden": True, "notes": "x"}).status_code == 200
+    # Locked again: no count, as that would say that something is in there.
+    assert mcp_server.lock_items() == "The vault is locked. Hidden items do not show."
 
 
 # ---- 105 / 111: nothing found -------------------------------------------------

@@ -239,7 +239,7 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
     <template v-else-if="isAdmin">
     <p class="muted" style="max-width:560px">Keep this file in a safe place: it contains your <strong>hidden
       items in plain text</strong>. The backup is a ZIP file with the full database (every item, bin,
-      location, user and setting) and all photos and documents. If your household has hidden items, unlock the vault first.</p>
+      location, user and setting) and all photos and documents. If your household has a vault passphrase, unlock the vault first.</p>
     <button class="secondary" :disabled="backupBusy" @click="doBackup">
       {{ backupBusy ? 'Making backup…' : '⬇️ Download full backup' }}</button>
     <details class="more">

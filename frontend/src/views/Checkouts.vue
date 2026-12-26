@@ -9,7 +9,9 @@ import SnoozeControl from '../components/SnoozeControl.vue'
 import { useLoader } from '../components/useLoader'
 import { useSnooze } from '../components/useSnooze'
 import { useCheckIn } from '../composables/useCheckIn'
-import { isSnoozed } from '../utils/snooze'
+import BaseModal from '../components/BaseModal.vue'
+import { useUI } from '../stores/ui'
+import { isSnoozed, localToday } from '../utils/snooze'
 
 const router = useRouter()
 const rows = ref([])
@@ -40,6 +42,33 @@ async function checkIn(row) {
   await doCheckIn(row)
   checkingIn.value = ''
 }
+
+// A new due date without a trip to the item page. An empty one means "no due date".
+const ui = useUI()
+const dated = ref(null) // the row in the sheet
+const due = ref('')
+const saving = ref(false)
+const dueError = ref('')
+const dueOf = (row) => (row.checkoutDue || '').slice(0, 10)
+function changeDue(row) {
+  due.value = dueOf(row)
+  dueError.value = ''
+  dated.value = row
+}
+async function saveDue() {
+  if (saving.value) return
+  saving.value = true
+  try {
+    await api.patch(`/items/${dated.value.id}/checkout`, { due: due.value || null })
+    ui.toast(due.value ? `“${dated.value.name}” is due on ${shortDate(due.value)}` : `“${dated.value.name}” has no due date now`)
+    dated.value = null
+    await load()
+  } catch (e) {
+    dueError.value = e.message || 'Cannot save the due date. Try again.'
+  } finally {
+    saving.value = false
+  }
+}
 </script>
 
 <template>
@@ -64,6 +93,7 @@ async function checkIn(row) {
             @click="router.push('/items/' + r.id)">
           <td class="what">
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <span v-if="r.hidden" class="badge">🔒 Hidden</span>
             <!-- Only an overdue lend nags, so only it (or one already snoozed)
                  offers a snooze. @click.stop: acting must not also navigate. -->
             <div v-if="r.overdue || isSnoozed(r.snoozedUntil)" @click.stop>
@@ -87,16 +117,33 @@ async function checkIn(row) {
             <button class="secondary sm" :aria-label="`Check in ${r.name}`" :disabled="checkingIn === r.id" @click="checkIn(r)">
               {{ checkingIn === r.id ? 'Checking in…' : '📥 Check in' }}
             </button>
+            <button class="ghost sm" :aria-label="`Change due date: ${r.name}`" @click="changeDue(r)">Change due date</button>
           </td>
         </tr>
       </tbody>
     </table>
   </div>
+
+  <BaseModal v-if="dated" :title="`Due date of “${dated.name}”`" width="380px" :dirty="due !== dueOf(dated)"
+             @close="dated = null" v-slot="{ close }">
+    <form @submit.prevent="saveDue">
+      <label class="field"><span>Due back</span>
+        <input v-model="due" type="date" autofocus />
+        <small v-if="due && due < localToday()" class="muted" role="status">This date is in the past.</small></label>
+      <p v-if="dueError" class="field-error" role="alert">{{ dueError }}</p>
+      <div class="due-buttons">
+        <button type="button" class="secondary" @click="close">Cancel</button>
+        <button type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save' }}</button>
+      </div>
+    </form>
+  </BaseModal>
 </template>
 
 <style scoped>
 .lent-out { container-type: inline-size; }
 .act { text-align: right; }
+.due-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.due-buttons button { min-height: 44px; }
 /* No room for five columns: each row becomes a card with every value on it and a
    full-width Check in, instead of a table that hides Due and the button behind a
    sideways scroll. A container query because the sidebar sets the width too. The

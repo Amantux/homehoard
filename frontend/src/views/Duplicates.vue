@@ -104,6 +104,7 @@ async function undoMerge(undo, name) {
         <router-link :to="'/items/' + i.id" class="fill">
           {{ where(i) }} · quantity {{ i.quantity }}
           <span v-if="idx === 0" class="muted txt-sm">· oldest</span>
+          <span v-if="i.hidden" class="badge">🔒 Hidden</span>
         </router-link>
         <!-- Merge INTO the oldest (first) — it keeps history and identity. -->
         <button v-if="idx > 0" class="secondary sm" :disabled="merging === i.id"

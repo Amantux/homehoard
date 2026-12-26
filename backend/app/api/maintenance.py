@@ -95,6 +95,7 @@ def all_maintenance():
             continue
         data = maintenance_out(e)
         data["itemName"] = e.item.name if e.item else None
+        data["hidden"] = bool(e.item.hidden)
         # "Done" is refused on these (update_entry), so the page does not offer it.
         data["itemArchived"] = bool(e.item.archived)
         data["itemSold"] = e.item.sold_date is not None

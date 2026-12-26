@@ -1,6 +1,4 @@
 """Check items in and out — 'yes it's here' vs 'no, it's out'."""
-from datetime import timedelta
-
 from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
@@ -8,9 +6,8 @@ from ..models import Item, CheckoutEntry
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body, list_limit, snooze_until
-from ..schemas.serializers import item_out, item_summary, checkout_out, iso
-from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
-from ..services.report_dates import DUE_HELP, is_past_due, parse_due, today_local
+from ..schemas.serializers import checkout_flags, item_out, item_summary, checkout_out, iso
+from ..services.report_dates import DUE_HELP, parse_due, today_local
 from ..timeutil import to_local, utcnow
 from ..services import vault
 from ..services.holdings import lock_item
@@ -207,25 +204,14 @@ def all_checked_out():
         .limit(list_limit())
         .all()
     )
-    now = utcnow()
-    # `overdue` and `dueSoon` both compare the household-local calendar date,
-    # the rule the alert digest and the HA summary use (report_dates.is_past_due):
-    # an item due today is due soon, not overdue.
-    today = to_local(now).date()
-    due_soon_end = today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
+    today = to_local(utcnow()).date()
     out = []
     for i in items:
         data = item_summary(i)
         data["checkedOutTo"] = i.checked_out_to
         data["checkedOutAt"] = iso(i.checked_out_at)
         data["checkoutDue"] = iso(i.checkout_due)
-        overdue = is_past_due(i.checkout_due, today)
-        data["overdue"] = overdue
-        # `not overdue` keeps a row's two flags disjoint: an overdue item is
-        # never also "due soon".
-        data["dueSoon"] = bool(
-            i.checkout_due and not overdue
-            and today <= i.checkout_due.date() <= due_soon_end)
+        data |= checkout_flags(i.checkout_due, today)
         # The app's list keeps a snoozed checkout (the UI dims it); only the
         # digest and the HA summary go quiet on it. The checkout's own snooze.
         data["snoozedUntil"] = iso(i.checkout_snoozed_until)

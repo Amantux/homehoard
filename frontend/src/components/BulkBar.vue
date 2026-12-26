@@ -7,6 +7,7 @@ import { binLabel, locationOptions } from '../locationTree'
 
 const props = defineProps({
   count: { type: Number, required: true },
+  hidden: { type: Number, default: 0 }, // how many of them are in the vault (it is open then)
   busy: Boolean,
   busyLabel: { type: String, default: '' },
   bins: { type: Array, default: () => [] },
@@ -14,9 +15,9 @@ const props = defineProps({
   labels: { type: Array, default: () => [] },
 })
 const places = computed(() => locationOptions(props.locations))
-const emit = defineEmits(['clear', 'move', 'label', 'archive', 'insure', 'hide', 'delete'])
+const emit = defineEmits(['clear', 'move', 'label', 'archive', 'insure', 'hide', 'unhide', 'delete'])
 
-const ARCHIVE_HELP = 'Archived items show only if you turn on Archived.'
+const ARCHIVE_HELP = 'Archived items show only if you turn on Include archived.'
 const menu = ref(false)
 const root = ref(null)
 const toggleBtn = ref(null)
@@ -85,7 +86,9 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
           <span>Archive</span><small>{{ ARCHIVE_HELP }}</small></button>
         <button @click="choose('insure')">
           <span>Mark as insured</span><small>The reports count them as insured.</small></button>
-        <button @click="choose('hide')">
+        <button v-if="hidden" @click="choose('unhide')">
+          <span>Remove from the vault</span><small>The items show again when the vault is locked.</small></button>
+        <button v-if="hidden < count" @click="choose('hide')">
           <span>Hide in vault</span><small>Hidden items show only when you unlock the vault.</small></button>
         <button class="del" @click="choose('delete')">
           <span>Delete</span></button>
@@ -132,9 +135,4 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
 /* A message (with its Undo) stands above the bar, not on top of its buttons.
    Over a sheet, the place that style.css gives it is the right one. */
 body:has(.bulk-bar):not(:has(.modal-backdrop)) .toast-wrap { bottom: calc(84px + env(safe-area-inset-bottom)); }
-/* On a phone the bar takes the whole width, so the chat button gives way while
-   items are selected. An open chat keeps its button: that is how it closes. */
-@media (max-width: 720px) {
-  body:has(.bulk-bar) .fab:not(.open) { display: none; }
-}
 </style>

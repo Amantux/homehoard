@@ -1151,13 +1151,13 @@ def unhide_items(phrase: str = "") -> str:
     The unlock applies to the API key of this call. Callers without a key share one unlock. The items stay in the vault, and lock_items hides them again.
     """
     if not phrase.strip():
-        return ("What is the passphrase? The items stay hidden until you give "
+        return ("What is the passphrase? The vault stays locked until you give "
                 "it.")
     try:
         state = _post("/vault/unlock", {"phrase": phrase})
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 403:
-            return "The passphrase is not correct. The items stay hidden."
+            return "The passphrase is not correct. The vault stays locked."
         if exc.response.status_code == 409:
             return f"The vault cannot be unlocked. {_NO_PASSPHRASE} Then unlock the vault."
         if exc.response.status_code == 429:
@@ -1172,8 +1172,8 @@ def lock_items() -> str:
     """Lock the vault: all vault items are hidden again. The opposite of unhide_items. Needs no passphrase.
     Use when the user is done with the hidden items. To put one more item into the vault, use hide_item.
     """
-    state = _post("/vault/lock", {})
-    return f"Locked. {state.get('hiddenCount', 0)} item(s) hidden again."
+    _post("/vault/lock", {})
+    return "The vault is locked. Hidden items do not show."
 
 
 @_tool

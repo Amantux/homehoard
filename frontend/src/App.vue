@@ -8,6 +8,7 @@ import Toasts from './components/Toasts.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { prefetchZxing } from './components/zxingPrefetch'
 import ChatAssistant from './components/ChatAssistant.vue'
+import VaultBanner from './components/VaultBanner.vue'
 
 // Modals are only mounted on demand, so they load on demand too and stay out
 // of the main chunk. prefetchZxing comes from its own module for the same
@@ -26,6 +27,7 @@ const showCreate = ref(false)
 const showScanner = ref(false)
 const showSearch = ref(false)
 const searchText = ref('') // typed in the header before the sheet has the keyboard
+const chat = ref(null)
 const showUserMenu = ref(false)
 const showReport = ref(false)
 const showChangePassword = ref(false)
@@ -141,8 +143,9 @@ const nav = [
         <router-link to="/database" class="nav-link"><span class="ico">🗄️</span> Database</router-link>
         <router-link to="/household" class="nav-link"><span class="ico">👥</span> Household</router-link>
         <router-link to="/reports" class="nav-link"><span class="ico">📄</span> Reports</router-link>
-        <!-- The topbar bug button is hidden on the narrowest phones; keep it reachable here. -->
+        <!-- These two leave the top bar on phones; keep them reachable here. -->
         <a href="#" class="nav-link only-narrow" @click.prevent="menuOpen = false; showReport = true"><span class="ico">🐞</span> Report a bug</a>
+        <a href="#" class="nav-link only-narrowest" @click.prevent="ui.toggleTheme()"><span class="ico">🌓</span> Change theme</a>
         <div class="spacer"></div>
         <div class="nav-link" style="cursor:default">
           <span class="ico">👤</span>
@@ -165,9 +168,13 @@ const nav = [
           <div class="grow"></div>
           <button class="create-btn" aria-label="Create" @click="showCreate = true"><span aria-hidden="true">＋</span><span class="create-label"> Create</span></button>
           <button aria-label="Scan QR" class="secondary icon-btn" title="Scan QR" @pointerenter="prefetchZxing" @focus="prefetchZxing" @click="showScanner = true">📷</button>
+          <!-- On a phone the assistant opens from here: a round button over the page
+               always covers something. -->
+          <button class="secondary icon-btn only-mobile" title="Open assistant" aria-label="Open assistant"
+                  @click="chat.toggle()">💬</button>
           <button class="secondary icon-btn topbar-bug" title="Report a bug" aria-label="Report a bug"
                   @click="showReport = true">🐞</button>
-          <button aria-label="Change theme" class="secondary icon-btn" title="Change theme" @click="ui.toggleTheme()">🌓</button>
+          <button aria-label="Change theme" class="secondary icon-btn topbar-theme" title="Change theme" @click="ui.toggleTheme()">🌓</button>
           <div v-if="!auth.authDisabled" ref="userMenuWrap" class="dropdown"
                @keydown.esc="closeUserMenu(true)">
             <button ref="userMenuToggle" aria-label="Account menu" class="secondary icon-btn"
@@ -190,6 +197,7 @@ const nav = [
             Your session ended.
             <router-link :to="{ path: '/login', query: { redirect: route.fullPath } }">Sign in again</router-link>
           </div>
+          <VaultBanner />
           <router-view :key="$route.path" />
         </main>
       </div>
@@ -204,7 +212,7 @@ const nav = [
     <!-- The menu item that opened it is gone by now, so hand focus back to the toggle. -->
     <ChangePasswordModal v-if="showChangePassword"
                          @close="showChangePassword = false; userMenuToggle?.focus()" />
-    <ChatAssistant />
+    <ChatAssistant ref="chat" />
     <Toasts />
     <ConfirmDialog />
   </template>
@@ -216,6 +224,7 @@ const nav = [
     </div>
     <main><router-view /></main>
     <Toasts />
+    <ConfirmDialog />
   </template>
 </template>
 
