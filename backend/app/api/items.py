@@ -15,8 +15,8 @@ from ._scoping import get_owned_or_404
 from ._validation import json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
-from ..services.holdings import ensure_holding, resync_item, primary_holding
-from .lookup import location_path_str
+from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
+from .lookup import item_where, location_path_str
 from ..services import money, thumbnails
 from ..services import vault
 
@@ -182,7 +182,16 @@ def _cascade_child_locations(parent, seen):
             _cascade_child_locations(child, seen)
 
 
+def _refuse_hide_without_passphrase(data: dict, gid) -> None:
+    """409 before anything is written, with what to do about it (see vault.can_hide)."""
+    if data.get("hidden") and not vault.can_hide(vault.group_for(gid)):
+        abort(409, description=vault.NO_PASSPHRASE)
+
+
 def _apply(item: Item, data: dict):
+    # Only the step INTO the vault: an item that is already hidden stays editable.
+    if not item.hidden:
+        _refuse_hide_without_passphrase(data, item.group_id)
     _validate_money(data)
     _validate_quantity(data)  # normalises in place; _sync sees the clean value
     # Remember where the item was, so a synced move can pull its children along.
@@ -578,6 +587,7 @@ def undo_merge():
             rows.append(row)
         collected[key] = rows
 
+    _refuse_hide_without_passphrase(src, keep.group_id)  # before the row exists
     item = Item(name=src.get("name", ""), group_id=keep.group_id)
     _allocate_asset_id(item, keep.group_id)    # adds + flushes inside a savepoint
     # The snapshot is in the exact shape _apply accepts, so restore IS apply.
@@ -665,7 +675,18 @@ def restock_restocked(item_id):
                                "3 decimal places")
 
     ensure_holding(item)
-    holding = item.holdings[0]
+    previous = _add_purchase(item, item.holdings[0], bought)
+    db.session.commit()
+
+    return jsonify({**restock_state(item), "bought": num(bought),
+                    "previousOnHand": num(previous)})
+
+
+def _add_purchase(item, holding, bought):
+    """Add what was bought to one placement; returns what it held before. The caller
+    holds the item's lock and commits."""
+    from ..utils_validation import to_quantity
+
     previous = holding.quantity
     total = to_quantity(previous + bought)
     if total is None:
@@ -676,10 +697,43 @@ def restock_restocked(item_id):
     # Bought: the snooze ends with the purchase, in the same commit — a stale
     # snooze must never mask the NEXT low-stock round.
     item.snoozed_until = None
-    db.session.commit()
+    return previous
 
-    return jsonify({**restock_state(item), "bought": num(bought),
-                    "previousOnHand": num(previous)})
+
+@bp.post("/items/<item_id>/purchase")
+@login_required
+def purchase_item(item_id):
+    """Record "I bought N" for ANY item, on the restock list or not: N is added to the
+    place where the item is kept. Body: {"quantity": N, "holdingId"?: a placement}.
+
+    An item kept in several places needs holdingId. Without it this is a 409 that
+    changes nothing and lists the ``places``, so the caller can ask which one."""
+    from ..utils_validation import to_quantity
+
+    lock_item(_get(item_id))
+    item = _get(item_id)  # as the last writer left it
+    data = json_body()
+    bought = to_quantity(data.get("quantity"))
+    if bought is None or bought <= 0:
+        abort(422, description="quantity must be a positive number with at most "
+                               "3 decimal places")
+    ensure_holding(item)
+    if data.get("holdingId"):
+        holding = next((h for h in item.holdings if h.id == data["holdingId"]), None)
+        if holding is None:
+            abort(404)
+    elif len(item.holdings) > 1:
+        places = [{"holdingId": h.id, "where": item_where(h), "quantity": num(h.quantity)}
+                  for h in sorted(item.holdings, key=lambda h: (-(h.quantity or 0), h.id))]
+        db.session.rollback()
+        return jsonify({"error": "This item is stocked in several places. Select one.",
+                        "places": places}), 409
+    else:
+        holding = item.holdings[0]
+    _add_purchase(item, holding, bought)
+    db.session.commit()
+    return jsonify({"id": item.id, "name": item.name, "bought": num(bought),
+                    "quantity": num(item.quantity), "where": item_where(holding)})
 
 
 @bp.get("/restock")
@@ -730,6 +784,9 @@ def create_item():
     _validate_money(data)
     _validate_quantity(data)
     gid = current_group().id
+    # Here as well as in _apply: on SQLite the asset-id savepoint below commits the new
+    # row when it is released, so a refusal after it would leave the item behind.
+    _refuse_hide_without_passphrase(data, gid)
     bin_id = _require_owned(Bin, data.get("binId"), gid)
     location_id = _require_owned(Location, data.get("locationId"), gid)
     if bin_id:

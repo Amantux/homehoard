@@ -4,16 +4,17 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
-let status, me, preview, confirmReply
+let items, status, me, preview, confirmReply
 
 vi.mock('../api', () => ({
   api: {
     get: vi.fn(async (url) => {
-      if (url.startsWith('/items?')) return { items: [], total: 0 }
+      if (url.startsWith('/items?')) return { items, total: items.length }
       if (url === '/vault/status') return status
       if (url === '/me') return me
       return []
     }),
+    patch: vi.fn(async () => ({})),
     post: vi.fn(async (url, body) => {
       if (url === '/vault/reset') {
         if (!body.confirm) return preview
@@ -34,6 +35,7 @@ describe('the Items page vault controls', () => {
   beforeEach(() => {
     localStorage.clear()
     vi.clearAllMocks()
+    items = []
     status = { configured: true, locked: true, hiddenCount: 2 }
     me = { isOwner: true }
     preview = { willDestroy: 2, confirmed: false, warning: 'This permanently deletes things.' }
@@ -156,6 +158,56 @@ describe('the Items page vault controls', () => {
     await button('Set vault passphrase').trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
-    expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([['success', 'Vault passphrase set.']])
+    expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([
+      ['success', 'Vault passphrase set. To see 1 hidden item, select 🔒 1 hidden.']])
+  })
+
+  it('tells an owner how to get back items hidden with no passphrase', async () => {
+    status = { configured: false, locked: true, hiddenCount: 2 }
+    await mountItems()
+    expect(wrapper.get('[role=status]').text()).toMatch(/2 hidden items cannot be shown.*Set vault passphrase/s)
+    wrapper.unmount()
+    status = { configured: true, locked: true, hiddenCount: 2 }
+    await mountItems()
+    expect(wrapper.find('[role=status]').exists()).toBe(false)
+  })
+
+  async function hideOne() {
+    items = [{ id: 'i1', name: 'Laptop', labels: [] }]
+    const ui = await mountItems()
+    await wrapper.get('input[aria-label="Select Laptop"]').setValue(true)
+    await button('Hide').trigger('click')
+    await flushPromises()
+    ui.resolveConfirm(true)
+    await flushPromises()
+    return ui
+  }
+
+  it('sets a first passphrase as a step of hiding', async () => {
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    vi.stubGlobal('prompt', () => 'open sesame')
+    await hideOne()
+    expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+  })
+
+  it('hides nothing if the passphrase step is cancelled, or if a member cannot set one', async () => {
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    vi.stubGlobal('prompt', () => null)
+    await hideOne()
+    expect(api.patch).not.toHaveBeenCalled()
+    wrapper.unmount()
+    me = { isOwner: false }
+    const ui = await hideOne()
+    expect(api.patch).not.toHaveBeenCalled()
+    expect(ui.toasts.at(-1).message).toContain('Ask a household owner')
+  })
+
+  it('asks for no passphrase when there is one', async () => {
+    const prompt = vi.fn()
+    vi.stubGlobal('prompt', prompt)
+    await hideOne()
+    expect(prompt).not.toHaveBeenCalled()
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
   })
 })

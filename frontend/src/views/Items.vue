@@ -205,6 +205,16 @@ async function hideSelected() {
   const n = selectedItems.value.length
   if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault?`, body: 'Hidden items do not show in any list, search or total until you unlock the vault with the passphrase. This does not delete them.' }))
     return
+  // The server hides nothing without a passphrase, as nothing could show it again: an
+  // owner sets one here, as a step of the same action.
+  if (!vault.value.configured) await loadVault()
+  if (!vault.value.configured) {
+    if (!isOwner.value) {
+      ui.error('Nothing was hidden, because there is no vault passphrase. Ask a household owner to set one on the Items page.')
+      return
+    }
+    if (!await setVaultPassphrase()) return
+  }
   await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }))
   await loadVault()
 }
@@ -233,10 +243,10 @@ async function setVaultPassphrase() {
   const phrase = prompt(changing
     ? 'Enter the new vault passphrase:'
     : 'If you forget this passphrase, you cannot get the hidden items back. Enter a vault passphrase:')
-  if (!phrase) return
+  if (!phrase) return false
   if (prompt('Enter the passphrase again:') !== phrase) {
     ui.error('The two passphrases are not the same. Nothing changed.')
-    return
+    return false
   }
   const body = { phrase }
   if (changing) {
@@ -246,13 +256,17 @@ async function setVaultPassphrase() {
   try {
     await api.post('/vault/passphrase', body)
     await loadVault(); await load()
-    ui.toast(changing ? 'Vault passphrase changed. The vault is now locked for everyone, you included.' : 'Vault passphrase set.')
+    const n = vault.value.hiddenCount
+    ui.toast(changing ? 'Vault passphrase changed. The vault is now locked for everyone, you included.'
+      : n ? `Vault passphrase set. To see ${hiddenItems(n)}, select 🔒 ${n} hidden.` : 'Vault passphrase set.')
+    return true
   } catch (e) {
     // Both are 403 (a 401 would read as "signed out"); the server body tells
     // a wrong current passphrase apart from a non-owner.
     ui.error(e.status === 403 && /passphrase/.test(e.message || '') ? 'The current passphrase is not correct.'
       : e.status === 403 ? 'Only a household owner can set the vault passphrase.'
       : (e.message || 'Cannot set the passphrase.'))
+    return false
   }
 }
 
@@ -384,6 +398,12 @@ watch(expiring, (on) => {
     <span v-if="expiring" class="chip" title="The list shows only items that expired or that expire within 30 days">Expired or expiring</span>
     <span v-if="missing" class="chip" :title="`The list shows only items without this information`">{{ missingLabel }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
+  </div>
+
+  <!-- Items hidden before a passphrase was necessary: setting one is the way back. -->
+  <div v-if="!vault.configured && vault.hiddenCount" class="card" role="status" style="margin-bottom:12px">
+    {{ hiddenItems(vault.hiddenCount) }} cannot be shown, because there is no vault passphrase.
+    {{ isOwner ? 'Select 🔑 Set vault passphrase, then unlock the vault.' : 'Ask a household owner to set one on the Items page.' }}
   </div>
 
   <!-- Bulk action bar: appears when one or more items are selected -->
