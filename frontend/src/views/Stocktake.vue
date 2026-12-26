@@ -300,7 +300,7 @@ async function countOther(kind, id) {
         <p class="muted" style="margin-top:0">{{ data.counted }} counted in total.</p>
         <ul class="changes">
           <li v-for="c in changes" :key="c.lineId">
-            <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link>
+            <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link> <span v-if="c.hidden" class="badge">🔒 Hidden</span>
               <span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span></span>
             <span class="num">{{ c.from }} → <strong>{{ c.to }}</strong></span>
           </li>
@@ -311,7 +311,7 @@ async function countOther(kind, id) {
         <p class="muted" style="margin-top:0">These items were hidden from the person who applied this count, so their quantities did not change. Unlock the vault, then count again.</p>
         <ul class="changes">
           <li v-for="c in data.skipped" :key="c.lineId">
-            <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link></span>
+            <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link> <span v-if="c.hidden" class="badge">🔒 Hidden</span></span>
             <span class="num">counted {{ c.to }}</span>
           </li>
         </ul>
@@ -331,7 +331,7 @@ async function countOther(kind, id) {
         <p class="muted" style="margin-top:0">First select what to do with each item. Then you can apply the count.</p>
         <ul class="changes">
           <li v-for="c in conflicts" :key="c.lineId">
-            <span class="fill"><strong>{{ c.name }}</strong><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span>
+            <span class="fill"><strong>{{ c.name }}</strong> <span v-if="c.hidden" class="badge">🔒 Hidden</span><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span>
               <span class="muted txt-sm" style="display:block">{{ c.message }} You counted {{ c.to }}.</span></span>
             <span class="row settle">
               <button v-if="c.reason === 'changed'" class="secondary" :disabled="working"
@@ -348,7 +348,7 @@ async function countOther(kind, id) {
         <p v-if="!changes.length" class="muted m-0">{{ done.length ? 'Your count matches the records.' : 'You have not counted any items yet.' }}</p>
         <ul class="changes">
           <li v-for="c in changes" :key="c.lineId">
-            <span class="fill"><strong>{{ c.name }}</strong><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span></span>
+            <span class="fill"><strong>{{ c.name }}</strong> <span v-if="c.hidden" class="badge">🔒 Hidden</span><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span></span>
             <span class="badge" :class="c.to ? 'warn' : 'danger'">{{ c.to ? difference(c) : 'Missing' }}</span>
             <span class="num">{{ c.from }} → <strong>{{ c.to }}</strong></span>
           </li>
@@ -360,7 +360,7 @@ async function countOther(kind, id) {
         <p class="m-0">{{ matching }} counted as expected.</p>
         <details v-if="left.length">
           <summary>{{ nOf(left.length, 'item') }} not counted. HomeHoard does not treat {{ left.length === 1 ? 'it' : 'them' }} as missing.</summary>
-          <ul class="names"><li v-for="r in left" :key="r.holdingId">{{ r.name }}<span v-if="r.bin" class="muted"> · 🗃️ {{ r.bin }}</span></li></ul>
+          <ul class="names"><li v-for="r in left" :key="r.holdingId">{{ r.name }} <span v-if="r.hidden" class="badge">🔒 Hidden</span><span v-if="r.bin" class="muted"> · 🗃️ {{ r.bin }}</span></li></ul>
         </details>
         <p v-if="lent.length" class="m-0">{{ nOf(lent.length, 'item') }} lent out.</p>
       </div>

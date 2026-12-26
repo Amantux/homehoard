@@ -57,7 +57,7 @@ class ReportSpec:
     description: str
     build: Callable[..., dict]
     columns: tuple
-    # payload -> table rows: dicts with the column keys and ``itemId`` (the link).
+    # payload -> table rows: dicts with the column keys, ``itemId`` (the link) and ``hidden``.
     rows: Callable[[dict], list] = field(default=lambda payload: _item_rows(payload))
     filterable: bool = False
 
@@ -187,6 +187,7 @@ def _row(i, group, now, scope=_EVERYTHING):
     r = {
         "id": i.id,
         "name": i.name,
+        "hidden": bool(i.hidden),  # true only for a session with the vault open
         "location": location.name if location else "",
         "labels": [lbl.name for lbl in i.labels],
         "serialNumber": i.serial_number or "",
@@ -291,6 +292,7 @@ def _attention_rows(items, group, now):
         rows.append({
             "id": i.id,
             "name": i.name,
+            "hidden": bool(i.hidden),
             "severity": top["severity"],
             "reasons": [r["reason"] for r in reasons],
             "gap": top["gap"],
@@ -342,6 +344,7 @@ def _expiring_section(items, today):
             if bucket is None:
                 continue
             entries.append({"id": i.id, "name": i.name, "kind": kind,
+                            "hidden": bool(i.hidden),
                             "due": due.date().isoformat(), "bucket": bucket})
     entries.sort(key=lambda e: e["due"])
     counts = {"expired": 0, "thisWeek": 0, "thisMonth": 0}
@@ -370,6 +373,7 @@ def inventory_payload(db, group_id, scope=_EVERYTHING) -> dict:
         {
             "id": r["id"],
             "name": r["name"],
+            "hidden": r["hidden"],
             "severity": r["severity"],
             "reasons": r["reasons"],
             "gap": r["gap"],
@@ -552,7 +556,8 @@ def _digest_rows(payload) -> list:
     """The digest's sections as one table, most urgent state first. The states are
     the words the dashboard uses for the same rows."""
     def row(state, item_id, name, what, day=""):
-        return {"itemId": item_id, "state": state, "name": name, "what": what, "date": day}
+        # The digest never names a hidden item (alerts.py), so no row is one.
+        return {"itemId": item_id, "hidden": False, "state": state, "name": name, "what": what, "date": day}
 
     def lent(r):
         return f"Lent out to {r['to']}" if r["to"] else "Lent out"
@@ -580,14 +585,14 @@ def _digest_rows(payload) -> list:
 
 def _completeness_rows(payload) -> list:
     labels = dict(_COMPLETENESS_FIELDS)
-    return [{"itemId": r["id"], "name": r["name"], "location": r["location"],
+    return [{"itemId": r["id"], "name": r["name"], "hidden": r["hidden"], "location": r["location"],
              "missing": [labels[k] for k in r["missingFields"]]}
             for r in payload["items"]]
 
 
 def _warranty_rows(payload) -> list:
     states = {"expired": "Expired", "expiring": "Expiring soon"}
-    return [{"itemId": r["id"], "name": r["name"], "state": states[r["warrantyStatus"]],
+    return [{"itemId": r["id"], "name": r["name"], "hidden": r["hidden"], "state": states[r["warrantyStatus"]],
              "warrantyEnds": r["reason"]["params"]["expires"], "location": r["location"],
              "serialNumber": r["serialNumber"], "lineValue": r["lineValue"]}
             for r in payload["items"]]

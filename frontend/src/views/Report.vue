@@ -279,6 +279,7 @@ async function downloadCsv() {
       </div>
     </div>
 
+    <!-- "Hidden" marks do not print: a report on paper goes to other people. -->
     <!-- Attention: what needs the household's eye right now, most urgent first -->
     <div class="card">
       <h2>Needs attention</h2>
@@ -287,6 +288,7 @@ async function downloadCsv() {
         <li v-for="r in attention" :key="r.id" class="row attention-row">
           <span class="chip" :class="sevClass(r.severity)">{{ severityLabel(r.severity) }}</span>
           <router-link :to="'/items/' + r.id">{{ r.name }}</router-link>
+          <span v-if="r.hidden" class="badge no-print">🔒 Hidden</span>
           <span class="muted">{{ r.gap }}</span>
         </li>
         <li v-if="incompleteCount" class="row attention-row">
@@ -310,7 +312,7 @@ async function downloadCsv() {
           <thead><tr><th>Item</th><th>Kind</th><th>Date</th><th>State</th></tr></thead>
           <tbody>
             <tr v-for="e in report.expiring?.items || []" :key="`${e.kind}-${e.id}-${e.due}`">
-              <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link></td>
+              <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link> <span v-if="e.hidden" class="badge no-print">🔒 Hidden</span></td>
               <td data-label="Kind">{{ KIND_LABEL[e.kind] || e.kind }}</td>
               <td data-label="Date">{{ shortDate(e.due) }}</td>
               <td data-label="State">{{ dueLabel(e) }}</td>
@@ -361,7 +363,7 @@ async function downloadCsv() {
           <tbody>
             <tr v-for="it in report.items" :key="it.id">
               <td>
-                <strong>{{ it.name }}</strong>
+                <strong>{{ it.name }}</strong> <span v-if="it.hidden" class="badge no-print">🔒 Hidden</span>
                 <RowReason :reason="it.reason" :row="it" />
               </td>
               <td data-label="Location" class="txt">{{ it.location || '—' }}</td>
@@ -385,7 +387,7 @@ async function downloadCsv() {
         <figure v-for="it in photoItems" :key="it.id">
           <img :src="apiUrl('/documents/' + it.imageId)" alt="" loading="lazy"
             @error="$event.target.style.display='none'" />
-          <figcaption>{{ it.name }} · {{ money(it.lineValue) }}</figcaption>
+          <figcaption>{{ it.name }} <span v-if="it.hidden" class="badge no-print">🔒 Hidden</span> · {{ money(it.lineValue) }}</figcaption>
         </figure>
       </div>
     </div>
@@ -409,6 +411,7 @@ async function downloadCsv() {
             <td>
               <router-link v-if="row.itemId" :to="'/items/' + row.itemId"><strong>{{ row[nameKey] }}</strong></router-link>
               <strong v-else>{{ row[nameKey] }}</strong>
+              <span v-if="row.hidden" class="badge no-print">🔒 Hidden</span>
             </td>
             <td v-for="c in otherColumns" :key="c.key" :data-label="c.label" :class="{ num: c.kind === 'money', txt: c.kind === 'text' || c.kind === 'list' }">{{ cell(row[c.key], c.kind) }}</td>
           </tr>

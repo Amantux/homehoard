@@ -173,6 +173,7 @@ onMounted(resolve)
           {{ item.bin?.name || item.location?.name || 'Unassigned' }}
           <span v-if="item.checkedOut" class="badge danger" style="margin-left:6px">📤 Checked out{{ item.checkedOutTo ? ' to ' + item.checkedOutTo : '' }}</span>
           <span v-else class="badge ok" style="margin-left:6px">✅ Here</span>
+          <span v-if="item.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
         </p>
 
         <div class="row" style="gap:8px">
@@ -197,6 +198,7 @@ onMounted(resolve)
         <ul v-if="(container.items || []).length" style="margin:0 0 12px;padding-left:18px;max-height:220px;overflow:auto">
           <li v-for="i in container.items" :key="i.id">
             {{ i.name }}<span v-if="i.checkedOut" class="badge danger" style="margin-left:6px">out</span>
+            <span v-if="i.hidden" class="badge">🔒 Hidden</span>
           </li>
         </ul>
         <p v-else class="muted">There are no items here.</p>

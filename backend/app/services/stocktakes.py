@@ -152,6 +152,7 @@ def _change_out(line):
     from ..schemas.serializers import num
     bin_ = line.holding.bin if line.holding else None
     return {"lineId": line.id, "itemId": line.item_id, "name": line.item.name,
+            "hidden": bool(line.item.hidden),
             "bin": bin_.name if bin_ else None, "from": num(line.recorded_quantity),
             "to": num(line.counted_quantity)}
 

@@ -4184,3 +4184,51 @@ def test_a_hidden_item_is_marked_for_the_session_that_can_see_it(auth_client, ap
                                                          "Plain Hammer": False}, path
     out = auth_client.patch(f"/api/v1/items/{secret['id']}", json={"hidden": False}).get_json()
     assert out["hidden"] is False
+
+
+def test_jobs_reports_reviews_and_the_trash_mark_a_hidden_item_too(auth_client, app, gid):
+    crate = auth_client.post("/api/v1/bins", json={"name": "Crate"}).get_json()["id"]
+    facts = {"binId": crate, "quantity": 5, "warrantyExpires": "2020-01-01"}
+    secret = _secret(auth_client, app, **facts)
+    plain = _item(auth_client, "Plain Hammer", **facts)
+    with app.app_context():
+        db.session.add_all([AiSuggestion(group_id=gid, kind="categorize", status="pending",
+                                         label="Tools", payload="{}", item_id=i["id"])
+                            for i in (secret, plain)])
+        db.session.add(AiSuggestion(group_id=gid, kind="cluster", status="pending", label="Kit",
+                                    payload=json.dumps({"itemIds": [secret["id"], plain["id"]]})))
+        db.session.commit()
+    _unlock(auth_client)
+
+    def get(path):
+        return auth_client.get(f"/api/v1/{path}").get_json()
+
+    for i in (secret, plain):
+        r = auth_client.post(f"/api/v1/items/{i['id']}/maintenance",
+                             json={"name": "Clean", "scheduledDate": "2027-01-01"})
+        assert r.status_code == 201
+    marks = {"Secret Telescope": True, "Plain Hammer": False}
+
+    def check(where, rows, name="name"):
+        assert {r[name]: r["hidden"] for r in rows} == marks, where
+
+    check("maintenance", get("maintenance")["entries"], "itemName")
+    inventory = get("reports/inventory")
+    check("inventory", inventory["items"])
+    check("needs attention", inventory["summary"]["attention"])
+    check("due dates", inventory["expiring"]["items"])
+    for report in ("completeness", "stale"):
+        check(report, get(f"reports/{report}")["rows"])
+    check("labels", [s["item"] for s in get("suggestions?kind=categorize")["items"]])
+    check("grouping", get("suggestions?kind=cluster")["items"][0]["members"])
+
+    count = f"stocktakes/{auth_client.post('/api/v1/stocktakes', json={'binId': crate}).get_json()['id']}"
+    for row in get(count)["rows"]:
+        r = auth_client.post(f"/api/v1/{count}/lines", json={
+            "holdingId": row["holdingId"], "recorded": 5, "outcome": "quantity", "quantity": 3})
+        assert r.status_code < 300, r.get_data(as_text=True)
+    check("changes of a count", get(count)["changes"])
+
+    for i in (secret, plain):
+        auth_client.delete(f"/api/v1/items/{i['id']}")
+    check("trash", get("trash")["items"])

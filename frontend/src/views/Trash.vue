@@ -91,7 +91,7 @@ async function emptyTrash() {
       <li v-for="e in rows" :key="e.id">
         <span class="ico" aria-hidden="true">{{ KINDS[e.kind].icon }}</span>
         <div class="what">
-          <strong>{{ e.name || 'No name' }}</strong>
+          <strong>{{ e.name || 'No name' }} <span v-if="e.hidden" class="badge">🔒 Hidden</span></strong>
           <span class="muted txt-sm">{{ KINDS[e.kind].label }} · {{ when(e) }} · {{ left(e) }}</span>
         </div>
         <div class="acts">

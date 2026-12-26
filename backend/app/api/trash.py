@@ -41,7 +41,8 @@ def _entry_or_404(trash_id) -> TrashEntry:
 
 
 def _out(e):
-    return {"id": e.id, "kind": e.kind, "name": e.name, "deletedAt": iso(e.deleted_at),
+    return {"id": e.id, "kind": e.kind, "name": e.name,
+            "hidden": bool(e.hidden), "deletedAt": iso(e.deleted_at),
             "expiresAt": iso(e.deleted_at + timedelta(days=trash.RETENTION_DAYS)),
             "deletedBy": e.deleted_by.name if e.deleted_by else None}
 
