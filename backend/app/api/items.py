@@ -16,6 +16,7 @@ from ._validation import json_body
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
+from ..services.snooze import not_snoozed_clause, snooze_boundary, snoozed_clause
 from .lookup import location_path_str
 from ..services import money
 from ..services import vault
@@ -230,6 +231,7 @@ def _apply(item: Item, data: dict):
         "purchaseDate": "purchase_date",
         "soldDate": "sold_date",
         "warrantyExpires": "warranty_expires",
+        "resurfaceDate": "resurface_date",
     }.items():
         if key in data:
             setattr(item, attr, _parse_dt(data[key]))
@@ -328,6 +330,18 @@ def list_items():
 
     if args.get("includeArchived", "false").lower() != "true":
         q = q.filter(Item.archived.is_(False))
+
+    # Snooze: an item whose resurface date is still ahead (household-local day)
+    # is out of the default list; ?snoozed=true lists exactly those. The
+    # boundary is computed per request — when the local day reaches the date
+    # the item simply matches the normal queries again (no job, no stored
+    # flag). NULL resurface_date is never snoozed, so the default exclusion is
+    # NULL-safe (services/snooze.py).
+    boundary = snooze_boundary(current_group().id)
+    if args.get("snoozed", "false").lower() == "true":
+        q = q.filter(snoozed_clause(boundary))
+    else:
+        q = q.filter(not_snoozed_clause(boundary))
 
     # Data-completeness: ?missing=<gap> narrows the list to the items lacking
     # that key fact — the read-side counterpart of the report's per-field missing

@@ -441,6 +441,10 @@ def _param_values(w):
         "location": [w.loc, w.attic],
         "onlyHidden": ["true"],
         "includeArchived": ["true"],
+        # Opens the snoozed-only branch of /items. It filters on resurface_date
+        # alone — the vault clause applies either way, so no value here can
+        # reach a hidden row; sent to prove the branch itself doesn't leak one.
+        "snoozed": ["true"],
         "orderBy": ["assetId", "purchasePrice"],
         "status": ["accepted", "scheduled"],
         "kind": ["cluster", "item"],

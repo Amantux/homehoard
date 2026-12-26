@@ -4,6 +4,9 @@ export const TOKEN = 'homehoard_token'
 export const ITEM_VIEW = 'homehoard_itemview'
 export const THEME = 'homehoard_theme'
 export const LABEL_LAYOUT = 'homehoard_labellayout'
+// Ids of items whose resurfacing this browser has already announced (see
+// snooze.js); re-armed by removing the id when the item is snoozed again.
+export const RESURFACED_ANNOUNCED = 'homehoard_resurfaced_announced'
 
 const LEGACY = {
   easyinv_token: TOKEN,

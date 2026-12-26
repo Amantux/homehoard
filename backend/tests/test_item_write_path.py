@@ -155,3 +155,44 @@ def test_unsynced_parent_leaves_children_put(auth_client):
     _put(auth_client, parent["id"], locationId=b["id"])
 
     assert _where(auth_client, child["id"]) == a["id"], "child moved without the flag"
+
+
+# ---- resurfaceDate (snooze) rides the same single writer ----
+
+# A date-only input stores naive midnight (the purchase_date convention) and
+# iso() renders it as UTC — that is the wire form these tests pin.
+_SNOOZED = "2027-03-01T00:00:00+00:00"
+_MOVED = "2027-06-15T00:00:00+00:00"
+_PAST = "2000-01-01T00:00:00+00:00"
+
+
+def test_create_stores_resurface_date(auth_client):
+    # A PAST resurface date: never snoozed whatever the clock reads, so the
+    # default-list assertion below stays the serializer check it always was
+    # (a future date would now ride the ?snoozed=true view instead).
+    it = _made(auth_client, name="Tent", resurfaceDate="2000-01-01")
+
+    # The detail (item_out) carries it…
+    assert _get(auth_client, it["id"])["resurfaceDate"] == _PAST
+    # …and so do the list rows (item_summary), not just the detail.
+    rows = auth_client.get("/api/v1/items").get_json()["items"]
+    row = next(i for i in rows if i["id"] == it["id"])
+    assert row["resurfaceDate"] == _PAST
+
+
+def test_update_changes_then_clears_resurface_date(auth_client):
+    it = _made(auth_client, name="Tent", resurfaceDate="2027-03-01")
+
+    _put(auth_client, it["id"], resurfaceDate="2027-06-15")
+    assert _get(auth_client, it["id"])["resurfaceDate"] == _MOVED
+
+    # An explicit null is the unsnooze: _parse_dt turns it into None.
+    _put(auth_client, it["id"], resurfaceDate=None)
+    assert _get(auth_client, it["id"])["resurfaceDate"] is None
+
+
+def test_absent_resurface_date_leaves_the_value(auth_client):
+    it = _made(auth_client, name="Tent", resurfaceDate="2027-03-01")
+
+    _put(auth_client, it["id"], name="Tent 2")   # no resurfaceDate key at all
+    assert _get(auth_client, it["id"])["resurfaceDate"] == _SNOOZED

@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, shortDate, loadCurrency } from '../format'
+import { rearmResurface } from '../snooze'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import QrPanel from '../components/QrPanel.vue'
@@ -75,23 +76,32 @@ const { loading, error, reload } = useLoader(async () => {
 
 async function save() {
   const i = item.value
+  const body = {
+    name: i.name, description: i.description, notes: i.notes,
+    quantity: Number(i.quantity) || 1, insured: i.insured, archived: i.archived,
+    serialNumber: i.serialNumber, modelNumber: i.modelNumber, manufacturer: i.manufacturer,
+    barcode: i.barcode || '',
+    purchaseFrom: i.purchaseFrom, purchasePrice: Number(i.purchasePrice) || 0,
+    purchaseDate: i.purchaseDate || null, warrantyExpires: i.warrantyExpires || null,
+    // Snooze: a future date hides the item from list/search until that day;
+    // null (cleared input) unsnoozes it — the server treats null as a clear.
+    resurfaceDate: i.resurfaceDate || null,
+    lifetimeWarranty: i.lifetimeWarranty, warrantyDetails: i.warrantyDetails,
+    // '' (cleared field) and null both mean "stop tracking" — the server
+    // treats a null as an explicit clear, unlike absent keys.
+    minQuantity: i.minQuantity === '' || i.minQuantity == null ? null : Number(i.minQuantity),
+    targetQuantity: i.targetQuantity === '' || i.targetQuantity == null ? null : Number(i.targetQuantity),
+    binId: binId.value || null,
+    locationId: binId.value ? null : (locationId.value || null),
+    labelIds: i.labels.map((l) => l.id),
+  }
   try {
-    item.value = await api.put('/items/' + id, {
-      name: i.name, description: i.description, notes: i.notes,
-      quantity: Number(i.quantity) || 1, insured: i.insured, archived: i.archived,
-      serialNumber: i.serialNumber, modelNumber: i.modelNumber, manufacturer: i.manufacturer,
-      barcode: i.barcode || '',
-      purchaseFrom: i.purchaseFrom, purchasePrice: Number(i.purchasePrice) || 0,
-      purchaseDate: i.purchaseDate || null, warrantyExpires: i.warrantyExpires || null,
-      lifetimeWarranty: i.lifetimeWarranty, warrantyDetails: i.warrantyDetails,
-      // '' (cleared field) and null both mean "stop tracking" — the server
-      // treats a null as an explicit clear, unlike absent keys.
-      minQuantity: i.minQuantity === '' || i.minQuantity == null ? null : Number(i.minQuantity),
-      targetQuantity: i.targetQuantity === '' || i.targetQuantity == null ? null : Number(i.targetQuantity),
-      binId: binId.value || null,
-      locationId: binId.value ? null : (locationId.value || null),
-      labelIds: i.labels.map((l) => l.id),
-    })
+    item.value = await api.put('/items/' + id, body)
+    // Snoozed again (any non-null resurface date, even one just set in the
+    // past): re-arm this browser's resurface announcement for the item, so
+    // the next resurfacing can announce again. Clearing to null needs no
+    // re-arm — a null date never announces.
+    if (body.resurfaceDate) rearmResurface(id)
     editing.value = false
     ui.toast('Item saved')
     await loadAll()
@@ -508,6 +518,12 @@ async function addMaint() {
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.lifetimeWarranty" /> Lifetime</label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.insured" /> Insured</label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.archived" /> Archived</label>
+            </div>
+            <div class="row">
+              <label class="field fill"
+                title="Snooze: while this date is ahead, the item stays out of the list and search; on the day itself it resurfaces. Clear it to unsnooze.">
+                <span>Resurface date (snooze until)</span>
+                <input type="date" :value="dateInput(item.resurfaceDate)" @input="item.resurfaceDate=$event.target.value" /></label>
             </div>
             <label class="field"><span>Notes</span><textarea v-model="item.notes" rows="3"></textarea></label>
           </template>

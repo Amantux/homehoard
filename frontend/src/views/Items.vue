@@ -3,7 +3,8 @@ import { ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
-import { money } from '../format'
+import { announceResurfaced } from '../snooze'
+import { money, shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -31,6 +32,11 @@ const locationFilter = ref('')
 const labelFilter = ref('')
 const orderBy = ref('name')
 const includeArchived = ref(false)
+// Snoozed filter: on asks the list API for ?snoozed=true (the items whose
+// resurface date is still ahead); off is the default list, which excludes
+// them. Rows in that view badge their resurface date — the server owns the
+// snooze definition, so the client does no date math here.
+const snoozed = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
 const isOwner = ref(false)
 const view = ref(localStorage.getItem(ITEM_VIEW) || 'grid')
@@ -39,7 +45,7 @@ const pageSize = 24
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasFilters = computed(
-  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value),
+  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || snoozed.value || missing.value),
 )
 // The active completeness gap (?missing= from a Report link), if any — shown
 // next to the list so the filter is never implicit.
@@ -90,6 +96,7 @@ function resetFilters() {
   locationFilter.value = ''
   labelFilter.value = ''
   includeArchived.value = false
+  snoozed.value = false
 }
 
 async function fetchItems() {
@@ -99,6 +106,9 @@ async function fetchItems() {
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
+  // Absent means the default list, which the server keeps free of snoozed
+  // items; only the explicit snoozed=true view asks for them.
+  if (snoozed.value) params.set('snoozed', 'true')
   params.set('orderBy', orderBy.value)
   params.set('page', page.value)
   params.set('pageSize', pageSize)
@@ -107,6 +117,12 @@ async function fetchItems() {
   total.value = res.total
   const ids = new Set(res.items.map((i) => i.id))
   selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
+  // Once per browser: announce items whose snooze date has arrived and whose
+  // return this browser hasn't announced yet (see snooze.js).
+  announceResurfaced(res.items, {
+    toast: (msg, type, opts) => ui.toast(msg, type, opts),
+    navigate: (itemId) => router.push('/items/' + itemId),
+  })
 }
 
 // Filter options are fetched once; item pages refetch on every filter/page change.
@@ -295,7 +311,7 @@ async function deleteSelected() {
 }
 
 let timer
-watch([q, missing, locationFilter, labelFilter, orderBy, includeArchived], () => {
+watch([q, missing, locationFilter, labelFilter, orderBy, includeArchived, snoozed], () => {
   clearSelection()
   page.value = 1
   clearTimeout(timer)
@@ -344,6 +360,10 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
     </select>
     <label class="row" style="gap:6px;font-size:0.85rem">
       <input type="checkbox" v-model="includeArchived" /> Archived
+    </label>
+    <label class="row" style="gap:6px;font-size:0.85rem"
+           title="Show only snoozed items — those whose resurface date is still ahead">
+      <input type="checkbox" v-model="snoozed" /> Snoozed
     </label>
     <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
          feature discoverable; showing what they are would defeat it. -->
@@ -435,6 +455,12 @@ watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.val
             </td>
             <td>
               <router-link :to="'/items/' + i.id" @click.stop><strong>{{ i.name }}</strong></router-link>
+              <!-- Badge only in the snoozed view: the server's snoozed=true
+                   filter guarantees every row there is still snoozed, and
+                   resurfaced items in the default list appear plain — their
+                   day has come. The date is the server's; no client math. -->
+              <span v-if="snoozed && i.resurfaceDate" class="badge"
+                    :title="`Snoozed until ${shortDate(i.resurfaceDate)}`">💤 {{ shortDate(i.resurfaceDate) }}</span>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the

@@ -12,6 +12,7 @@ from ..auth import login_required, current_group
 from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
 from ..services import resolve
 from ..services import vault
+from ..services.snooze import not_snoozed_clause, snooze_boundary
 
 bp = Blueprint("lookup", __name__)
 
@@ -131,6 +132,11 @@ def _word_filter(columns, q):
 
 def _search_items(gid, q, limit):
     query = vault.visible(db.session.query(Item).filter_by(group_id=gid))
+    # Snoozed items are not search results: like hidden items, they leave the
+    # default read paths until their resurface day arrives. The detail by id is
+    # untouched — a snoozed item stays reachable by direct link (the unsnooze
+    # flow and the resurface toast depend on that).
+    query = query.filter(not_snoozed_clause(snooze_boundary(gid)))
     if q:
         # Every WORD must match somewhere (any order, any column); each word
         # also matches its crude stem so battery/batteries/batterys agree.

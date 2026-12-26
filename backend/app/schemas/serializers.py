@@ -255,6 +255,9 @@ def item_summary(i):
         "labels": [label_summary(lbl) for lbl in i.labels],
         "checkedOut": i.checked_out,
         "checkedOutTo": i.checked_out_to,
+        # Snooze date (null = not snoozed); on item_summary so BOTH the list
+        # rows and the item_out detail built on it carry it.
+        "resurfaceDate": iso(i.resurface_date),
         "createdAt": iso(i.created_at),
         "updatedAt": iso(i.updated_at),
     }

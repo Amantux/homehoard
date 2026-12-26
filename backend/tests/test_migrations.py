@@ -194,3 +194,35 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     from app import create_app
     monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
     _round_trip_0019(create_app())
+
+
+def test_resurface_date_round_trip(app):
+    """0021 upgrade -> downgrade -> upgrade: the column disappears and comes
+    back, and a pre-existing row survives the SQLite table rebuild reading NULL
+    (an old item is simply "not snoozed")."""
+    from alembic import command
+    from app.models import Item
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        db.session.add(Item(name="Tent", group_id=g.id, asset_id=0))
+        db.session.commit()
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        # Downgrade: the column is gone, the row itself survives.
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        insp = inspect(db.engine)
+        assert "resurface_date" not in {c["name"] for c in insp.get_columns("items")}
+        with db.engine.connect() as c:
+            assert c.execute(text("SELECT name FROM items")).scalar() == "Tent"
+
+        # Upgrade again: back at head, and the pre-existing row reads NULL.
+        command.upgrade(cfg, "head")
+        assert _revision() == _head()
+        with db.engine.connect() as c:
+            assert c.execute(
+                text("SELECT resurface_date FROM items WHERE name = 'Tent'")
+            ).scalar() is None

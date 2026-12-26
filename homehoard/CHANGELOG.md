@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Snooze an item until a date.** Items can carry a resurface date: while
+  that day is still in the future (in your household's local time) the item is
+  snoozed, and on the day itself it is visible again. Set, change or clear it
+  like the item's other dates; it travels with the item through the API.
+- **Snoozed items leave the list and search until their day.** The item list
+  and search no longer show items whose resurface date is still ahead; the
+  list's `snoozed=true` filter shows them on its own, and an item opened
+  directly by link still works while it is snoozed.
+- **Snooze from the item edit form.** A "Resurface date (snooze until)" input
+  sits with the item's other dates: pick a future date to snooze the item,
+  change it to move the snooze, or clear the field to bring it back at once.
+- **Resurfaced items are announced once per browser.** When a snoozed item's
+  day arrives and it is back in the item list, the app shows a toast naming it
+  with a View shortcut to open it — once per browser, not once per page load.
+  Snoozing the item again re-arms the announcement for its next resurfacing.
+- **A snoozed view on the item list.** A "Snoozed" toggle next to Archived
+  shows only the items whose resurface date is still ahead, each row badged
+  with the day it comes back; the normal list keeps hiding them, and
+  resurfaced items appear there without a badge.
+
 ## 1.1.64
 
 - Maintenance release.

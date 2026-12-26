@@ -78,6 +78,12 @@ class Item(IDMixin, TimestampMixin, db.Model):
     warranty_expires: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     warranty_details: Mapped[str] = mapped_column(Text, default="")
 
+    # Snooze: an item is snoozed while the calendar date of resurface_date, in
+    # the household's local zone, is in the FUTURE; on that date itself the item
+    # is visible again (query-time filtering — no background job). Naive like the
+    # other date columns: a date-only API input stores naive midnight.
+    resurface_date: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
     # Checked in/out — "yes it's here" (False) vs "no, it's out" (True).
     checked_out: Mapped[bool] = mapped_column(Boolean, default=False)
     checked_out_to: Mapped[str] = mapped_column(String(255), default="")
