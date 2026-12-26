@@ -38,6 +38,9 @@ export const useUI = defineStore('ui', {
     // Pending in-app confirmation ({title, body, confirmLabel, cancelLabel,
     // danger}); App.vue renders ConfirmDialog while set. See useConfirm().
     confirmRequest: null,
+    // What the last CSV import added, with its Undo. Here and not in the Database page,
+    // because the user leaves that page to look at the items. See Database.vue.
+    importResult: null,
     // Set when a 401 ended a signed-in session; App.vue shows a sign-in banner
     // over the still-mounted view. Cleared on the next successful login.
     sessionExpired: false,

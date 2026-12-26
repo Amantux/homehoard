@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
 }))
 const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
+const { useAuth } = await import('../stores/auth')
 const ingress = vi.hoisted(() => ({ on: false }))
 vi.mock('../utils/bugReport', () => ({ isIngress: () => ingress.on }))
 const Database = (await import('./Database.vue')).default
@@ -78,6 +79,43 @@ describe('Database CSV import', () => {
     expect(w.findComponent(RouterLinkStub).props('to')).toBe('/trash')
     await press(w, 'Close')
     expect(w.find('.csv-panel').exists()).toBe(false)
+  })
+
+  it('keeps the way back after the user looks at the items, until Close or the next import', async () => {
+    useAuth().user = { id: 'u1' }
+    const result = { ...PREVIEW, imported: 2, itemIds: ['a', 'b'], createdFrom: 'A', createdTo: 'B' }
+    api.upload.mockResolvedValueOnce(PREVIEW).mockResolvedValueOnce(result)
+    await choose()
+    await press(w, 'Import 2 items')
+    await flushPromises()
+    const reopen = async () => { w.unmount(); w = open(); await flushPromises() }
+    await reopen()
+    const panel = () => w.find('[aria-label="Import result"]')
+    expect(panel().text()).toContain('Imported 2 items')
+    // To choose another file, and to cancel it, is not an import.
+    api.upload.mockResolvedValueOnce(PREVIEW)
+    await choose()
+    await press(w, 'Cancel')
+    expect(panel().exists()).toBe(true)
+    // Another person who signs in on this page does not see it.
+    useAuth().user = { id: 'u2' }
+    await flushPromises()
+    expect(panel().exists()).toBe(false)
+    useAuth().user = { id: 'u1' }
+    await flushPromises()
+    // An Undo that still runs when the user comes back cannot start twice.
+    let finish
+    api.post.mockReturnValueOnce(new Promise((r) => { finish = r }))
+    await press(w, 'Undo import')
+    await reopen()
+    const busy = w.findAll('button').find((b) => b.text() === 'Moving to the Trash…')
+    expect(busy.element.disabled).toBe(true)
+    finish({ moved: 2 })
+    await flushPromises()
+    expect(panel().text()).toContain('Moved 2 items to the Trash.')
+    await press(w, 'Close')
+    await reopen()
+    expect(panel().exists()).toBe(false)
   })
 
   it('names only the columns that it reads under another name', async () => {
