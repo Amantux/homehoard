@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses
+  `gpt-6-luna`.** It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1`
+  and `gpt-4.1-mini` that day.
+- **Do you use OpenAI? Look at the model on the Tools page.** HomeHoard keeps a saved
+  model, and the old default was saved with it if you saved that form. If the model is
+  one of these four, a warning shows below it: choose `gpt-6-luna` before that date.
+- When an AI service says it has no such model, HomeHoard now tells you so, and which
+  setting to change. AI descriptions stop with that message. Before, they used a piece of a
+  search result.
+
 ## 1.1.74
 
 This release fixes about 100 points where testers had to stop, guess or repeat.

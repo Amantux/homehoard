@@ -131,7 +131,9 @@ Set up one AI provider in **Tools → AI provider**. All the features below use 
 - **Ollama** — your own Ollama server.
 - **Ollama Cloud** — ollama.com. Paste your API key, then select **List models**.
 - **OpenAI-compatible** — OpenAI, or a local model server such as LM Studio, vLLM, llama.cpp or
-  Ollama's `/v1`. Set the base URL to that server.
+  Ollama's `/v1`. Set the base URL to that server. With OpenAI itself, HomeHoard uses
+  `gpt-6-luna` unless you choose another model. OpenAI shuts down `gpt-4o-mini`, `gpt-4o`,
+  `gpt-4.1` and `gpt-4.1-mini` on 14 January 2027.
 - **Anthropic Claude**.
 
 HomeHoard sends AI requests only to your provider. Web search for AI descriptions uses ollama.com.
