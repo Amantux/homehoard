@@ -169,8 +169,8 @@ def _enrich_job(job: Job) -> dict:
     configured provider + Ollama web search. Commits per item so progress + partial
     results survive a worker kill."""
     from . import enrich, vault
-    from .ai.base import ProviderError
-    from .ai.registry import resolve_job_provider
+    from .ai.base import ModelNotFound, ProviderError
+    from .ai.registry import get_provider_or_none, resolve_job_provider
     from ..api.items import _apply_description, _describe_fields  # local: api↔services
     from ..models import Item
 
@@ -180,9 +180,9 @@ def _enrich_job(job: Job) -> dict:
     opts = json.loads(job.params) if job.params else {}
     note = str(opts.get("note") or "")
     # Provider precedence: per-run override > the stored "Enrichment" async
-    # preference > None (→ describe() falls back to the configured chat provider).
+    # preference > the configured chat provider, or None without one.
     try:
-        provider = resolve_job_provider("enrich", opts)
+        provider = resolve_job_provider("enrich", opts) or get_provider_or_none()
     except ProviderError as exc:
         raise JobError(str(exc)) from exc
 
@@ -197,7 +197,10 @@ def _enrich_job(job: Job) -> dict:
     bump(job, done=0, total=len(items))
     described = 0
     for i, item in enumerate(items, 1):
-        result = enrich.describe(_describe_fields(item), provider=provider, note=note)
+        try:
+            result = enrich.describe(_describe_fields(item), provider=provider, note=note)
+        except ModelNotFound as exc:
+            raise JobError(str(exc)) from exc
         if result:
             _apply_description(item, result)
             described += 1

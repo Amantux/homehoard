@@ -23,7 +23,7 @@ from ._validation import json_body
 from ..schemas.serializers import (
     chat_session_out, chat_session_summary, chat_message_out,
 )
-from ..services.ai.base import ProviderError, safe_upstream_detail
+from ..services.ai.base import ModelNotFound, ProviderError, safe_upstream_detail
 from ..services.ai.registry import get_provider
 from ..services.ai.agent import run_chat, run_chat_stream, actions_from_trace
 
@@ -40,6 +40,8 @@ def _provider_error_message(exc: ProviderError) -> str:
     """Curated text for a failed provider call: the upstream detail goes to the
     log (scrubbed, with the request id) and the client gets only the id. Not the word
     "provider": the chat panel takes an error holding it to mean none is set up."""
+    if isinstance(exc, ModelNotFound):
+        return str(exc)   # curated: it names the setting to change
     rid = request_id_var.get()
     _LOGGER.warning("AI provider error (ref %s): %s", rid, safe_upstream_detail(exc))
     return f"The AI service returned an error (ref {rid}). Try again."

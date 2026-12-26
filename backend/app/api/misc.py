@@ -242,8 +242,21 @@ def put_chat_settings():
 def _job_ai_view(o) -> dict:
     """UI view of the async-job AI settings. Never includes the API key value —
     only whether one is stored."""
+    from ..services.ai.openai_models import shutdown_notice
+    from ..services.ai.provider_config import effective_for, openai_model
+
+    def notice(area):
+        """About the model the job ends up with, also when the area leaves it blank. An
+        area that is the same as chat has chat's own warning."""
+        own = {f: o.get(f"{area}_{f}") for f in ("provider", "model", "base_url")}
+        eff = effective_for(**own)
+        if eff.AI_PROVIDER != "openai" or not any(own.values()):
+            return None
+        return shutdown_notice(openai_model(eff), eff.OPENAI_BASE_URL)
+
     return {area: {"provider": o.get(f"{area}_provider", ""),
                    "model": o.get(f"{area}_model", ""),
+                   "modelNotice": notice(area),
                    "baseUrl": o.get(f"{area}_base_url", ""),
                    "apiKeySet": bool(o.get(f"{area}_api_key", ""))}
             for area in ("enrich", "organize")}

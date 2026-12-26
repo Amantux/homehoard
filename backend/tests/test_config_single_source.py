@@ -12,7 +12,7 @@ from app.settings import FIELDS_BY_NAME, load_settings
 from app.services.ai import provider_config
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
-MODEL_FIELDS = ("CLAUDE_MODEL", "OPENAI_MODEL", "OLLAMA_MODEL")
+MODEL_FIELDS = ("CLAUDE_MODEL", "OLLAMA_MODEL")
 
 
 def test_config_module_reads_no_environment():
@@ -55,3 +55,13 @@ def test_model_defaults_have_one_source():
         assert [p.name for p in hits] == ["settings.py"], (name, hits)
         # ...and provider_config falls back to exactly that default.
         assert getattr(provider_config.effective_settings({}, {}), name) == default
+
+
+def test_the_openai_defaults_have_one_source_too():
+    """They depend on the server, so they live in openai_models, not in the registry."""
+    from app.services.ai import openai_models
+    assert FIELDS_BY_NAME["OPENAI_MODEL"].default == ""
+    for name in (openai_models.DEFAULT_MODEL, openai_models.GATEWAY_MODEL):
+        hits = [p.name for p in APP_DIR.rglob("*.py")
+                if f'"{name}"' in p.read_text(encoding="utf-8")]
+        assert hits == ["openai_models.py"], (name, hits)

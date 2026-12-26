@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 from ..extensions import db
 from ..models import AiSuggestion, Item, Label, utcnow
 from . import vault
+from .ai.base import ModelNotFound
 
 _LOGGER = logging.getLogger("homehoard.tooling")
 _CATEGORIZE_MAX = 200   # items per run
@@ -106,6 +107,9 @@ def categorize_item(item, labels, examples, note, provider) -> dict | None:
         return {"label": (data.get("label") or "").strip(),
                 "confidence": data.get("confidence"),
                 "rationale": (data.get("rationale") or "").strip()}
+    except ModelNotFound as exc:   # every item would get the same answer
+        from .jobs import JobError
+        raise JobError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001 - best-effort; skip this item
         _LOGGER.info("categorize failed for %s: %s", item.id, exc)
         return None
@@ -172,6 +176,9 @@ def cluster_items(items, note, provider) -> list[dict]:
     )
     try:
         data = provider.complete_json(prompt, max_tokens=1500)
+    except ModelNotFound as exc:
+        from .jobs import JobError
+        raise JobError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         _LOGGER.info("cluster failed: %s", exc)
         return []
