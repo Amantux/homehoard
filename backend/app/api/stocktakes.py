@@ -128,7 +128,7 @@ def apply_stocktake(stocktake_id):
     revision = json_body().get("revision")
     if not isinstance(revision, str):
         abort_fields({"revision": "Review the changes first."},
-                     "Review the changes, then apply them")
+                     "Send the revision from the review that you are applying")
     conflicts = stocktakes.apply(s, revision)
     if conflicts:
         return jsonify({"error": "Stock changed since you counted. Nothing was applied. "

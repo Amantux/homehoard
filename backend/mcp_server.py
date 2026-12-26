@@ -302,7 +302,7 @@ class RestUnreachable(httpx.RequestError):
     handle HTTPStatusError."""
 
     def __init__(self):
-        super().__init__("The HomeHoard API is unreachable. Wait a minute, then try again")
+        super().__init__("The HomeHoard API is unreachable. Try again later")
 
 
 def _send(method: str, path: str, **kw):
@@ -426,7 +426,7 @@ def where_is(query: Query) -> str:
     """
     results = _get("/search", {"q": query}).get("results", [])
     if not results:
-        return (f"'{query}' is not in the inventory. Try a shorter or "
+        return (f"I could not find '{query}' in the inventory. Try a shorter or "
                 f"different word.")
     lines = []
     for r in results[:5]:

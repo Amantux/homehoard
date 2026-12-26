@@ -130,7 +130,7 @@ def render_reference() -> str:
         "",
         "## Precedence",
         "",
-        "The highest in this list wins:",
+        "The first source in this list wins:",
         "",
         "1. **Explicit config** passed to `create_app()` (tests, embedding).",
         "2. **Home Assistant add-on options** (`/data/options.json`).",
