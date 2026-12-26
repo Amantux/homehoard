@@ -263,7 +263,8 @@ describe('Stocktake', () => {
     await click('One less: Screws')
     await wrapper.find('.st-row form').trigger('submit')
     await flushPromises()
-    expect(sessionStorage).toHaveLength(0)
+    // The router keeps its own scroll entry there; only ours must be gone.
+    expect(Object.keys(sessionStorage).filter((k) => !k.startsWith('vue-router'))).toEqual([])
   })
 
   it('offers Undo for a check in', async () => {
