@@ -694,6 +694,7 @@ def test_a_missing_parent_reads_the_same_whether_it_is_hidden_or_gone(now, app, 
     child = api.post("/items", name="Coin", parentId=parent)["id"]
     trash_id = api.delete(f"/items/{child}")
     if now == "hidden":
+        api.post("/vault/passphrase", phrase=PHRASE)
         api("PATCH", f"/items/{parent}", hidden=True)
     else:
         api.delete(f"/items/{parent}")
@@ -703,6 +704,7 @@ def test_a_missing_parent_reads_the_same_whether_it_is_hidden_or_gone(now, app, 
 def test_a_parent_nobody_was_told_of_is_not_mentioned(app, api):
     parent = api.post("/items", name="Zqxj Safe")["id"]
     child = api.post("/items", name="Coin", parentId=parent)["id"]
+    api.post("/vault/passphrase", phrase=PHRASE)
     api("PATCH", f"/items/{parent}", hidden=True)
     trash_id = api.delete(f"/items/{child}")
     assert api.restore(trash_id)["notices"] == []
@@ -716,6 +718,7 @@ def test_a_code_a_hidden_item_holds_reads_as_free(api):
     trash_id = api.delete(f"/items/{lamp}")
     ring = api.post("/items", name="Zqxj Ring")["id"]
     api.post("/qr-tags", kind="item", targetId=ring, source="external", code="C-9")
+    api.post("/vault/passphrase", phrase=PHRASE)
     api("PATCH", f"/items/{ring}", hidden=True)
     assert not [n for n in api.restore(trash_id)["notices"] if "code" in n]
     assert api.get("/qr-tags/resolve/C-9")["targetId"] == lamp
