@@ -376,7 +376,8 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
 
 /* ---------- Auth ---------- */
-.center-screen { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+/* The column must be able to shrink, or the 380px card is wider than a phone. */
+.center-screen { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 20px; }
 .auth-card { width: 380px; max-width: 100%; }
 
 /* ---------- Misc ---------- */

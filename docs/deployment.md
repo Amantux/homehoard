@@ -61,6 +61,23 @@ SQLite database:
 docker compose exec homehoard python3 -c "import sqlite3; c = sqlite3.connect('/data/homehoard.db'); c.execute(\"DELETE FROM vault_attempts WHERE scope_key LIKE 'login:%'\"); c.commit()"
 ```
 
+### Forgotten passwords
+
+HomeHoard sends no email, so a person must reset the password.
+
+- **A member:** an owner opens **Household** and selects **Reset password** next to the name.
+- **An owner:** run this command on the server. Replace the email.
+
+```bash
+docker compose exec -w /app/backend homehoard python3 -m app.reset_password you@example.com
+```
+
+Both give a temporary password, one time. All sessions of that person end. At the next sign-in they
+must choose a new password before they can do anything else. Their API keys continue to work. If you
+think that another person used the account, delete the keys too.
+
+### Configuration check
+
 HomeHoard checks the configuration at startup, before it opens the database or a port. If it
 finds a problem, it reports all problems and does not start. To check a configuration without
 a start, and to see which settings are not at their default:
