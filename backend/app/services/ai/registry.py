@@ -108,7 +108,12 @@ def resolve_job_provider(kind: str, opts: dict | None = None) -> AIProvider | No
         extra["base_url"] = base_url
     if api_key:
         extra["api_key"] = api_key
-    return provider_for(provider, model, **extra)
+    built = provider_for(provider, model, **extra)
+    if opts.get("model"):
+        built.model_setting = "for this run"
+    elif pref["model"] or pref["provider"]:
+        built.model_setting = "under “AI for background tasks” on the Tools page"
+    return built
 
 
 def list_providers(config=None) -> list[dict]:

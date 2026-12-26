@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from ...settings import FIELDS_BY_NAME
 from ..settings_store import get_overrides, set_values
+from .openai_models import shutdown_notice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -292,7 +293,10 @@ def _active_view(eff) -> dict:
 def settings_view(config=None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values."""
     eff = effective(config)
-    return {"provider": eff.AI_PROVIDER, **_active_view(eff),
+    view = _active_view(eff)
+    return {"provider": eff.AI_PROVIDER, **view,
+            "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
+                            if eff.AI_PROVIDER == "openai" else ""),
             "validProviders": [p for p in VALID_PROVIDERS if p],
             "hasSearchKey": bool(eff.OLLAMA_SEARCH_KEY)}
 

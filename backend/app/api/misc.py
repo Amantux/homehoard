@@ -242,8 +242,19 @@ def put_chat_settings():
 def _job_ai_view(o) -> dict:
     """UI view of the async-job AI settings. Never includes the API key value —
     only whether one is stored."""
+    from ..services.ai.openai_models import shutdown_notice
+    from ..services.ai.provider_config import effective
+    eff = effective()
+
+    def notice(area):
+        if (o.get(f"{area}_provider") or eff.AI_PROVIDER) != "openai":
+            return ""
+        return shutdown_notice(o.get(f"{area}_model"),
+                               o.get(f"{area}_base_url") or eff.OPENAI_BASE_URL)
+
     return {area: {"provider": o.get(f"{area}_provider", ""),
                    "model": o.get(f"{area}_model", ""),
+                   "modelNotice": notice(area),
                    "baseUrl": o.get(f"{area}_base_url", ""),
                    "apiKeySet": bool(o.get(f"{area}_api_key", ""))}
             for area in ("enrich", "organize")}

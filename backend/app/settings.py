@@ -346,7 +346,7 @@ FIELDS: tuple[Field, ...] = (
     Field("CLAUDE_MODEL", as_str, "claude-opus-4-8", "Model for the claude provider."),
     Field("OPENAI_API_KEY", as_str, "", "API key for the openai provider.",
           secret=True, supports_file=True),
-    Field("OPENAI_MODEL", as_str, "gpt-4o-mini", "Model for the openai provider."),
+    Field("OPENAI_MODEL", as_str, "gpt-6-luna", "Model for the openai provider."),
     Field("OPENAI_BASE_URL", as_str, "",
           "Use a different base URL for the OpenAI API, for example a "
           "compatible gateway or a local server (LM Studio, vLLM, llama.cpp)."),

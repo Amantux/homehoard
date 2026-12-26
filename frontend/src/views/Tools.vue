@@ -389,6 +389,7 @@ const actions = [
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">Model</span>
       <input v-model="aiForm.model" list="ai-model-list" placeholder="model name" class="input-block" />
+      <span v-if="ai.modelNotice" class="field-error">{{ ai.modelNotice }}</span>
       <datalist id="ai-model-list"><option v-for="m in aiModels" :key="m" :value="m" /></datalist>
       <button v-if="canListModels" class="secondary sm mt-6"
         :disabled="aiLoadingModels" @click="loadAiModels">
@@ -481,6 +482,7 @@ const actions = [
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
+      <span v-if="jobAi[area.k].modelNotice" class="field-error">{{ jobAi[area.k].modelNotice }}</span>
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
