@@ -18,6 +18,7 @@ import MaintenanceDone from '../components/MaintenanceDone.vue'
 import { useLoader } from '../components/useLoader'
 import { useCheckIn } from '../composables/useCheckIn'
 import { binLabel, locationOptions } from '../locationTree'
+import { repeatError } from '../utils/repeat'
 
 const route = useRoute()
 const router = useRouter()
@@ -38,6 +39,8 @@ const maint = ref({ entries: [], costTotal: 0 })
 const tab = ref('details')
 const editing = ref(false)
 const newMaint = ref({ name: '', cost: 0, scheduledDate: '', completedDate: '', recurMonths: null })
+const recurInput = ref(null)
+const recurError = ref('')
 const doneFor = ref(null) // the maintenance job in the "Mark done" dialog
 const plannedCost = computed(() =>
   maint.value.entries.filter((m) => !m.completedDate).reduce((sum, m) => sum + Number(m.cost || 0), 0))
@@ -307,9 +310,11 @@ function upload(e) { uploadFile(e.target.files[0]) }
 function onCapture(file) { showCapture.value = false; uploadFile(file) }
 
 const FILE_KINDS = { photo: 'Photo', receipt: 'Receipt', manual: 'Manual', warranty: 'Warranty', attachment: 'Other file' }
+// Kinds that the app does not offer, but that a file can have.
+const OTHER_KINDS = { wifi: 'Wi-Fi details' }
 const isImage = (a) => a.type === 'photo' || /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(a.document.title || '')
-// A file that is not an image cannot be a photo. A kind that has no name here stays as it is.
-const kindsFor = (a) => Object.entries({ [a.type]: a.type, ...FILE_KINDS })
+// A file that is not an image cannot be a photo. The kind that a file has is always in the list.
+const kindsFor = (a) => Object.entries({ [a.type]: OTHER_KINDS[a.type] || a.type, ...FILE_KINDS })
   .filter(([kind]) => kind !== 'photo' || isImage(a))
 async function setKind(a, box) {
   try {
@@ -334,6 +339,8 @@ async function loadMaint() {
 }
 async function addMaint() {
   if (!newMaint.value.name) return
+  recurError.value = repeatError(newMaint.value.recurMonths, recurInput.value)
+  if (recurError.value) { recurInput.value?.focus(); return }
   await api.post(`/items/${id}/maintenance`, newMaint.value)
   newMaint.value = { name: '', cost: 0, scheduledDate: '', completedDate: '', recurMonths: null }
   maint.value = await api.get(`/items/${id}/maintenance`)
@@ -599,9 +606,11 @@ async function addMaint() {
         <label class="field" style="margin:0;width:110px"><span>Cost</span><input type="number" step="0.01" v-model="newMaint.cost" /></label>
         <label class="field m-0"><span>Scheduled</span><input type="date" v-model="newMaint.scheduledDate" /></label>
         <label class="field m-0"><span>Completed</span><input type="date" v-model="newMaint.completedDate" /></label>
-        <label class="field m-0" style="width:130px"><span>Repeat every N months</span><input type="number" min="1" step="1" v-model.number="newMaint.recurMonths" placeholder="—" /></label>
+        <label class="field m-0" style="width:130px"><span>Repeat every N months</span><input ref="recurInput" type="number" min="1" step="1" v-model.number="newMaint.recurMonths" placeholder="—"
+          :aria-invalid="recurError ? 'true' : undefined" aria-describedby="repeat-error" /></label>
         <button :disabled="!newMaint.name" @click="addMaint">Add</button>
       </div>
+      <p v-if="recurError" id="repeat-error" class="field-error" role="alert">Repeat: {{ recurError }}</p>
     </div>
 
     <!-- VIDEOS -->

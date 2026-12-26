@@ -62,6 +62,31 @@ describe('Item page', () => {
     expect(w.findAll('.file-kind')[1].element.value).toBe('attachment')
   })
 
+  it('a file of a kind that is not offered still has a name', async () => {
+    await item({ attachments: [{ id: 'a', type: 'wifi', document: { id: 'da', title: 'router.pdf' } }] })
+    const names = w.findAll('.file-kind option').map((o) => o.text())
+    expect(names[0]).toBe('Wi-Fi details')
+    expect(names).not.toContain('wifi')
+    expect(w.get('.file-kind').element.value).toBe('wifi')
+  })
+
+  it('does not save a repeat that HomeHoard cannot use', async () => {
+    await item()
+    const field = (text) => w.findAll('label').find((l) => l.text().startsWith(text))
+    await field('Task').get('input').setValue('Oil')
+    for (const bad of [0, -3, 1.5, 5000]) {
+      await field('Repeat every').get('input').setValue(bad)
+      await button('Add').trigger('click')
+      expect(w.get('#repeat-error').text()).toContain('whole number from 1 to 1200')
+    }
+    expect(api.post).not.toHaveBeenCalled()
+    await field('Repeat every').get('input').setValue('')
+    await button('Add').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(w.find('.field-error').exists()).toBe(false)
+  })
+
   it('an expired item says so and can be archived with Undo', async () => {
     await item({ expiresOn: addDays(localToday(), -5) })
     expect(w.find('.page-head .badge.danger').text()).toBe('Expired')

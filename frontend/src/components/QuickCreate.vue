@@ -9,6 +9,7 @@ import PhotoCapture from './PhotoCapture.vue'
 import { indexById, pathString } from '../locationTree'
 import { itemCount } from '../utils/tellApart'
 import { parseQuickAdd } from '../quickParse'
+import { repeatError } from '../utils/repeat'
 import BaseModal from './BaseModal.vue'
 import Field from './Field.vue'
 
@@ -198,6 +199,7 @@ const taskItemText = ref('')
 const taskItemBox = ref(null)
 const scheduledDate = ref('')
 const recurMonths = ref(null)
+const recurInput = ref(null)
 const itemMatches = ref([])
 const taskItemOptions = computed(() => itemMatches.value.map((i) => (
   { id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt })))
@@ -305,6 +307,12 @@ function blocked() {
   }
   if (kind.value === 'task' && !taskItemId.value) {
     fieldErrors.value = { item: 'Select the item that needs this task.' }
+    return true
+  }
+  const repeat = kind.value === 'task' && repeatError(recurMonths.value, recurInput.value)
+  if (repeat) {
+    fieldErrors.value = { recurMonths: repeat }
+    recurInput.value?.focus()
     return true
   }
   return false
@@ -520,9 +528,9 @@ async function submit(stay = false) {
         <div class="row wrap top" style="gap:0 10px">
           <label class="field" style="max-width:170px"><span>Scheduled</span>
             <input type="date" v-model="scheduledDate" /></label>
-          <label class="field" style="max-width:170px"><span>Repeat every N months</span>
-            <input type="number" min="1" step="1" inputmode="numeric" v-model.number="recurMonths"
-                   placeholder="Does not repeat" /></label>
+          <Field label="Repeat every N months" :error="fieldErrors.recurMonths" style="max-width:170px">
+            <input ref="recurInput" type="number" min="1" step="1" inputmode="numeric" v-model.number="recurMonths"
+                   placeholder="Does not repeat" :aria-invalid="fieldErrors.recurMonths ? 'true' : undefined" /></Field>
         </div>
       </template>
 
