@@ -12,8 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
 from ..models import Group, Item, User
+from ..logsafe import scrub
 from ..services import vault
-from ..services.csv_io import CsvImportError, export_items, import_items
+from ..services.csv_io import (CsvImportError, export_items, import_items, preview_items,
+                               sample_csv)
 from ._validation import json_body
 
 bp = Blueprint("misc", __name__)
@@ -460,10 +462,19 @@ def export():
     )
 
 
-@bp.post("/items/import")
+@bp.get("/items/import/sample")
 @login_required
-@limiter.limit("6 per minute")
-def do_import():
+def import_sample():
+    """A small file that shows the columns and imports as it is."""
+    return Response(
+        sample_csv(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=homehoard-sample.csv"},
+    )
+
+
+def _with_uploaded_csv(handle, status=200):
+    """Run ``handle(group_id, text)`` on the uploaded CSV; every refusal is a 422."""
     file = request.files.get("csv") or request.files.get("file")
     if file:
         try:
@@ -478,14 +489,27 @@ def do_import():
     if not text:
         return jsonify({"error": "There is no CSV data to import."}), 422
     try:
-        count = import_items(current_group().id, text)
+        return jsonify(handle(current_group().id, text)), status
     except CsvImportError as exc:
-        # CsvImportError messages are curated validation strings (see
-        # csv_io.py) with no file content or internals, so they're safe to
-        # return to the client. Still log for observability.
-        current_app.logger.warning("CSV import validation failed: %s", exc)
-        return jsonify({"error": str(exc)}), 422
-    return jsonify({"imported": count}), 201
+        # CsvImportError messages are curated validation strings (see csv_io.py), safe
+        # to return. They can quote the file's headers, hence scrub() for the log.
+        current_app.logger.warning("CSV import validation failed: %s", scrub(exc))
+        return jsonify({"error": str(exc), **exc.report}), 422
+
+
+@bp.post("/items/import/preview")
+@login_required
+@limiter.limit("20 per minute")
+def preview_import():
+    """What POST /items/import would do with this file. Changes nothing."""
+    return _with_uploaded_csv(preview_items)
+
+
+@bp.post("/items/import")
+@login_required
+@limiter.limit("6 per minute")
+def do_import():
+    return _with_uploaded_csv(import_items, 201)
 
 
 # --- Reporting -----------------------------------------------------------
