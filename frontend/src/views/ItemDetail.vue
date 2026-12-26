@@ -18,6 +18,7 @@ import MaintenanceDone from '../components/MaintenanceDone.vue'
 import { useLoader } from '../components/useLoader'
 import { useCheckIn } from '../composables/useCheckIn'
 import { binLabel, locationOptions } from '../locationTree'
+import { repeatError } from '../utils/repeat'
 
 const route = useRoute()
 const router = useRouter()
@@ -38,6 +39,8 @@ const maint = ref({ entries: [], costTotal: 0 })
 const tab = ref('details')
 const editing = ref(false)
 const newMaint = ref({ name: '', cost: 0, scheduledDate: '', completedDate: '', recurMonths: null })
+const recurInput = ref(null)
+const recurError = ref('')
 const doneFor = ref(null) // the maintenance job in the "Mark done" dialog
 const plannedCost = computed(() =>
   maint.value.entries.filter((m) => !m.completedDate).reduce((sum, m) => sum + Number(m.cost || 0), 0))
@@ -306,7 +309,22 @@ async function uploadFile(file) {
 function upload(e) { uploadFile(e.target.files[0]) }
 function onCapture(file) { showCapture.value = false; uploadFile(file) }
 
-const FILE_KINDS = { photo: 'Photo', attachment: 'File', manual: 'Manual', warranty: 'Warranty', receipt: 'Receipt' }
+const FILE_KINDS = { photo: 'Photo', receipt: 'Receipt', manual: 'Manual', warranty: 'Warranty', attachment: 'Other file' }
+// Kinds that the app does not offer, but that a file can have.
+const OTHER_KINDS = { wifi: 'Wi-Fi details' }
+const isImage = (a) => a.type === 'photo' || /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(a.document.title || '')
+// A file that is not an image cannot be a photo. The kind that a file has is always in the list.
+const kindsFor = (a) => Object.entries({ [a.type]: OTHER_KINDS[a.type] || a.type, ...FILE_KINDS })
+  .filter(([kind]) => kind !== 'photo' || isImage(a))
+async function setKind(a, box) {
+  try {
+    item.value = await api.put(`/items/${id}/attachments/${a.id}`, { type: box.value })
+    ui.toast(`Changed to ${FILE_KINDS[box.value] || box.value}`)
+  } catch (e) {
+    box.value = a.type
+    ui.error(e.message || 'Cannot change the type of this file.')
+  }
+}
 async function makeMain(a) {
   try {
     item.value = await api.put(`/items/${id}/attachments/${a.id}`, { primary: true })
@@ -321,6 +339,8 @@ async function loadMaint() {
 }
 async function addMaint() {
   if (!newMaint.value.name) return
+  recurError.value = repeatError(newMaint.value.recurMonths, recurInput.value)
+  if (recurError.value) { recurInput.value?.focus(); return }
   await api.post(`/items/${id}/maintenance`, newMaint.value)
   newMaint.value = { name: '', cost: 0, scheduledDate: '', completedDate: '', recurMonths: null }
   maint.value = await api.get(`/items/${id}/maintenance`)
@@ -512,12 +532,17 @@ async function addMaint() {
       <div v-if="itemFiles.length" class="card-grid">
         <div v-for="a in itemFiles" :key="a.id" class="item-card" style="cursor:default">
           <div class="thumb">
-            <img v-if="a.type==='photo'" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
+            <img v-if="isImage(a)" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
             <span v-else>📄</span>
           </div>
           <div class="body">
             <div class="title" style="font-size:0.9rem">{{ a.document.title }}</div>
-            <div class="sub">{{ FILE_KINDS[a.type] || 'File' }}
+            <div class="sub">
+              <template v-if="a.type === 'video'">Video</template>
+              <select v-else class="file-kind" :value="a.type" :aria-label="`Type of ${a.document.title}`"
+                      @change="setKind(a, $event.target)">
+                <option v-for="[kind, name] in kindsFor(a)" :key="kind" :value="kind">{{ name }}</option>
+              </select>
               <span v-if="a.primary" class="badge ok">Main photo</span></div>
             <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
             <button v-if="a.type === 'photo' && !a.primary" type="button" class="secondary sm"
@@ -581,9 +606,11 @@ async function addMaint() {
         <label class="field" style="margin:0;width:110px"><span>Cost</span><input type="number" step="0.01" v-model="newMaint.cost" /></label>
         <label class="field m-0"><span>Scheduled</span><input type="date" v-model="newMaint.scheduledDate" /></label>
         <label class="field m-0"><span>Completed</span><input type="date" v-model="newMaint.completedDate" /></label>
-        <label class="field m-0" style="width:130px"><span>Repeat every N months</span><input type="number" min="1" step="1" v-model.number="newMaint.recurMonths" placeholder="—" /></label>
+        <label class="field m-0" style="width:130px"><span>Repeat every N months</span><input ref="recurInput" type="number" min="1" step="1" v-model.number="newMaint.recurMonths" placeholder="—"
+          :aria-invalid="recurError ? 'true' : undefined" aria-describedby="repeat-error" /></label>
         <button :disabled="!newMaint.name" @click="addMaint">Add</button>
       </div>
+      <p v-if="recurError" id="repeat-error" class="field-error" role="alert">Repeat: {{ recurError }}</p>
     </div>
 
     <!-- VIDEOS -->
@@ -652,6 +679,8 @@ async function addMaint() {
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px;
   margin-bottom: 16px; border-color: var(--warning); }
 .notice p { flex: 1 1 220px; margin: 0; }
+.file-kind { width: auto; max-width: 100%; margin: 2px 0; }
+@media (pointer: coarse) { .file-kind { min-height: 44px; } }
 button.linklike { display: inline; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; }
 button.linklike:hover { background: none; text-decoration: underline; }
 @media (pointer: coarse) { button.linklike { min-height: 44px; padding: 0 8px; margin: -11px 0; } }

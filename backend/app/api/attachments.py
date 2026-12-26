@@ -42,6 +42,18 @@ def _retype(att, value: object) -> str:
     return new
 
 
+def _type_changed(att, attachments) -> None:
+    """Only a photo is the main photo, as on upload: one that became a receipt gives the
+    place to the next photo, and the first photo takes it."""
+    if att.type != "photo":
+        att.primary = False
+    elif att.document:
+        thumbnails.generate(att.document.path)  # best-effort, as on upload
+    photos = [a for a in attachments if a.type == "photo"]
+    if photos and not any(a.primary for a in photos):
+        photos[0].primary = True
+
+
 def _upload_type(value: object) -> str:
     """The type of a file sent to the generic upload. Only the videos routes vet a
     file as playable, so this one may not create a video."""
@@ -133,10 +145,13 @@ def update(item_id, attachment_id):
     if not att or att.item_id != item_id:
         abort(404)
     data = json_body()
+    was = att.type
     if "type" in data:
         att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
+    if att.type != was:
+        _type_changed(att, item.attachments)
     if data.get("primary"):
         for other in item.attachments:
             other.primary = other.id == att.id
@@ -219,10 +234,13 @@ def bin_update(bin_id, attachment_id):
     if not att or att.bin_id != bin_id:
         abort(404)
     data = json_body()
+    was = att.type
     if "type" in data:
         att.type = _retype(att, data["type"])
     if "title" in data and att.document:
         att.document.title = _clean_title(data["title"])
+    if att.type != was:
+        _type_changed(att, b.attachments)
     if data.get("primary"):
         for other in b.attachments:
             other.primary = other.id == att.id

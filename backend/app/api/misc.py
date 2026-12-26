@@ -13,7 +13,7 @@ from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, own
 from ..extensions import db, limiter
 from ..models import Group, Item, User
 from ..logsafe import scrub
-from ..services import vault
+from ..services import thumbnails, trash, vault
 from ..services.csv_io import (CsvImportError, export_items, import_items, preview_items,
                                sample_csv)
 from ._validation import json_body
@@ -515,6 +515,35 @@ def preview_import():
 @limiter.limit("6 per minute")
 def do_import():
     return _with_uploaded_csv(import_items, 201)
+
+
+_UNDO_BATCH = 100
+
+
+@bp.post("/items/import/undo")
+@login_required
+@limiter.limit("60 per minute")
+def undo_import():
+    """Move items of an import to the Trash: ``{"itemIds": [...]}``, as the import returned
+    them, some at a time, so that a big one does not hold the database for long. One that
+    is gone, or that this session may not see, is left out of ``moved`` without a word, as a
+    DELETE of it would be a 404."""
+    ids = json_body().get("itemIds")
+    if (not isinstance(ids, list) or not 0 < len(ids) <= _UNDO_BATCH
+            or not all(isinstance(i, str) for i in ids)):
+        return jsonify({"error": f"Send itemIds with 1 to {_UNDO_BATCH} item IDs."}), 422
+    moved, paths = 0, []
+    for item_id in dict.fromkeys(ids):
+        item = db.session.get(Item, item_id)
+        if item is None or item.group_id != current_group().id or not vault.readable(item):
+            continue
+        done = trash.trash_item(item, g.current_user, make_room=False)
+        if done:
+            moved += 1
+            paths += done[1]
+    db.session.commit()
+    thumbnails.unlink_files(paths)
+    return jsonify({"moved": moved})
 
 
 # --- Reporting -----------------------------------------------------------

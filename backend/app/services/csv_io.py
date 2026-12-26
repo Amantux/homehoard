@@ -9,14 +9,17 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..extensions import db
 from .holdings import ensure_holding
 from ..models import Group, Item, Label, Location, ItemField
 from . import money
 from . import vault
-from ..schemas.serializers import num
+from ..models.base import gen_uuid
+from ..schemas.serializers import iso, num
+from ..timeutil import utcnow
+from .trash import MAX_ENTRIES
 
 HEADERS = [
     "HB.import_ref",
@@ -391,8 +394,15 @@ def preview_items(group_id, text: str) -> dict:
 def import_items(group_id, text: str) -> dict:
     parsed = _parse(group_id, text)
     loc_cache, label_cache = {}, {}
-    for _n, row in parsed.rows:
+    # One microsecond apart, in the order of the file: the first and the last time then
+    # name exactly this import in GET /items?createdFrom=&createdTo=.
+    made = [utcnow()]
+    made += [made[0] + timedelta(microseconds=n) for n in range(1, len(parsed.rows))]
+    ids = [gen_uuid() for _ in made]
+    for (_n, row), created, item_id in zip(parsed.rows, made, ids):
         item = Item(
+            id=item_id,
+            created_at=created,
             group_id=group_id,
             import_ref=_cap((row.get("HB.import_ref") or "").strip(), 100),
             name=_cap(row["HB.name"].strip(), 255),
@@ -438,4 +448,6 @@ def import_items(group_id, text: str) -> dict:
                     ItemField(name=_cap(key[len(_FIELD_PREFIX):], 255), text_value=value)
                 )
     db.session.commit()
-    return {"imported": len(parsed.rows), **parsed.report()}
+    return {"imported": len(ids), "createdFrom": iso(made[0]), "createdTo": iso(made[-1]),
+            # For POST /items/import/undo. More than the Trash can hold can't be undone.
+            "itemIds": ids if len(ids) <= MAX_ENTRIES else [], **parsed.report()}

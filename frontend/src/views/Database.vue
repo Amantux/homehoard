@@ -2,12 +2,14 @@
 import { ref, computed, nextTick, onMounted } from 'vue'
 import { api, getToken, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
+import { useAuth } from '../stores/auth'
 import { useConfirm } from '../composables/useConfirm'
 import ErrorState from '../components/ErrorState.vue'
 import { downloadFile } from '../utils/report'
 import { isIngress } from '../utils/bugReport'
 
 const ui = useUI()
+const auth = useAuth()
 const confirm = useConfirm()
 const busy = ref(false)
 
@@ -25,12 +27,17 @@ onMounted(async () => {
   await loadDbTarget()
 })
 const dbTargetError = ref('')
+// Only the owner of the first household gets an answer here. The full backup and the move
+// to PostgreSQL ask for the same person, so only that person sees their buttons.
+const isAdmin = computed(() => !!dbTarget.value)
+const adminKnown = ref(false)
 async function loadDbTarget() {
   dbTargetError.value = ''
   try { dbTarget.value = await api.get('/db/target') } catch (e) {
     // 403 = owner-only: hide the card. Anything else is a real failure — say so.
     if (e.status !== 403) dbTargetError.value = 'Cannot load the database details. ' + (e.message || 'Check your connection, then try again.')
   }
+  adminKnown.value = !dbTargetError.value
 }
 function copyDbCoords() {
   const t = dbTarget.value
@@ -78,13 +85,42 @@ async function doImport() {
   const res = await readCsv('/items/import')
   if (!res) return
   csv.value = null
-  ui.toast(`Imported ${items(res.imported)}` + (res.skippedCount ? `. Skipped ${rows(res.skippedCount)}` : ''))
+  ui.importResult = { userId: auth.user?.id, undoing: false, imported: res.imported, skipped: res.skippedCount, left: res.itemIds || [], moved: 0,
+    link: { path: '/items', query: { createdFrom: res.createdFrom, createdTo: res.createdTo } } }
+  await nextTick()
+  donePanel.value?.focus()
+}
+
+// What the last import added: a link, and one step back. It stays until the user closes it or
+// imports again, also when the user goes to another page and back. Only for who imported.
+// { userId, imported, skipped, link, left: item ids that Undo still moves, moved, undoing, undone }
+const done = computed(() => (ui.importResult?.userId === auth.user?.id ? ui.importResult : null))
+const donePanel = ref(null)
+const UNDO_BATCH = 100 // the most that one request takes (api/misc.py)
+async function undoImport() {
+  const d = done.value
+  if (d.undoing) return
+  d.undoing = true
+  try {
+    while (d.left.length) {
+      d.moved += (await api.post('/items/import/undo', { itemIds: d.left.slice(0, UNDO_BATCH) })).moved
+      d.left = d.left.slice(UNDO_BATCH)
+    }
+    d.undone = true
+    await nextTick()
+    donePanel.value?.focus()
+  } catch (e) {
+    ui.error(`Moved ${d.moved} of ${items(d.imported)} to the Trash, then an error stopped the action: ${e.message || 'Try again.'}`)
+  } finally { d.undoing = false }
 }
 const items = (n) => `${n} item${n === 1 ? '' : 's'}`
 const rows = (n) => `${n} row${n === 1 ? '' : 's'}`
 // A Homebox file needs no translation; name only what HomeHoard had to interpret.
 const plainColumns = computed(() => (csv.value?.columns || []).filter((c) => !/^hb\./i.test(c.header)))
 const homeboxColumns = computed(() => (csv.value?.columns || []).length - plainColumns.value.length)
+const words = (text) => text.toLowerCase().replace(/[\W_]+/g, ' ').trim()
+const renamedColumns = computed(() => plainColumns.value.filter((c) => words(c.header) !== words(c.meaning)))
+const sameColumns = computed(() => plainColumns.value.length - renamedColumns.value.length)
 
 const backupBusy = ref(false)
 async function doBackup() {
@@ -115,6 +151,8 @@ async function download(path, name, done) {
   try { await downloadFile(path, name); ui.toast(done) }
   catch (e) { ui.error('Cannot download the file. Check your connection, then try again.') }
 }
+// The way this HomeHoard runs comes first.
+const installs = isIngress() ? ['addon', 'standalone'] : ['standalone', 'addon']
 const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
 </script>
 
@@ -139,12 +177,14 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
       <p v-if="csv.error" role="alert">{{ csv.error }}</p>
       <template v-else>
         <p v-if="homeboxColumns">HomeHoard found {{ homeboxColumns }} HomeHoard or Homebox column{{ homeboxColumns === 1 ? '' : 's' }}.</p>
-        <template v-if="plainColumns.length">
-          <p>HomeHoard reads your columns like this:</p>
+        <template v-if="renamedColumns.length">
+          <p>HomeHoard uses another name for {{ renamedColumns.length === 1 ? 'this column' : 'these columns' }}:</p>
           <ul class="csv-map">
-            <li v-for="c in plainColumns" :key="c.header">{{ c.header }} <span aria-hidden="true">→</span><span class="sr-only"> means </span> <strong>{{ c.meaning }}</strong></li>
+            <li v-for="c in renamedColumns" :key="c.header">{{ c.header }} <span aria-hidden="true">→</span><span class="sr-only"> means </span> <strong>{{ c.meaning }}</strong></li>
           </ul>
         </template>
+        <p v-if="sameColumns">HomeHoard uses {{ renamedColumns.length ? 'your other' : 'your' }}
+          {{ sameColumns === 1 ? 'column' : `${sameColumns} columns` }} with the same name.</p>
         <p v-if="csv.unknownColumns.length">HomeHoard does not know these columns and ignores them:
           <strong>{{ csv.unknownColumns.join(', ') }}</strong>.</p>
         <template v-if="csv.skippedCount">
@@ -167,36 +207,83 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
         <button class="secondary" :disabled="busy" @click="csv = null">{{ csv.error ? 'Close' : 'Cancel' }}</button>
       </div>
     </section>
+
+    <section v-if="done" ref="donePanel" tabindex="-1" class="csv-panel" aria-label="Import result">
+      <template v-if="done.undone">
+        <p><strong>Moved {{ items(done.moved) }} to the Trash.</strong> You can restore them from there for 30 days.
+          New locations and labels stay.</p>
+        <p v-if="done.moved < done.imported">The other imported items are not in your lists now, so HomeHoard did not move them.</p>
+      </template>
+      <template v-else>
+        <p><strong>Imported {{ items(done.imported) }}.</strong>
+          <template v-if="done.skipped"> Skipped {{ rows(done.skipped) }}.</template></p>
+        <p v-if="!done.left.length" class="muted">This import is too large to undo.</p>
+      </template>
+      <div class="row wrap">
+        <router-link v-if="done.undone" to="/trash" class="btn">Open the Trash</router-link>
+        <template v-else>
+          <router-link :to="done.link" class="btn">View imported items</router-link>
+          <button v-if="done.left.length" class="secondary" :disabled="done.undoing" @click="undoImport">
+            {{ done.undoing ? 'Moving to the Trash…' : 'Undo import' }}</button>
+        </template>
+        <button class="ghost" :disabled="done.undoing" @click="ui.importResult = null">Close</button>
+      </div>
+    </section>
   </div>
 
   <div class="card" v-if="dbBackend === 'sqlite'">
     <h2>Full backup</h2>
+    <p v-if="adminKnown && !isAdmin" class="muted m-0">Only the owner of the first household can download a full
+      backup. Ask that person for one.</p>
+    <ErrorState v-else-if="dbTargetError" :message="dbTargetError" @retry="loadDbTarget" />
+    <template v-else-if="isAdmin">
     <p class="muted" style="max-width:560px">Keep this file in a safe place: it contains your <strong>hidden
       items in plain text</strong>. The backup is a ZIP file with the full database (every item, bin,
-      location, user and setting) and all photos and documents. Only the owner of the first household
-      can download it. If that household has hidden items, unlock the vault first.</p>
+      location, user and setting) and all photos and documents. If your household has hidden items, unlock the vault first.</p>
     <button class="secondary" :disabled="backupBusy" @click="doBackup">
       {{ backupBusy ? 'Making backup…' : '⬇️ Download full backup' }}</button>
     <details class="more">
       <summary>How to restore a backup</summary>
-      <p v-if="isIngress()">Home Assistant backups include HomeHoard and are easier to restore. Follow
-        <a :href="DOCS + 'homehoard/DOCS.md#backup-and-restore'" target="_blank" rel="noopener">Backup and restore</a>
-        in the add-on documentation.</p>
-      <template v-else>
-        <ol>
-          <li>Stop HomeHoard.</li>
-          <li>In the data folder, delete <code>homehoard.db-wal</code> and <code>homehoard.db-shm</code>.</li>
-          <li>Extract the ZIP file into the data folder. Replace the files that are there.</li>
-          <li>Start HomeHoard.</li>
-        </ol>
-        <p>For checks and file permissions, read the
-          <a :href="DOCS + 'docs/runbooks/restore-failure.md'" target="_blank" rel="noopener">restore steps</a> and the
-          <a :href="DOCS + 'docs/disaster-recovery.md'" target="_blank" rel="noopener">disaster recovery document</a>.</p>
-      </template>
+      <section v-for="kind in installs" :key="kind">
+        <template v-if="kind === 'addon'">
+          <h3>Home Assistant add-on</h3>
+          <p>Use a Home Assistant backup. It includes all HomeHoard data. Home Assistant cannot restore the ZIP
+            file from this page.</p>
+          <ol>
+            <li>To make a backup, open <strong>Settings → System → Backups</strong> in Home Assistant and make a
+              backup that includes the HomeHoard add-on. Do this before you need it.</li>
+            <li>To restore, open <strong>Settings → Add-ons → HomeHoard</strong> and stop the add-on.</li>
+            <li>Open <strong>Settings → System → Backups</strong> and select the backup.</li>
+            <li>Select only the HomeHoard add-on, then restore it.</li>
+            <li>Start the add-on and check your items.</li>
+          </ol>
+          <p>Read more in <a :href="DOCS + 'homehoard/DOCS.md#backup-and-restore'" target="_blank" rel="noopener">Backup
+            and restore</a> in the add-on documentation.</p>
+        </template>
+        <template v-else>
+          <h3>Standalone install</h3>
+          <p>Use the ZIP file from this page. The data folder is the volume or folder that Docker connects to
+            <code>/data</code>. Without Docker, it is the folder in the setting <code>HBOX_DATA_DIR</code>. It
+            contains the file <code>homehoard.db</code>.</p>
+          <ol>
+            <li>Stop HomeHoard, for example with <code>docker stop homehoard</code>.</li>
+            <li>In the data folder, copy <code>homehoard.db</code> to a safe place.</li>
+            <li>In the data folder, delete <code>homehoard.db-wal</code> and <code>homehoard.db-shm</code> if they
+              are there.</li>
+            <li>Extract the ZIP file into the data folder. Replace <code>homehoard.db</code> and the
+              <code>attachments</code> folder.</li>
+            <li>Start HomeHoard, for example with <code>docker start homehoard</code>, and check your items.</li>
+          </ol>
+          <p>For checks and file permissions, read the
+            <a :href="DOCS + 'docs/runbooks/restore-failure.md'" target="_blank" rel="noopener">restore steps</a> and the
+            <a :href="DOCS + 'docs/disaster-recovery.md'" target="_blank" rel="noopener">disaster recovery document</a>.</p>
+        </template>
+      </section>
     </details>
+    </template>
   </div>
 
-  <details class="card advanced">
+  <details v-if="isAdmin || (dbTargetError && dbBackend !== 'sqlite')" class="card advanced">
   <summary><h2>Advanced: database server</h2>
     <span class="muted">PostgreSQL, and one database for more apps. Most homes do not need this.</span></summary>
   <div v-if="dbBackend === 'sqlite'">
@@ -255,12 +342,14 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
 .csv-panel p { margin: 10px 0 4px; }
 .csv-panel ul { margin: 0 0 8px; padding-left: 20px; }
 .csv-panel .row { margin-top: 14px; }
-.csv-panel button { min-height: 44px; }
+.csv-panel button, .csv-panel .btn { min-height: 44px; }
 .csv-map { columns: 2 180px; }
 summary { cursor: pointer; min-height: 44px; }
 @media (pointer: coarse) { button { min-height: 44px; } }
 .more { margin-top: 10px; }
 .more summary { display: list-item; padding: 10px 0; color: var(--accent); }
+.more h3 { margin: 14px 0 4px; }
+.more code { overflow-wrap: anywhere; }
 .more ol { margin: 0; padding-left: 20px; }
 .advanced > summary h2 { display: inline; }
 .advanced > summary .muted { display: block; margin-top: 4px; font-size: 0.85rem; }

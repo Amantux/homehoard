@@ -6,7 +6,8 @@
 
 `?location=<id>` (with its sub-locations) and `?label=<id>` narrow a filterable
 report. An unknown id, and one of another household, is a 404: a report never
-silently covers more than the caller asked for.
+silently covers more than the caller asked for. `?missing=<gap>` keeps, in the report
+about missing information, the items that lack that one fact.
 
 Read-only and group-scoped. Value is the DOCUMENTED value (purchase price ×
 quantity) — the data we actually hold; no depreciation/replacement is invented.
@@ -22,6 +23,7 @@ from flask import Blueprint, Response, abort, jsonify, request
 from ..auth import current_group, login_required
 from ..extensions import db
 from ..models import Label, Location
+from ..services.completeness import normalize_gap
 from ..services.csv_io import _csv_safe
 from .lookup import location_path_str
 from .reports_registry import REPORTS, ReportSpec, Scope, location_scope
@@ -53,11 +55,15 @@ def _build(spec):
     """(payload, filters) for this request; ``filters`` names what narrowed it."""
     location_id = request.args.get("location") or None
     label_id = request.args.get("label") or None
+    missing = request.args.get("missing") or None
     gid = current_group().id
-    if not (location_id or label_id):
+    if not (location_id or label_id or missing):
         return spec.build(db, gid), {}
     if not spec.filterable:
         _refuse("This report has no location or label filter.", 422)
+    gap = normalize_gap(missing)
+    if missing and not (spec.by_gap and gap):
+        _refuse("This report has no such filter for missing information.", 422)
     filters, location_ids = {}, None
     if location_id:
         loc = _owned(Location, location_id, "location")
@@ -66,7 +72,9 @@ def _build(spec):
     if label_id:
         label = _owned(Label, label_id, "label")
         filters["label"] = {"id": label.id, "name": label.name}
-    return spec.build(db, gid, Scope(location_ids, label_id)), filters
+    if gap:
+        filters["missing"] = {"id": gap}
+    return spec.build(db, gid, Scope(location_ids, label_id, gap)), filters
 
 
 def _json(spec):

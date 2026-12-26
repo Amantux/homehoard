@@ -9,7 +9,8 @@ from sqlalchemy.orm import selectinload
 from ..extensions import db
 from ..models import Item, Bin, Location, Label
 from ..auth import login_required, current_group
-from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
+from ..schemas.serializers import (_fmt_asset, bin_out, iso, item_out, item_summary, location_out,
+                                   num)
 from ..services import resolve
 from ..services import vault
 
@@ -147,6 +148,17 @@ def item_word_match(q):
     return db.and_(*conds)
 
 
+# How many of the items in a bin or location a search row names.
+_CONTENTS_SHOWN = 3
+
+
+def _contents(place) -> dict:
+    """How many items a place holds and the names of the first few, by what may be read."""
+    items = vault.readable_items(place.items)
+    return {"count": len(items),
+            "contents": sorted((i.name for i in items), key=str.casefold)[:_CONTENTS_SHOWN]}
+
+
 def _search_items(gid, q, limit):
     query = vault.visible(db.session.query(Item).filter_by(group_id=gid))
     if q:
@@ -164,6 +176,11 @@ def _search_items(gid, q, limit):
             "description": i.description or "",
             "notes": i.notes or "",
             "imageId": next((a.document_id for a in i.attachments if a.primary), None),
+            "assetId": _fmt_asset(i.asset_id) if i.asset_id else None,
+            "createdAt": iso(i.created_at),
+            "checkedOut": i.checked_out,
+            "checkedOutTo": i.checked_out_to or "",
+            "checkoutDue": iso(i.checkout_due),
         }
         for i in query.options(
             selectinload(Item.attachments),
@@ -186,7 +203,7 @@ def _search_bins(gid, q, limit):
             "id": b.id,
             "name": b.name,
             "where": location_path_str(b.location) if b.location else "",
-            "count": len(vault.readable_items(b.items)),
+            **_contents(b),
             "description": b.description or "",
         }
         for b in query.order_by(Bin.name.asc()).limit(_RANK_POOL).all()
@@ -204,7 +221,7 @@ def _search_locations(gid, q, limit):
             "id": loc.id,
             "name": loc.name,
             "where": location_path_str(loc.parent) if loc.parent else "",
-            "count": len(vault.readable_items(loc.items)),
+            **_contents(loc),
             "description": loc.description or "",
         }
         for loc in query.order_by(Location.name.asc()).limit(_RANK_POOL).all()
@@ -232,6 +249,17 @@ def _near(gid, q, types) -> list[dict]:
     return out
 
 
+def _understood(q, find):
+    """``(rows, the words they answer)`` for a query or a question. ``find`` runs one search.
+    The words as they are win if a name has them ("The Hobbit"). If not, a question is
+    asked again without its question words, which can only find more."""
+    rows = find(q)
+    core = resolve.without_question(q)
+    if core == q or any(r["matchedOn"] == "name" for r in rows):
+        return rows, q
+    return find(core), core
+
+
 @bp.get("/search")
 @login_required
 def search():
@@ -250,13 +278,12 @@ def search():
     gid = current_group().id
 
     types = request.args.get("types", "item,bin,location").split(",")
-    results = []
-    if "item" in types:
-        results += _search_items(gid, q, limit)
-    if "bin" in types:
-        results += _search_bins(gid, q, limit)
-    if "location" in types:
-        results += _search_locations(gid, q, limit)
+    finders = {"item": _search_items, "bin": _search_bins, "location": _search_locations}
+
+    def find(words):
+        return [row for kind, finder in finders.items() if kind in types
+                for row in finder(gid, words, limit)]
+    results, q = _understood(q, find)
     out = {"results": results, "total": len(results)}
     if request.args.get("near", "").lower() == "true":
         out["near"] = _near(gid, q, types) if q and not results else []
@@ -301,7 +328,7 @@ def resolve_one():
 
     finder = {"item": _search_items, "bin": _search_bins,
               "location": _search_locations}[kind]
-    decision = resolve.decide(finder(gid, q, 100), q)
+    decision = resolve.decide(*_understood(q, lambda words: finder(gid, words, 100)))
     if decision["confidence"] == "high":
         row = decision["match"]
         obj = db.session.get(model, row["id"])

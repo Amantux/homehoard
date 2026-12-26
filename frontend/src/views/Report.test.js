@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { shortDate } from '../format'
 
 vi.mock('../api', () => ({
-  api: { getReports: vi.fn(), getReport: vi.fn(), get: vi.fn() },
+  api: { getReports: vi.fn(), getReport: vi.fn(), get: vi.fn(), patch: vi.fn() },
   apiUrl: (p) => '/api/v1' + p,
   getToken: () => 'tok',
 }))
@@ -349,7 +349,7 @@ describe('Report inventory data-completeness', () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
     const text = wrapper.text()
-    expect(text).toContain('Data completeness')
+    expect(text).toContain('Missing information')
     expect(text).toContain('Missing value')
     expect(text).toContain('Missing purchase date')
     expect(text).toContain('Missing purchase date: 1')
@@ -457,7 +457,7 @@ describe('Report inventory attention', () => {
     expect(targets).toContain('/items/i2')
   })
 
-  it('puts the items that only lack information in one line with a link', async () => {
+  it('does not mix items that only lack information with the alerts', async () => {
     const gap = (id) => ({ id, name: 'Thing ' + id, severity: 'incomplete', reasons: ['incomplete_key_facts'], gap: 'No warranty', due: null })
     api.getReport.mockResolvedValue(makeAttentionReport([
       { id: 'p', name: 'Projector', severity: 'overdue', reasons: ['checkout_overdue', 'incomplete_key_facts'],
@@ -465,11 +465,60 @@ describe('Report inventory attention', () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
     const rows = wrapper.findAll('.attention-list li')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(1)
     expect(rows[0].text()).toContain('Overdue')
-    // The projector lacks information too, so the count covers it.
-    expect(rows[1].text()).toContain('3 items')
-    expect(rows[1].find('a').attributes('href')).toBe('/reports/completeness')
+    expect(wrapper.text()).not.toContain('Incomplete')
+    // They are counted apart, and the gap that makes the total wrong comes first.
+    expect(wrapper.findAll('.gap-links a')[0].text()).toBe('Missing value: 1')
+    wrapper.unmount()
+    api.getReport.mockResolvedValue(makeAttentionReport([gap('a')]))
+    wrapper = (await mountReport('/reports/inventory')).wrapper
+    expect(wrapper.text()).toContain('Nothing needs attention')
+  })
+
+  it('marks an item as insured from the list, with Undo', async () => {
+    const { useUI } = await import('../stores/ui')
+    const report = (insured) => ({ ...makeGapReport(), items: GAP_ITEMS.map((i) => (i.id === 'i1' ? { ...i, insured } : i)) })
+    api.getReport.mockResolvedValue(report(false))
+    wrapper = (await mountReport('/reports/inventory')).wrapper
+    const box = () => wrapper.get('input[aria-label="NoValue is insured"]')
+    expect(box().element.checked).toBe(false)
+
+    api.getReport.mockResolvedValue(report(true))
+    await box().setValue(true)
+    await flushPromises()
+    expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { insured: true })
+    expect(box().element.checked).toBe(true)
+    expect(wrapper.find('.report').exists()).toBe(true) // no loading card in between
+
+    api.getReport.mockResolvedValue(report(false))
+    await useUI().toasts.at(-1).action.run()
+    await flushPromises()
+    expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { insured: false })
+    expect(box().element.checked).toBe(false)
+
+    api.patch.mockRejectedValueOnce(new Error('Backup in progress.'))
+    await box().setValue(true)
+    await flushPromises()
+    expect(box().element.checked).toBe(false) // never shows what the server refused
+    expect(useUI().toasts.at(-1).message).toContain('Backup in progress.')
+  })
+
+  it('narrows Missing information to one gap, and no other report', async () => {
+    api.get.mockResolvedValue([])
+    api.getReport.mockResolvedValue({ filterable: true, filters: { missing: { id: 'value' } }, columns: [], rows: [] })
+    wrapper = (await mountReport('/reports/completeness?missing=value')).wrapper
+    expect(api.getReport).toHaveBeenLastCalledWith('completeness', '?missing=value')
+    expect(wrapper.find('.filter-text').text()).toBe('Missing value')
+    const select = wrapper.findAll('select').at(-1)
+    await select.setValue('photo')
+    await flushPromises()
+    expect(api.getReport).toHaveBeenLastCalledWith('completeness', '?missing=photo')
+    wrapper.unmount()
+    api.getReport.mockResolvedValue({ ...makeGapReport(), filterable: true, filters: {} })
+    wrapper = (await mountReport('/reports/inventory?missing=value')).wrapper
+    expect(api.getReport).toHaveBeenLastCalledWith('inventory')
+    expect(wrapper.findAll('.report-filter')).toHaveLength(2)
   })
 
   it('shows the all-clear line when nothing needs attention', async () => {
@@ -629,11 +678,11 @@ describe('Report plain-language severity labels', () => {
     const chips = wrapper.findAll('.chip')
     const texts = chips.map((c) => c.text().trim())
     // The covered aggregate keeps its plain-language word; the status chips
-    // read the shared util’s plain-language label, e.g. "1 Expiring soon".
+    // each say what is counted.
     expect(texts.join(' ')).toContain('covered')
-    expect(texts).toContain('1 Expiring soon')
-    expect(texts).toContain('0 Expired')
-    expect(texts).toContain('0 None')
+    expect(texts).toContain('1 expiring soon')
+    expect(texts).toContain('0 expired')
+    expect(texts).toContain('0 with no warranty date')
   })
 
   it('renders each item’s warranty status as a visible plain-language label', async () => {

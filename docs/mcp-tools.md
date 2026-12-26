@@ -19,9 +19,9 @@ MCP has no field for tool groups, so a client gets the family in three ways:
 
 | Tool | Title | Access | What it does |
 |---|---|---|---|
-| `where_is` | Where is it? | read | Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location. |
+| `where_is` | Where is it? | read | Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location, and who has it if it is lent out. |
 | `search_inventory` | Search inventory | read | Search items, bins and locations. Returns rows with ids that the other tools accept. |
-| `get_item` | Item details | read | Show the details of ONE item: quantity, each place it is stocked, labels, notes, checkout state, warranty. |
+| `get_item` | Item details | read | Show the details of ONE item: who has it if it is lent out, quantity, each place it is stocked, labels, notes, warranty. |
 | `get_bin_contents` | Bin contents | read | List the items in one bin (box, drawer, tote), with the quantity in that bin. |
 | `get_location_contents` | Location contents | read | List the items and bins in one location (room, shelf, cupboard), with the quantity in that location. |
 

@@ -309,7 +309,7 @@ The card reads the `recent`, `locations` and `items` attributes of the `total_it
   location of the bin. If you delete a bin, its items stay.
 - **Trash** — a deleted item, bin or location stays in **Utilities → Trash** for 30 days, with its
   photos, codes and history. Select **Undo** in the message after a delete, or **Restore** in the
-  Trash. HomeHoard keeps up to 1000 entries for each household.
+  Trash. HomeHoard keeps up to 1000 entries for each household. If you undo an import, it can keep more.
 - **Check in / out** — one tap checks an item out. You can then add a person, a due
   date and notes. `/checkouts` lists the items that are out and shows which are overdue.
 - **Search** — press `/` or use the top bar to find items, bins and locations with their
@@ -584,7 +584,7 @@ For the add-on options, see [`homehoard/DOCS.md`](homehoard/DOCS.md#options).
 
 The JSON REST API is under `/api/v1` and follows the homebox routes, for example `/items`,
 `/items/{id}` (GET/PUT/PATCH/DELETE), `/items/import`, `/items/import/preview`,
-`/items/import/sample`, `/items/export`, `/locations`,
+`/items/import/undo`, `/items/import/sample`, `/items/export`, `/locations`,
 `/locations/tree`, `/labels`, `/groups/statistics`, `/users/login`, `/users/self`,
 `/notifiers`, `/actions/*`, `/qrcode`, `/status`.
 

@@ -384,11 +384,29 @@ def _resolve(name_or_id: str, kind: str = "item"):
     return None, data.get("candidates") or []
 
 
-def _describe_candidate(c: dict) -> str:
-    """One candidate as a line a user can actually choose between."""
+def _alike(rows: list[dict]) -> list[bool]:
+    """For each row: does another one have the same name and place? Capital letters do not
+    count, because a person cannot hear them."""
+    keys = [(r.get("type"), str(r.get("name")).casefold(), r.get("where")) for r in rows]
+    return [keys.count(key) > 1 for key in keys]
+
+
+def _marks(row: dict) -> list[str]:
+    """What else a person can check on an item: the number on its label, and its age."""
+    return [f"{label} {value}" for label, value in (
+        ("asset ID", row.get("assetId")), ("added", _day(row.get("createdAt")))) if value]
+
+
+def _describe_candidate(c: dict, alike: bool = False) -> str:
+    """One candidate as a line a user can actually choose between. ``alike``: another
+    one has the same name and place, so say what else a person can check."""
     bits = [f"{c.get('name')} (id {c.get('id')})"]
     if c.get("where"):
         bits.append(f"in {c['where']}")
+    if alike:
+        if c.get("quantity") is not None:
+            bits.append(f"quantity {c['quantity']}")
+        bits += _marks(c)
     labels = [lbl for lbl in (c.get("labels") or []) if lbl]
     if labels:
         bits.append(f"labels: {', '.join(labels[:4])}")
@@ -401,7 +419,7 @@ def _describe_candidate(c: dict) -> str:
 
 def _clarify(name_or_id: str, candidates: list[dict], kind: str = "item") -> str:
     """Ask which was meant. Returned INSTEAD of acting, so nothing is changed."""
-    listed = "; ".join(_describe_candidate(c) for c in candidates)
+    listed = "; ".join(map(_describe_candidate, candidates, _alike(candidates)))
     return (f"'{name_or_id}' matches several {kind}s: {listed}. "
             f"Nothing was changed. Show these to the user, ask which one they "
             f"mean, then call again with the id of that {kind}.")
@@ -451,6 +469,22 @@ def _due_text(item: dict) -> str:
     return f", due {date.fromisoformat(day):%A} {day}" if day else ""
 
 
+def _loan_text(item: dict) -> str | None:
+    """"to Priya, due back 2026-12-31" for a lent item, else None: its place is then not
+    where it is."""
+    if not item.get("checkedOut"):
+        return None
+    due = _day(item.get("checkoutDue"))
+    return f"to {item.get('checkedOutTo') or 'someone'}" + (f", due back {due}" if due else "")
+
+
+def _contents_text(row: dict) -> str:
+    """", 4 items: Tent, Stove, Lamp and 1 more" for a bin or location."""
+    names, count = row.get("contents") or [], row.get("count", 0)
+    more = f" and {count - len(names)} more" if count > len(names) else ""
+    return f"{count} item{'' if count == 1 else 's'}" + (f": {', '.join(names)}{more}" if names else "")
+
+
 def _capped(rows: list, limit: int) -> list:
     """``rows`` cut to ``limit`` when one is given (0 = all, the default)."""
     return rows[:limit] if limit and limit > 0 else rows
@@ -466,26 +500,38 @@ def _capped(rows: list, limit: int) -> list:
 # --------------------------------------------------------------------------- #
 @_tool
 def where_is(query: Query) -> str:
-    """Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location.
+    """Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location, and who has it if it is lent out.
     Use for a quick or spoken answer. For ids or a longer list, use search_inventory. For the details of one item, use get_item.
-    query: words from the name, label, brand or notes, e.g. "cordless drill".
+    query: words from the name, label, brand or notes, e.g. "cordless drill". A question such as "where are my batteries" also works.
     """
+    if not query.strip(" ?!.,"):
+        return "What do you want to find? Give a name."
     results = _get("/search", {"q": query}).get("results", [])
     if not results:
         return (f"I could not find '{query}' in the inventory.{_near(query)} Try a "
                 f"shorter or different word.")
     lines = []
-    for r in results[:5]:
+    for r, alike in zip(results[:5], _alike(results)):
         if r["type"] == "item":
-            lines.append(f"{r['name']} — {r['where'] or 'unassigned'}")
+            place = r["where"] or "unassigned"
+            if loan := _loan_text(r):
+                place = f"lent out {loan}. Its usual place: {place}"
+            quantity = r.get("quantity")
+            facts = (["none left"] if quantity == 0 else
+                     [f"quantity {quantity}"] if alike or quantity != 1 else [])
+            facts += _marks(r) if alike else []
+            lines.append(f"{r['name']} — {place}" + (f" ({', '.join(facts)})" if facts else ""))
         elif r["type"] == "bin":
             loc = f" in {r['where']}" if r.get("where") else ""
-            lines.append(f"{r['name']} (bin{loc}, {r.get('count', 0)} items)")
+            lines.append(f"{r['name']} (bin{loc}, {_contents_text(r)})")
         else:
-            lines.append(f"{r['name']} (location, {r.get('count', 0)} items)")
+            lines.append(f"{r['name']} (location, {_contents_text(r)})")
     if len(results) > 5:
         lines.append(f"(+{len(results) - 5} more matches; use search_inventory "
                      f"to see them)")
+    if any(r["type"] != "item" and r.get("count", 0) > len(r.get("contents") or [])
+           for r in results[:5]):
+        lines.append("(For all the items in a place, use get_location_contents or get_bin_contents)")
     return "\n".join(lines)
 
 
@@ -494,7 +540,7 @@ def search_inventory(query: Query, types: str = "", limit: int = 25) -> list[dic
     """Search items, bins and locations. Returns rows with ids that the other tools accept.
     Finds items that contain every word, in any order, in the name, labels, description, brand, model or notes. Bins and locations: name and description only.
     query: e.g. "aa batteries". types: optional comma list, e.g. "item" or "bin,location". limit: most rows for each type (default 25, max 100).
-    Each row: type (item|bin|location), id, name, where. Items add quantity, labels, description. Bins and locations add count. Empty fields are left out.
+    Each row: type (item|bin|location), id, name, where. An item that is lent out has lentOut (to whom, until when): it is not in its place. Items add quantity, labels, description. Bins and locations add count and contents (the first names). Empty fields are left out.
     """
     params: dict = {"q": query, "limit": limit}
     if types.strip():
@@ -505,17 +551,17 @@ def search_inventory(query: Query, types: str = "", limit: int = 25) -> list[dic
             return "There is nothing to list."
         return (f"Nothing matches '{query}'.{_near(query, params.get('types', ''))} Try a "
                 f"shorter or different word.")
-    return [_row({**r, "description": (r.get("description") or "")[:140],
+    return [_row({**r, "lentOut": _loan_text(r), "description": (r.get("description") or "")[:140],
                   # Says why a row is here when its name does not.
                   "matchedOn": None if r.get("matchedOn") == "name" else r.get("matchedOn")},
-                 "type", "id", "name", "where", "quantity", "count", "labels",
+                 "type", "id", "name", "lentOut", "where", "quantity", "count", "contents", "labels",
                  "description", "matchedOn")
             for r in rows]
 
 
 @_tool
 def get_item(name_or_id: ItemRef) -> dict:
-    """Show the details of ONE item: quantity, each place it is stocked, labels, notes, checkout state, warranty.
+    """Show the details of ONE item: who has it if it is lent out, quantity, each place it is stocked, labels, notes, warranty.
     Use when you know which item the user means. To look for items, use where_is or search_inventory.
     name_or_id: the item's name or id, e.g. "Cordless drill".
     Ambiguous name: returns {needsClarification, candidates}. Ask the user, then call again with the id.
@@ -525,7 +571,9 @@ def get_item(name_or_id: ItemRef) -> dict:
         return _clarify_dict(name_or_id, candidates)
     if not item:
         return {"error": _no_match(name_or_id)}
+    loan = _loan_text(item)
     return {
+        **({"lentOut": loan} if loan else {}),
         "id": item["id"],
         "name": item["name"],
         "description": item.get("description"),
@@ -641,7 +689,7 @@ def record_purchase(name: ItemName, quantity: float, place: str = "") -> str:
     if candidates:
         return _clarify(name, candidates)
     if not item:
-        return _no_match(name)
+        return f"{_no_match(name)} If it is a new item, use create_item."
     if quantity <= 0:
         return "Nothing was changed. quantity must be more than 0."
     holdings = item.get("holdings") or []
@@ -930,7 +978,9 @@ def check_out_item(name: ItemName, person: str = "", due: str = "") -> str:
     if not item:
         return _no_match(name)
     if item.get("checkedOut"):
-        return f"{item['name']} is already checked out to {item.get('checkedOutTo') or 'someone'}."
+        return (f"{item['name']} is already checked out {_loan_text(item)}. Nothing was changed. "
+                f"To change the person or due date, use set_checkout_details. When it is back, "
+                f"use check_in_item.")
     try:
         out = _post(f"/items/{item['id']}/checkout",
                     {"person": person, "due": due.strip() or None})
@@ -1003,6 +1053,8 @@ def update_item(
     if not payload:
         return "Nothing was changed. Pass at least one field to change."
     _patch(f"/items/{item['id']}", payload)
+    if payload == {"quantity": 0}:
+        return f"{item['name']}: none left (quantity is now 0). The item stays in the inventory."
     return f"Changed {item['name']} ({', '.join(payload)})."
 
 
@@ -1197,7 +1249,7 @@ def inventory_statistics() -> dict:
 @_tool
 def inventory_value() -> dict:
     """Show what the inventory is worth: total, insured and uninsured value, and value by location and by label.
-    This is the value of items owned now, NOT money spent. For "what did I spend?", use purchasesByMonth and tell the user what purchasesNote says.
+    This is the value of items owned now, NOT money spent. For "what did I spend?", read the purchasesByMonth field of this result, and tell the user what its purchasesNote field says.
     Use for insurance or "what is in the garage worth?". For counts, use inventory_statistics.
     """
     r = _get("/reports/inventory")

@@ -488,6 +488,9 @@ _PARAMS_WITHOUT_HANDLES = {
     "limit", "page", "pageSize", "order",
     # /ha/calendar's range, opened wide in _param_combinations.
     "start", "end",
+    # When an item was made, for the items of one import. Narrows a list that the vault
+    # has already filtered; test_csv_import_undo.py has a hidden item in the range.
+    "createdFrom", "createdTo",
     # /qrcode draws what it is given, from no table.
     "data",
     # Narrow what the routes above already walk, by something other than an item.
@@ -900,7 +903,9 @@ def test_no_registered_get_route_leaks_a_hidden_item(auth_client, app):
     wrong = sorted((url, s) for (rule, url), (s, _) in opened.items()
                    if "<" in rule and s != 200 and not rule.endswith("/identify/<code>")
                    # The digest has no filters and says so, vault open or not.
-                   and not (s == 422 and "/reports/attention" in url))
+                   and not (s == 422 and "/reports/attention" in url)
+                   # Only one report can be narrowed to a gap, and the others say so.
+                   and not (s == 422 and "missing=" in url and "/completeness" not in url))
     assert wrong == [], f"never really reached with these arguments: {wrong}"
     shown = {rule for (rule, _), (_, body) in opened.items() if MARK.encode() in body}
     assert _SHOWN_WHEN_UNLOCKED - shown == set(), (
@@ -1180,6 +1185,7 @@ _BODY_HANDLES = {
     "POST /api/v1/qr-tags": lambda h: {"kind": "item", "targetId": h},
     "POST /api/v1/stocktakes/<stocktake_id>/lines": lambda h: {
         "holdingId": h, "recorded": 1, "outcome": "missing"},
+    "POST /api/v1/items/import/undo": lambda h: {"itemIds": [h]},
     "POST /api/v1/items/<item_id>/merge": lambda h: {"sourceId": h},
 }
 # Named by its placement, not by its own id.
@@ -1364,7 +1370,13 @@ def test_no_write_route_takes_a_hidden_item_in_its_body(auth_client, app):
     _unlock(auth_client)
     for route in _BODY_HANDLES:
         missing = send(route, absent).status_code
-        assert send(route, handle(route)).status_code != missing, f"{route} never reached the row"
+        reached = send(route, handle(route))
+        if route == "POST /api/v1/items/import/undo":  # says how many it moved, not a 404
+            assert reached.get_json() == {"moved": 1}, f"{route} never reached the row"
+            entry = auth_client.get("/api/v1/trash").get_json()["items"][0]["id"]
+            assert auth_client.post(f"/api/v1/trash/{entry}/restore", json={}).status_code == 200
+            continue
+        assert reached.status_code != missing, f"{route} never reached the row"
 
 
 # ---- what the sweep found, each under its own name --------------------------

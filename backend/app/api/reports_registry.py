@@ -33,6 +33,7 @@ from ..services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from ..services.report_dates import is_expiring, is_past_due, today_local
 from ..services.restock import restock_suggestions
 from ..timeutil import as_utc, utcnow
+from .lookup import location_path_str
 
 _EXPIRING_SOON_DAYS = 60
 # Sentinel sorting after any real (aware-UTC) due date.
@@ -60,6 +61,8 @@ class ReportSpec:
     # payload -> table rows: dicts with the column keys and ``itemId`` (the link).
     rows: Callable[[dict], list] = field(default=lambda payload: _item_rows(payload))
     filterable: bool = False
+    # Also takes one gap (services/completeness): only the items that lack that fact.
+    by_gap: bool = False
 
     @property
     def csv_columns(self) -> tuple:
@@ -81,6 +84,7 @@ class Scope:
 
     location_ids: Optional[frozenset] = None
     label_id: Optional[str] = None
+    gap: Optional[str] = None
 
 
 _EVERYTHING = Scope()
@@ -188,6 +192,7 @@ def _row(i, group, now, scope=_EVERYTHING):
         "id": i.id,
         "name": i.name,
         "location": location.name if location else "",
+        "locationPath": location_path_str(location),
         "labels": [lbl.name for lbl in i.labels],
         "serialNumber": i.serial_number or "",
         "purchaseFrom": i.purchase_from or "",
@@ -211,7 +216,10 @@ def _row(i, group, now, scope=_EVERYTHING):
     return r
 
 
-def _by_location(items, scope):
+def _by_location(items, scope, group_id):
+    # Held for the loop: each parent on a path then comes from the session.
+    held = db.session.query(Location).filter_by(group_id=group_id).all()
+    paths = {loc.id: location_path_str(loc) for loc in held}
     agg = {}
     for i in items:
         here = {}
@@ -219,7 +227,7 @@ def _by_location(items, scope):
             if loc is not None:
                 here[loc] = here.get(loc, 0) + (qty or 0)
         for loc, qty in here.items():
-            b = agg.setdefault(loc.id, {"name": loc.name, "count": 0, "value": 0.0})
+            b = agg.setdefault(loc.id, {"id": loc.id, "name": paths[loc.id], "count": 0, "value": 0.0})
             b["count"] += 1
             b["value"] = round(
                 b["value"] + money.out(money.line_total(i.purchase_price, qty)), 2)
@@ -406,7 +414,7 @@ def inventory_payload(db, group_id, scope=_EVERYTHING) -> dict:
             "completeness": missing,
             "attention": attention,
         },
-        "byLocation": _by_location(items, scope),
+        "byLocation": _by_location(items, scope, group_id),
         "byLabel": _by_label(items, scope),
         "expiring": expiring,
         "items": sorted(rows, key=lambda r: r["lineValue"], reverse=True),
@@ -446,6 +454,10 @@ def digest_payload(db, group_id) -> dict:
 
 # The key facts a completeness report looks at, in wire order: per-item flag
 # plus the per-field missing count it feeds.
+# The same facts by the names that GET /items?missing= uses, in the same order.
+_GAP_FLAGS = dict(zip(COMPLETENESS_FIELDS, (
+    "hasValue", "hasPhoto", "hasLocation", "hasLabel", "hasWarranty", "hasPurchaseDate")))
+
 _COMPLETENESS_FIELDS = (
     ("hasValue", "Purchase value"),
     ("hasPhoto", "Photo"),
@@ -476,6 +488,10 @@ def completeness_payload(db, group_id, scope=_EVERYTHING) -> dict:
     rows = [_row(i, group, now, scope) for i in items]
 
     flags = {i.id: _completeness(i) for i in items}
+    # No price first: only that gap makes the total value wrong.
+    rows.sort(key=lambda r: (flags[r["id"]]["hasValue"], r["name"].casefold()))
+    # The counts stay those of every gap, so a page can offer the others.
+    wanted = [_GAP_FLAGS[scope.gap]] if scope.gap else [k for k, _ in _COMPLETENESS_FIELDS]
     missing_by_field: dict = {key: [] for key, _label in _COMPLETENESS_FIELDS}
     for i in items:
         for key, _label in _COMPLETENESS_FIELDS:
@@ -501,7 +517,7 @@ def completeness_payload(db, group_id, scope=_EVERYTHING) -> dict:
         "items": [
             {**r, "missingFields": [k for k, _ in _COMPLETENESS_FIELDS if not flags[r["id"]][k]]}
             for r in rows
-            if any(not flags[r["id"]][k] for k, _ in _COMPLETENESS_FIELDS)
+            if any(not flags[r["id"]][k] for k in wanted)
         ],
     }
 
@@ -632,6 +648,7 @@ REPORTS: list[ReportSpec] = [
         build=completeness_payload,
         rows=_completeness_rows,
         filterable=True,
+        by_gap=True,
         columns=(
             Column("name", "Item"), Column("location", "Location"),
             Column("missing", "Missing", "list"),

@@ -186,6 +186,21 @@ function day(v) {
   return v ? new Date(v).toLocaleDateString() : '—'
 }
 
+// A code that nobody can use any more is only a line in the list: no question first.
+async function deleteInvite(inv) {
+  revokingId.value = inv.id
+  try {
+    await api.del(`/groups/invitations/${inv.id}`)
+    if (created.value?.id === inv.id) created.value = null
+    ui.toast('Invitation deleted')
+    await refresh()
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    revokingId.value = ''
+  }
+}
+
 const revokingId = ref('')
 async function revoke(inv) {
   const ok = await confirm({
@@ -317,11 +332,14 @@ async function revoke(inv) {
         <tbody>
           <tr v-for="inv in invitations" :key="inv.id">
             <td>{{ day(inv.createdAt) }}</td>
-            <td>{{ day(inv.expiresAt) }} <span v-if="inviteState(inv)" class="badge warn">{{ inviteState(inv) }}</span>
+            <td>{{ day(inv.expiresAt) }} <span v-if="inviteState(inv) === 'Expired'" class="badge warn">Expired</span>
               <div class="hh-sub hh-created-inline">Created {{ day(inv.createdAt) }}</div></td>
-            <td class="num">{{ inv.uses }}</td>
+            <td class="num"><span v-if="inviteState(inv) === 'Used up'" class="badge hh-nowrap">Used up</span>
+              <template v-else>{{ inv.uses }}</template></td>
             <td class="hh-actions">
-              <button class="secondary sm" :disabled="revokingId === inv.id" @click="revoke(inv)">
+              <button v-if="inviteState(inv)" class="secondary sm" :disabled="revokingId === inv.id"
+                      @click="deleteInvite(inv)">{{ revokingId === inv.id ? 'Deleting…' : 'Delete' }}</button>
+              <button v-else class="secondary sm" :disabled="revokingId === inv.id" @click="revoke(inv)">
                 {{ revokingId === inv.id ? 'Revoking…' : 'Revoke' }}</button>
             </td>
           </tr>
@@ -337,6 +355,7 @@ async function revoke(inv) {
 .hh-head { padding: 20px 20px 12px; }
 .hh-sub { color: var(--muted); font-size: 0.82rem; margin-top: 2px; overflow-wrap: anywhere; }
 .hh-role-inline, .hh-created-inline { display: none; }
+.hh-nowrap { white-space: nowrap; }
 .hh-you { margin-left: 6px; }
 .hh-owner { color: var(--text); }
 .hh-actions-col { width: 1%; }

@@ -222,6 +222,38 @@ describe('the Household page', () => {
     expect(api.del).toHaveBeenCalledWith('/groups/invitations/i9')
   })
 
+  it('offers Delete, not Revoke, for a code that nobody can use, and says why', async () => {
+    const base = { expiresAt: '2999-01-01T00:00:00+00:00', createdAt: '2026-12-01T00:00:00+00:00' }
+    invitations = [{ ...base, id: 'used', uses: 0 }, { ...base, id: 'old', uses: 1, expiresAt: '2020-01-01T00:00:00+00:00' }]
+    await mountPage()
+    const cells = wrapper.findAll('.hh-invites tbody tr').map((r) => r.findAll('td').map((c) => c.text()))
+    expect(cells[0][1]).not.toContain('Used up')
+    expect(cells[0][2]).toBe('Used up')
+    expect(cells[1][1]).toContain('Expired')
+    expect(btn(wrapper, 'Revoke')).toBeUndefined()
+    await btn(wrapper, 'Delete').trigger('click')
+    await flushPromises()
+    expect(api.del).toHaveBeenCalledWith('/groups/invitations/used')
+  })
+
+  it('Delete also removes the code of that invitation from the page', async () => {
+    const made = { id: 'new', uses: 1, expiresAt: '2999-01-01T00:00:00+00:00', createdAt: '2026-12-01T00:00:00+00:00' }
+    const other = { ...made, id: 'other', uses: 0 }
+    invitations = [other]
+    api.post.mockResolvedValue({ ...made, token: 'SECRETCODE' })
+    await mountPage()
+    invitations = [other, { ...made, uses: 0 }] // somebody used it before the list came
+    await btn(wrapper, 'Create invitation').trigger('click')
+    await flushPromises()
+    const rowDelete = (n) => wrapper.findAll('.hh-invites tbody tr button')[n]
+    await rowDelete(0).trigger('click') // another one: the code stays
+    await flushPromises()
+    expect(wrapper.text()).toContain('SECRETCODE')
+    await rowDelete(1).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('SECRETCODE')
+  })
+
   it('teaches what an invitation is when there are none', async () => {
     await mountPage()
     expect(wrapper.text()).toContain('No invitations')
