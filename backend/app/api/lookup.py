@@ -206,10 +206,33 @@ def _search_locations(gid, q, limit):
     return _rank(rows, q, limit)
 
 
+def _near(gid, q, types) -> list[dict]:
+    """Things with a name like ``q`` spelled wrong. Items go through the vault like any
+    other read, so a hidden one is never suggested. Names first, then the places of
+    only the few that are left."""
+    models = {"item": Item, "bin": Bin, "location": Location}
+    rows = []
+    for kind, model in models.items():
+        if kind in types:
+            query = db.session.query(model.id, model.name).filter(model.group_id == gid)
+            if kind == "item":
+                query = vault.visible(query)
+            rows += [{"type": kind, "id": i, "name": name} for i, name in query]
+    out = resolve.near(q, rows)
+    for row in out:
+        obj = db.session.get(models[row["type"]], row["id"])
+        place = obj.location if row["type"] == "bin" else getattr(obj, "parent", None)
+        row["where"] = item_where(obj) if row["type"] == "item" else location_path_str(place)
+    return out
+
+
 @bp.get("/search")
 @login_required
 def search():
-    """Find items, bins, and locations and where they are."""
+    """Find items, bins, and locations and where they are.
+
+    ``?near=true``: when nothing matches, ``near`` lists up to 3 things whose name is a
+    likely typo away, for "did you mean …?"."""
     q = (request.args.get("q") or "").strip()
     # Bound it defensively: a non-numeric ?limit 500'd, and a negative limit
     # slices ranked[:-n] and silently drops the BEST matches.
@@ -228,7 +251,10 @@ def search():
         results += _search_bins(gid, q, limit)
     if "location" in types:
         results += _search_locations(gid, q, limit)
-    return jsonify({"results": results, "total": len(results)})
+    out = {"results": results, "total": len(results)}
+    if request.args.get("near", "").lower() == "true":
+        out["near"] = _near(gid, q, types) if q and not results else []
+    return jsonify(out)
 
 
 @bp.get("/resolve")
