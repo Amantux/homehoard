@@ -96,7 +96,7 @@ describe('Login', () => {
     await mountAt('/login')
     await openRegister()
     expect(api.get).toHaveBeenCalledWith('/users/register/status')
-    expect(wrapper.text()).toContain('container log')
+    expect(wrapper.text()).toContain('docker compose logs homehoard')
     expect(wrapper.text()).toContain('.setup_code')
     expect(wrapper.text()).not.toContain('Invitation code')
     await wrapper.get('input[autocomplete="name"]').setValue('Sam')
@@ -104,6 +104,27 @@ describe('Login', () => {
     await fillAndSubmit()
     expect(auth.register).toHaveBeenCalledWith({ email: 'me@example.com', password: 'hunter22',
       name: 'Sam', setupCode: 'ABCD-EFGH' })
+  })
+
+  it('empty fields are named, and nothing is sent', async () => {
+    await mountAt('/login')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(auth.login).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.field-error').map((e) => e.text())).toEqual(['Enter your email.', 'Enter your password.'])
+  })
+
+  it('registration shows the password rule first, and reports it with a missing setup code', async () => {
+    auth.register = vi.fn(async () => {})
+    api.get.mockResolvedValueOnce({ setupCodeRequired: true, minPasswordLength: 10 })
+    await mountAt('/login')
+    await openRegister()
+    expect(wrapper.text()).toContain('Use at least 10 characters.')
+    await wrapper.get('input[autocomplete="name"]').setValue('Sam')
+    await fillAndSubmit() // 8 characters
+    expect(auth.register).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.field-error').map((e) => e.text())).toEqual(
+      ['The password must have at least 10 characters.', 'Enter the setup code.'])
   })
 
   it('shows no setup code field otherwise', async () => {
