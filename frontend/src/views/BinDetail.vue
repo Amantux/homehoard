@@ -317,7 +317,7 @@ async function remove() {
           {{ creating ? 'Creating…' : (newItemPhoto ? '＋ Create with photo' : '＋ Create here') }}
         </button>
         <span class="muted" style="align-self:center">or</span>
-        <div style="max-width:240px;flex:1">
+        <div style="max-width:240px;flex:1 1 180px">
           <Combobox v-model="addItemId" :options="addItemOptions" remote
                     placeholder="Add an existing item…" aria-label="Add an existing item"
                     @search="searchItems" />

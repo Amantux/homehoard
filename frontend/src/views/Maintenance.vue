@@ -60,6 +60,7 @@ function statusLabel(m) {
   <template v-else-if="data.entries.length">
     <div v-if="scheduled.length" class="card" style="margin-bottom:16px">
       <h2>Upcoming</h2>
+      <div class="table-scroll" role="region" aria-label="Upcoming maintenance" tabindex="0">
       <table><tbody>
         <tr v-for="m in scheduled" :key="m.id" class="clickable" :class="{ snoozed: isSnoozed(m.snoozedUntil) }" @click="router.push('/items/'+m.itemId)">
           <td><router-link :to="'/items/' + m.itemId" @click.stop><strong>{{ m.name }}</strong></router-link> <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span></td>
@@ -77,6 +78,7 @@ function statusLabel(m) {
           <td>{{ money(m.cost) }}</td>
         </tr>
       </tbody></table>
+      </div>
     </div>
 
     <div class="card card-flush">

@@ -470,7 +470,7 @@ async function addMaint() {
           <template v-else>
             <label class="field"><span>Name</span><input v-model="item.name" /></label>
             <label class="field"><span>Description</span><textarea v-model="item.description" rows="2"></textarea></label>
-            <div class="row">
+            <div class="row form-row">
               <label class="field fill"><span>Quantity</span><input type="number" v-model.number="item.quantity" /></label>
               <label class="field fill" title="If the quantity is at or below this number, the item shows on the Restock page. Leave this blank for no reminder.">
                 <span>Minimum</span>
@@ -490,22 +490,22 @@ async function addMaint() {
             <label class="field"><span>Labels</span>
               <select multiple v-model="selectedLabels" size="4">
                 <option v-for="l in allLabels" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
-            <div class="row">
+            <div class="row form-row">
               <label class="field fill"><span>Manufacturer</span><input v-model="item.manufacturer" /></label>
               <label class="field fill"><span>Model #</span><input v-model="item.modelNumber" /></label>
               <label class="field fill"><span>Serial #</span><input v-model="item.serialNumber" /></label>
             </div>
-            <div class="row">
+            <div class="row form-row">
               <label class="field fill"><span>Barcode</span>
                 <input v-model="item.barcode" maxlength="64" placeholder="UPC / EAN" /></label>
             </div>
-            <div class="row">
+            <div class="row form-row">
               <label class="field fill"><span>Purchased from</span><input v-model="item.purchaseFrom" /></label>
               <label class="field fill"><span>Price</span><input type="number" step="0.01" v-model="item.purchasePrice" /></label>
               <label class="field fill"><span>Purchase date</span>
                 <input type="date" :value="dateInput(item.purchaseDate)" @input="item.purchaseDate=$event.target.value" /></label>
             </div>
-            <div class="row">
+            <div class="row form-row">
               <label class="field fill"><span>Warranty expires</span>
                 <input type="date" :value="dateInput(item.warrantyExpires)" @input="item.warrantyExpires=$event.target.value" /></label>
               <label class="field fill" title="The date when this item expires. Clear it if there is no date."><span>Expires</span>
@@ -557,7 +557,8 @@ async function addMaint() {
         <h2 style="margin:0;flex:1">Log</h2>
         <span class="badge">Total: {{ money(maint.costTotal) }}</span>
       </div>
-      <table v-if="maint.entries.length">
+      <div v-if="maint.entries.length" class="table-scroll" role="region" aria-label="Maintenance log" tabindex="0">
+      <table>
         <thead><tr><th>Name</th><th>Scheduled</th><th>Completed</th><th>Cost</th></tr></thead>
         <tbody><tr v-for="m in maint.entries" :key="m.id">
           <td>{{ m.name }}
@@ -584,6 +585,7 @@ async function addMaint() {
           <td>{{ money(m.cost) }}</td>
         </tr></tbody>
       </table>
+      </div>
       <p v-else class="muted">No maintenance yet.</p>
       <div class="divider"></div>
       <div class="row wrap" style="align-items:flex-end;gap:10px">
