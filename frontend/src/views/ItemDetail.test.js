@@ -170,7 +170,7 @@ describe('Item page', () => {
     expect(sheet().exists()).toBe(false)
     expect(w.find('.checkout').text()).toContain('Checked out to Sam')
     // The Check out button is gone: the keyboard goes on from the card of the loan.
-    expect(document.activeElement.textContent).toContain('Checked out to Sam')
+    expect(document.activeElement).toBe(w.find('.checkout strong').element)
   })
 
   it('keeps the check out sheet open, with the reason, when it fails', async () => {
