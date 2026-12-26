@@ -387,14 +387,6 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 .kv dd { margin: 0; }
 
 /* ---------- Bulk selection ---------- */
-.bulk-bar {
-  position: sticky; top: var(--topbar-h); z-index: 15;
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 14px; margin-bottom: 16px;
-  background: var(--accent-soft); border: 1px solid var(--accent);
-  border-radius: var(--radius-sm); box-shadow: var(--shadow);
-}
-.bulk-bar select { background: var(--surface); }
 .select-all {
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 0.82rem; color: var(--muted); margin-bottom: 12px; cursor: pointer;

@@ -149,13 +149,68 @@ describe('the Items page vault controls', () => {
     expect(button('Reset vault')).toBeUndefined()
   })
 
-  it('setting a passphrase ends in a success message, not an error', async () => {
+  // The passphrase dialog (it replaced window.prompt, which showed what was typed).
+  const fields = () => wrapper.findAll('[role="dialog"] input[type="password"]')
+  const submit = async () => { await wrapper.find('[role="dialog"] form').trigger('submit'); await flushPromises() }
+
+  it('explains the vault beside the button that sets it up', async () => {
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    await mountItems()
+    expect(wrapper.find('.vault-row').text()).toContain('hides items from all lists and totals')
+  })
+
+  it('sets a passphrase from two masked fields, never a browser prompt', async () => {
     status = { configured: false, locked: true, hiddenCount: 1 }
-    vi.stubGlobal('prompt', () => 'open sesame')
+    const prompt = vi.fn()
+    vi.stubGlobal('prompt', prompt)
     const ui = await mountItems()
     await button('Set vault passphrase').trigger('click')
-    await flushPromises()
+    expect(fields()).toHaveLength(2)
+    await fields()[0].setValue('open sesame')
+    await fields()[1].setValue('open sesamy')
+    await submit()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toContain('not the same')
+
+    await fields()[1].setValue('open sesame')
+    await submit()
+    expect(prompt).not.toHaveBeenCalled()
     expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
     expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([['success', 'Vault passphrase set.']])
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('shows and masks what was typed', async () => {
+    await mountItems()
+    await button('Unlock vault').trigger('click')
+    expect(fields()).toHaveLength(1)
+    await wrapper.find('[role="dialog"] input[type="checkbox"]').setValue(true)
+    expect(fields()).toHaveLength(0)
+    await wrapper.find('[role="dialog"] input[type="checkbox"]').setValue(false)
+    expect(fields()).toHaveLength(1)
+  })
+
+  it('keeps the dialog and the text after a wrong passphrase', async () => {
+    const ui = await mountItems()
+    await button('Unlock vault').trigger('click')
+    await fields()[0].setValue('wrong')
+    api.post.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 403 }))
+    await submit()
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toBe('The passphrase is not correct.')
+    expect(fields()[0].element.value).toBe('wrong')
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('asks for the current passphrase to change it', async () => {
+    await mountItems()
+    await button('Change passphrase').trigger('click')
+    expect(fields()).toHaveLength(3)
+    await fields()[0].setValue('old one')
+    await fields()[1].setValue('new passphrase')
+    await fields()[2].setValue('new passphrase')
+    api.post.mockRejectedValueOnce(Object.assign(new Error('The current passphrase is not correct.'), { status: 403 }))
+    await submit()
+    expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'new passphrase', currentPhrase: 'old one' })
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toBe('The current passphrase is not correct.')
   })
 })

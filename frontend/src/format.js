@@ -33,6 +33,10 @@ export function money(v) {
   )
 }
 
+// The API sends "000-000" for an item with no asset ID (a CSV import, for
+// example). That is not an ID, so show nothing.
+export const assetIdText = (id) => (id && id !== '000-000' ? id : '')
+
 // Date-only fields (purchaseDate, warrantyExpires, due dates…) arrive as
 // UTC midnight with an explicit +00:00. Formatting that instant in the
 // viewer's zone shows the previous day west of UTC, so take the calendar

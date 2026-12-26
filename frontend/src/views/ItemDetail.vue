@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
-import { money, shortDate, loadCurrency } from '../format'
+import { money, shortDate, loadCurrency, assetIdText } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import QrPanel from '../components/QrPanel.vue'
@@ -315,7 +315,7 @@ async function addMaint() {
 
     <div class="page-head">
       <h1>{{ item.name }}</h1>
-      <span class="badge">{{ item.assetId }}</span>
+      <span v-if="assetIdText(item.assetId)" class="badge" title="Asset ID"><span class="sr-only">Asset ID </span>{{ item.assetId }}</span>
       <span v-if="item.archived" class="badge warn">Archived</span>
       <span v-if="item.checkedOut" class="badge danger">📤 Checked out</span>
       <span v-else class="badge ok">✅ Here</span>
