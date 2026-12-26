@@ -8,7 +8,7 @@ import { useConfirm } from '../composables/useConfirm'
 import { startStocktake } from '../composables/useStocktake'
 import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
-import { indexById, pathString } from '../locationTree'
+import { locationOptions } from '../locationTree'
 import ErrorState from '../components/ErrorState.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
@@ -21,6 +21,7 @@ const id = route.params.id
 const loc = ref(null)
 const path = ref([])
 const allLocations = ref([])
+const below = ref({ itemCount: 0, groups: [], onDelete: { items: 0, bins: 0, locations: 0 } }) // GET /locations/<id>/below
 const addItemId = ref('')
 const itemMatches = ref([])         // server search results for the "move here" picker
 let searchTimer = null
@@ -54,8 +55,6 @@ const newItemQty = ref(1)
 const tab = ref('items')
 const editing = ref(false)
 
-const byId = computed(() => indexById(allLocations.value))
-
 // Valid parents = everything except this location and its descendants (moving a
 // location under its own descendant would be a cycle — the API rejects it too).
 const descendantIds = computed(() => {
@@ -73,18 +72,20 @@ const descendantIds = computed(() => {
   return out
 })
 const parentOptions = computed(() =>
-  allLocations.value
-    .filter((l) => !descendantIds.value.has(l.id))
-    .map((l) => ({ id: l.id, path: pathString(l, byId.value) }))
-    .sort((a, b) => a.path.localeCompare(b.path)),
+  // Filtered after the paths are built: a path needs every ancestor in the list.
+  locationOptions(allLocations.value).filter((o) => !descendantIds.value.has(o.id)),
 )
 
 async function load() {
-  loc.value = await api.get('/locations/' + id)
-  path.value = await api.get(`/locations/${id}/path`)
+  ;[loc.value, path.value, below.value] = await Promise.all([
+    api.get('/locations/' + id), api.get(`/locations/${id}/path`), api.get(`/locations/${id}/below`)])
 }
+// The delete itself signals "data changed", which refreshes every open view. This
+// one is about to close, and its location is gone: a refresh would only get a 404.
+let deleting = false
 const notFound = ref(false)
 const { loading, error, reload } = useLoader(async () => {
+  if (deleting) return
   notFound.value = false
   try {
     await loadCurrency()
@@ -153,11 +154,25 @@ async function countHere() {
     counting.value = false
   }
 }
+const nOf = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
+// Counts are of what this session may see. The last sentence is always there, so
+// the text for a location with only vault items is the text for an empty one.
+function deleteText() {
+  const { items, bins, locations } = below.value.onDelete
+  const inside = [locations && nOf(locations, 'sub-location'), bins && nOf(bins, 'bin')].filter(Boolean)
+  return [
+    inside.length ? `This also deletes ${inside.join(' and ')}.` : '',
+    items ? `${nOf(items, 'item')} will lose ${items === 1 ? 'its' : 'their'} place.` : '',
+    'HomeHoard does not delete items. Items in this location stay, but lose their location.',
+  ].filter(Boolean).join(' ')
+}
 async function remove() {
-  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'This also deletes its sub-locations and bins. It does not delete the items in them, but they will have no location.', confirmLabel: 'Delete location', danger: true }))) return
+  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: deleteText(), confirmLabel: 'Delete location', danger: true }))) return
+  deleting = true
   try {
     await api.del('/locations/' + id)
   } catch (e) {
+    deleting = false
     ui.error(e.message)
     return
   }
@@ -226,13 +241,29 @@ async function remove() {
         <span class="muted" style="align-self:center">or</span>
         <div style="max-width:240px;flex:1 1 180px">
           <Combobox v-model="addItemId" :options="addItemOptions" remote
-                    placeholder="Move an existing item here…" aria-label="Move an existing item here"
+                    placeholder="Item to move…" aria-label="Move an existing item here"
                     @search="searchItems" />
         </div>
         <button class="secondary" :disabled="!addItemId" @click="addItem">Move here</button>
       </div>
       <div v-if="loc.items?.length" class="card-grid"><ItemCard v-for="i in loc.items" :key="i.id" :item="i" /></div>
-      <div v-else class="card muted">There are no items here.</div>
+      <div v-else class="card muted">There are no items {{ below.itemCount ? 'directly in this location' : 'here' }}.</div>
+
+      <!-- Its own group: the count above stays the count of this location. -->
+      <details v-if="below.itemCount" class="below" open>
+        <summary>In sub-locations <span class="badge">{{ nOf(below.itemCount, 'item') }}</span></summary>
+        <section v-for="g in below.groups" :key="g.id">
+          <h3><router-link :to="'/locations/' + g.id">📍 {{ g.path }}</router-link>{{ ' ' }}
+            <span class="badge">{{ nOf(g.itemCount, 'item') }}</span></h3>
+          <div v-if="g.items.length" class="card-grid">
+            <ItemCard v-for="i in g.items" :key="i.id" :item="i" />
+          </div>
+          <p v-if="g.items.length < g.itemCount" class="muted">
+            This page shows {{ g.items.length }} of {{ g.itemCount }} items.
+            <router-link :to="'/locations/' + g.id">Open {{ g.name }}</router-link> to see all of them.
+          </p>
+        </section>
+      </details>
     </div>
     <div v-show="tab==='bins'">
       <div v-if="loc.bins?.length" class="card-grid">
@@ -255,3 +286,11 @@ async function remove() {
     <div v-if="tab==='qr'"><QrPanel kind="location" :target-id="loc.id" /></div>
   </div>
 </template>
+
+<style scoped>
+.below { margin-top: 24px; }
+.below > summary { cursor: pointer; font-weight: 650; min-height: 44px; padding: 11px 0; }
+.below section + section { margin-top: 20px; }
+.below h3 { margin-bottom: 8px; overflow-wrap: anywhere; }
+.below h3 a { display: inline-block; padding: 11px 6px 11px 0; }
+</style>

@@ -7,7 +7,7 @@ import EmptyState from '../components/EmptyState.vue'
 import LocationTreeNode from '../components/LocationTreeNode.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
-import { buildTree, indexById, pathString } from '../locationTree'
+import { buildTree, indexById, locationOptions, pathString } from '../locationTree'
 import BaseModal from '../components/BaseModal.vue'
 
 const router = useRouter()
@@ -23,11 +23,7 @@ const tree = computed(() => buildTree(locations.value))
 
 // Parent options, each labelled with its full path so nested sites are
 // unambiguous ("Lake House › Garage" vs. "City Flat › Garage").
-const parentOptions = computed(() =>
-  locations.value
-    .map((l) => ({ id: l.id, path: pathString(l, byId.value) }))
-    .sort((a, b) => a.path.localeCompare(b.path)),
-)
+const parentOptions = computed(() => locationOptions(locations.value))
 
 // When searching, a flat list of matches (with path) beats hunting the tree.
 const matches = computed(() => {
@@ -91,7 +87,8 @@ async function create() {
               @click="router.push('/locations/' + m.id)">
         <span class="tree-name">📍 {{ m.path }}</span>
         <span class="tree-counts">
-          <span v-if="m.itemCount" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}</span>
+          <!-- An empty location says so. Without a badge it reads as "not loaded". -->
+          <span v-if="m.itemCount || (!m.bins?.length && !m.childCount)" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}</span>
           <span v-if="m.bins?.length" class="badge">{{ m.bins.length }} bin{{ m.bins.length === 1 ? '' : 's' }}</span>
         </span>
       </button>

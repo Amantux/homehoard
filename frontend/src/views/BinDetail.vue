@@ -12,6 +12,7 @@ import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
+import { locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,6 +29,8 @@ const newItemPreview = ref('')      // object URL for the thumbnail
 const creating = ref(false)
 const bin = ref(null)
 const locations = ref([])
+const places = computed(() => locationOptions(locations.value))
+const placePath = computed(() => places.value.find((l) => l.id === bin.value?.location?.id)?.path || bin.value?.location?.name)
 const addItemId = ref('')
 const itemMatches = ref([])         // server search results for the "add existing" picker
 let searchTimer = null
@@ -109,7 +112,11 @@ async function removeAttachment(a) {
   }
 }
 const notFound = ref(false)
+// The delete itself signals "data changed", which refreshes every open view. This
+// one is about to close, and its bin is gone: a refresh would only get a 404.
+let deleting = false
 const { loading, error, reload } = useLoader(async () => {
+  if (deleting) return
   notFound.value = false
   try {
     await loadCurrency()
@@ -219,10 +226,16 @@ async function countHere() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'This also deletes the photos of the bin. It does not delete the items in it.', confirmLabel: 'Delete bin', danger: true }))) return
+  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`,
+    // The same text for every bin. A bin with only vault items looks empty while the
+    // vault is locked, and a text that changed for it would tell that they are there.
+    body: 'This also deletes the photos of the bin. HomeHoard does not delete items. Items in this bin stay, but lose their bin.',
+    confirmLabel: 'Delete bin', danger: true }))) return
+  deleting = true
   try {
     await api.del('/bins/' + id)
   } catch (e) {
+    deleting = false
     ui.error(e.message)
     return
   }
@@ -242,7 +255,7 @@ async function remove() {
     <div class="breadcrumb" style="margin-bottom:10px">
       <router-link to="/bins">Bins</router-link>
       <template v-if="bin.location"><span class="sep">/</span>
-        <router-link :to="'/locations/'+bin.location.id">{{ bin.location.name }}</router-link></template>
+        <router-link :to="'/locations/'+bin.location.id">{{ placePath }}</router-link></template>
       <span class="sep">/</span><span>{{ bin.name }}</span>
     </div>
 
@@ -268,7 +281,7 @@ async function remove() {
       <label class="field"><span>Description</span><textarea v-model="bin.description" rows="2"></textarea></label>
       <label class="field"><span>Location</span>
         <select v-model="bin.locationId"><option value="">None</option>
-          <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
+          <option v-for="l in places" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
     </div>
     <p v-else-if="bin.description" class="muted">{{ bin.description }}</p>
 
@@ -333,7 +346,7 @@ async function remove() {
           </div>
         </div>
       </div>
-      <div v-else class="card muted">There are no items in this bin.</div>
+      <div v-else class="card muted">There are no items to show in this bin.</div>
     </div>
 
     <div v-show="tab==='photos'" class="card">

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
@@ -7,6 +7,7 @@ import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
 import BaseModal from '../components/BaseModal.vue'
+import { locationOptions } from '../locationTree'
 
 const router = useRouter()
 const ui = useUI()
@@ -22,14 +23,39 @@ const { loading, error, reload: load } = useLoader(async () => {
     api.get('/locations'),
   ])
 })
-function locName(id) { return locations.value.find((l) => l.id === id)?.name || 'No location' }
+const places = computed(() => locationOptions(locations.value))
+function locName(id) { return places.value.find((l) => l.id === id)?.path || 'No location' }
 
+// Two bins with one name in one place look the same in every list. That can be
+// what the user wants, so this warns and does not refuse.
+const twin = computed(() => {
+  const name = form.value.name.trim().toLowerCase()
+  if (!name) return null
+  return bins.value.find((b) => b.name.trim().toLowerCase() === name
+    && (b.locationId || '') === form.value.locationId) || null
+})
+const createButton = ref(null)
+// Enter in the name field must not go past a warning that has just come up.
+function enter() {
+  if (twin.value) createButton.value?.focus()
+  else create()
+}
+
+const busy = ref(false)
 async function create() {
-  const b = await api.post('/bins', form.value)
-  ui.toast('Bin created')
-  showCreate.value = false
-  form.value = { name: '', description: '', locationId: '' }
-  router.push('/bins/' + b.id)
+  if (busy.value || !form.value.name.trim()) return
+  busy.value = true
+  try {
+    const b = await api.post('/bins', { ...form.value, name: form.value.name.trim() })
+    ui.toast('Bin created')
+    showCreate.value = false
+    form.value = { name: '', description: '', locationId: '' }
+    router.push('/bins/' + b.id)
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    busy.value = false
+  }
 }
 </script>
 
@@ -52,7 +78,7 @@ async function create() {
       </div>
       <div class="body">
         <router-link class="title stretched-link" :to="'/bins/' + b.id">{{ b.name }}</router-link>
-        <div class="sub">📍 {{ locName(b.locationId) }}</div>
+        <div class="sub bin-place">📍 {{ locName(b.locationId) }}</div>
         <div class="labels"><span class="chip">{{ b.itemCount }} items</span></div>
       </div>
     </div>
@@ -67,14 +93,31 @@ async function create() {
   <BaseModal v-if="showCreate" @close="showCreate = false" v-slot="{ titleId }">
       <div class="modal-head"><h2 :id="titleId">New bin</h2>
         <button aria-label="Close" class="ghost icon-btn" @click="showCreate = false">✕</button></div>
-      <label class="field"><span>Name</span><input v-model="form.name" autofocus @keyup.enter="create" /></label>
+      <label class="field"><span>Name</span><input v-model="form.name" autofocus @keyup.enter="enter" /></label>
       <label class="field"><span>Description</span><textarea v-model="form.description" rows="2"></textarea></label>
       <label class="field"><span>Location</span>
         <select v-model="form.locationId"><option value="">None</option>
-          <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
+          <option v-for="l in places" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
+      <!-- Always present, so a screen reader announces the text when it comes up. -->
+      <div role="status">
+        <p v-if="twin" class="twin">
+          {{ twin.locationId ? `“${locName(twin.locationId)}” already has` : 'There is already' }}
+          a bin with the name “{{ twin.name }}”{{ twin.locationId ? '' : ' without a location' }}.
+          Enter a different name, or select Create anyway.
+        </p>
+      </div>
       <div class="row" style="justify-content:flex-end">
         <button class="secondary" @click="showCreate = false">Cancel</button>
-        <button :disabled="!form.name" @click="create">Create</button>
+        <button ref="createButton" :disabled="!form.name.trim() || busy" @click="create">{{ busy ? 'Creating…' : twin ? 'Create anyway' : 'Create' }}</button>
       </div>
   </BaseModal>
 </template>
+
+<style scoped>
+/* A path that is cut off loses the room, the part that matters. */
+.bin-place { white-space: normal; overflow-wrap: anywhere; }
+.twin {
+  margin: 0 0 14px; padding: 10px 12px; overflow-wrap: anywhere;
+  background: var(--surface-2); border-left: 3px solid var(--warning); border-radius: var(--radius-sm);
+}
+</style>
