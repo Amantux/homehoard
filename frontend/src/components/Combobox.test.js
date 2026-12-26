@@ -132,7 +132,8 @@ describe('Combobox', () => {
     wrapper = mount(Combobox, { props: { options: OPTIONS, allowCreate: true } })
     await input().trigger('focus')
     await input().setValue('Gar')
-    expect(wrapper.get('.combo-create').text()).toContain('New item')
+    expect(wrapper.get('.combo-create').text()).toContain('New')
+    await wrapper.get('.combo-create').trigger('mouseenter') // the pointer only rests there
     await input().trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('update:modelValue')).toEqual([['a']])
     expect(wrapper.emitted('create')).toBeUndefined()

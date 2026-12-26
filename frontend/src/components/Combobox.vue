@@ -215,6 +215,8 @@ function move(delta) {
         {{ creating ? 'Creating…' : `Create “${pending}”` }}</button>
     </div>
 
+    <!-- mousemove, not mouseenter: a list that opens under a resting pointer must
+         not move the highlight, or Enter would take (or create) the wrong row. -->
     <ul v-if="open && (filtered.length || canCreate)" :id="listId" class="combo-list" role="listbox">
       <li
         v-for="(o, i) in filtered"
@@ -225,7 +227,7 @@ function move(delta) {
         class="combo-opt"
         :class="{ hi: i === highlight, sel: o.id === modelValue }"
         @mousedown.prevent="pick(o)"
-        @mouseenter="highlight = i"
+        @mousemove="highlight = i"
       >
         <span class="opt-label">{{ o.label }}</span>
         <span v-if="o.sublabel" class="opt-sub">{{ o.sublabel }}</span>
@@ -237,10 +239,10 @@ function move(delta) {
         class="combo-opt combo-create"
         :class="{ hi: highlight === filtered.length, apart: filtered.length }"
         @mousedown.prevent="doCreate"
-        @mouseenter="highlight = filtered.length"
+        @mousemove="highlight = filtered.length"
       >
         <span>＋ Create {{ createNoun }} “{{ typed.trim() }}”</span>
-        <span class="opt-sub">New {{ createNoun }}</span>
+        <span class="opt-sub">New</span>
       </li>
     </ul>
   </div>

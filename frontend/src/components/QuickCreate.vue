@@ -473,7 +473,7 @@ async function submit(stay = false) {
         </label>
         <div v-if="carriedPlace" class="place-note" role="status">
           <span>This is the same place as the last item.</span>
-          <button type="button" class="ghost sm" @click="clearPlace">Clear</button>
+          <button type="button" class="secondary sm" @click="clearPlace">Clear</button>
         </div>
         <p v-else class="muted place-help">A location is a room or a shelf. A bin is a box or a drawer.</p>
       </div>
