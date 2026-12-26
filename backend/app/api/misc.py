@@ -296,8 +296,9 @@ def put_ai_job_settings():
             if (url.rstrip("/") != (stored.get(f"{area}_base_url") or "").strip().rstrip("/")
                     and stored.get(f"{area}_api_key")
                     and not blk.get("apiKey") and not blk.get("clearApiKey")):
-                return jsonify({"error": f"{area}: a new server address needs its API key "
-                                         "in the same save, or clear the saved key"}), 422
+                return jsonify({"error": f"{area}: you changed the server address. "
+                                         "Enter the API key for the new server, or clear "
+                                         "the saved key."}), 422
             pairs[f"{area}_base_url"] = url
         # Blank means "leave the stored key alone" — the form never receives it
         # back, so treating blank as a clear would wipe it on every save.
@@ -383,10 +384,10 @@ def put_ai_settings():
         if not data.get("apiKey") and provider_config.new_endpoint_needs_key(
                 str(provider) if provider is not None else None, str(base_url),
                 clear_api_key=bool(data.get("clearApiKey"))):
-            return jsonify({"error": "A new server address needs its API key in the same "
-                                     "save: the key already set is only ever sent to the "
-                                     "server it was set for. Enter the key for this "
-                                     "server, or clear the saved key if it needs none."}), 422
+            return jsonify({"error": "You changed the server address. HomeHoard sends the "
+                                     "saved key only to the old server. Enter the key for "
+                                     "the new server. If it needs no key, clear the saved "
+                                     "key."}), 422
     provider_config.set_overrides(
         provider=str(provider) if provider is not None else None,
         base_url=str(base_url) if base_url is not None else None,
@@ -439,7 +440,7 @@ def qrcode_gen():
 
     data = request.args.get("data", "")
     if len(data) > 1024:  # bound CPU/image size (QR practical limit is ~3KB)
-        return jsonify({"error": "data too long"}), 422
+        return jsonify({"error": "The data is too long. Use 1024 characters or fewer."}), 422
     img = qrcode.make(data)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -468,14 +469,14 @@ def do_import():
         try:
             text = file.read().decode("utf-8-sig")
         except UnicodeDecodeError:
-            return jsonify({"error": "file is not UTF-8 text"}), 422
+            return jsonify({"error": "The file is not UTF-8 text. Save it as UTF-8 CSV, then try again."}), 422
     else:
         body = request.get_json(silent=True)
         text = body.get("data", "") if isinstance(body, dict) else ""
         if not isinstance(text, str):
             return jsonify({"error": "data must be a string"}), 422
     if not text:
-        return jsonify({"error": "no csv data"}), 422
+        return jsonify({"error": "There is no CSV data to import."}), 422
     try:
         count = import_items(current_group().id, text)
     except CsvImportError as exc:
@@ -527,7 +528,7 @@ def ensure_asset_ids():
         # A concurrent create grabbed one of these ids first (the partial unique
         # index caught it). Roll back and report a retryable conflict rather than 500.
         db.session.rollback()
-        return jsonify({"error": "asset ids changed concurrently, please retry"}), 409
+        return jsonify({"error": "The asset IDs changed at the same time. Try again."}), 409
     return jsonify({"completed": completed})
 
 
@@ -619,7 +620,7 @@ def get_by_asset(asset_id):
         else:
             num = int(asset_id)
     except ValueError:
-        return jsonify({"error": "invalid asset id"}), 422
+        return jsonify({"error": "This asset ID is not valid."}), 422
     # Through the vault: asset ids are sequential, so an unfiltered lookup
     # would enumerate hidden items one id at a time while locked.
     items = (
@@ -644,11 +645,11 @@ def _whole_database_denied():
         return denied
     group = current_group()
     if vault.hidden_count(group.id) and not vault.is_unlocked(group):
-        how = ("Unlock the vault on the Items page, then try again. Forgotten the passphrase? "
-               "Items > Reset vault deletes them instead, and a" if vault.configured(group)
-               else "Set a vault passphrase on the Items page, unlock with it, then try again. A")
-        return jsonify({"error": f"This copy would include your hidden items. {how} Home "
-                                 "Assistant or scripts/backup.py backup still covers "
+        how = ("Unlock the vault on the Items page, then try again. If you forgot the passphrase, "
+               "Items > Reset vault deletes the hidden items. A" if vault.configured(group)
+               else "Set a vault passphrase on the Items page, unlock the vault, then try again. A")
+        return jsonify({"error": f"This copy includes hidden items, so the vault must be unlocked. {how} Home "
+                                 "Assistant or scripts/backup.py backup still includes "
                                  "everything."}), 403
     return None
 
@@ -671,10 +672,10 @@ def migrate_postgres():
 
     source = current_app.config["SQLALCHEMY_DATABASE_URI"]
     if not source.startswith("sqlite"):
-        return jsonify({"error": "HomeHoard is already running on an external database."}), 400
+        return jsonify({"error": "HomeHoard already uses an external database."}), 400
     target = ((request.get_json(silent=True) or {}).get("targetUrl") or "").strip()
     if not target:
-        return jsonify({"error": "targetUrl is required"}), 400
+        return jsonify({"error": "Enter the URL of the target database."}), 400
     try:
         report = migrate_sqlite_to_postgres(source, target)
     except TargetNotEmpty as e:
@@ -687,10 +688,10 @@ def migrate_postgres():
         from ..logging_setup import request_id_var
         from ..services.ai.base import safe_upstream_detail
         current_app.logger.warning("migrate/postgres failed: %s", safe_upstream_detail(e))
-        return jsonify({"error": "Migration failed: could not connect to or write to the "
-                                 "target database. Check the URL and credentials; details "
-                                 "are in the HomeHoard log.",
+        return jsonify({"error": "The migration failed. HomeHoard could not connect to the "
+                                 "target database or write to it. Check the URL and the "
+                                 "credentials. Details are in the HomeHoard log.",
                         "requestId": request_id_var.get()}), 400
-    report["next"] = ("Data copied. Set HBOX_DATABASE_URL to this Postgres URL and "
-                      "restart HomeHoard to run on it.")
+    report["next"] = ("The data was copied. To use the new database, set "
+                      "HBOX_DATABASE_URL to this Postgres URL and restart HomeHoard.")
     return jsonify(report)

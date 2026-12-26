@@ -40,7 +40,7 @@ def check_out(item_id):
     item = _get_item(item_id)
     lock_item(item)  # two simultaneous checkouts: the second must see the first
     if item.checked_out:
-        return jsonify({"error": "already checked out",
+        return jsonify({"error": "This item is already checked out.",
                         "checkedOutTo": item.checked_out_to}), 409
     data = request.get_json(silent=True) or {}
     item.checked_out = True
@@ -72,7 +72,7 @@ def update_checkout(item_id):
     item = _get_item(item_id)
     lock_item(item)
     if not item.checked_out:
-        return jsonify({"error": "not checked out"}), 409
+        return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
 
     if "person" in data:
@@ -104,7 +104,7 @@ def check_in(item_id):
     item = _get_item(item_id)
     lock_item(item)
     if not item.checked_out:
-        return jsonify({"error": "not checked out"}), 409
+        return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
     db.session.add(
         CheckoutEntry(

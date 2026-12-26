@@ -70,12 +70,12 @@ def _password_ok(password: str):
     password = password if isinstance(password, str) else ""
     if len(password or "") < current_app.config["MIN_PASSWORD_LENGTH"]:
         n = current_app.config["MIN_PASSWORD_LENGTH"]
-        return False, (jsonify({"error": f"password must be at least {n} characters"}), 422)
+        return False, (jsonify({"error": f"The password must have at least {n} characters."}), 422)
     # bcrypt reads only the first 72 bytes: refuse more rather than silently
     # ignore the tail (which would let a different tail sign in).
     if len(password.encode("utf-8")) > 72:
-        return False, (jsonify({"error": "password can be at most 72 bytes "
-                                         "(accented letters and emoji count as more than one)"}),
+        return False, (jsonify({"error": "The password can have at most 72 bytes. Accented "
+                                         "letters and emoji count as more than one byte."}),
                        422)
     return True, None
 
@@ -101,7 +101,7 @@ def _registration_open(with_invitation: bool) -> bool:
 
 # The same answer whether or not the email was already registered, so register
 # can't be used to find out who has an account here.
-_REGISTERED = {"message": "registered: sign in to continue"}
+_REGISTERED = {"message": "You are registered. Sign in to continue."}
 
 
 @bp.get("/users/register/status")
@@ -113,8 +113,8 @@ def register_status():
 
 
 _SETUP_CODE_WRONG = {
-    "error": "the setup code is missing or wrong: it is in the container log "
-             "and in the .setup_code file in the data directory",
+    "error": "The setup code is missing or not correct. Find it in the container log "
+             "or in the .setup_code file in the data directory.",
     "fields": {"setupCode": "Enter the setup code from the container log"},
 }
 
@@ -125,7 +125,7 @@ def register():
     data = json_body()
     token = data.get("token")
     if not _registration_open(bool(token)):
-        return jsonify({"error": "registration disabled"}), 403
+        return jsonify({"error": "Registration is closed on this server."}), 403
     # The first account on a standalone install is the owner, so it takes the
     # setup code only the operator can read. An invitation is an owner's say-so.
     needs_code = not token and setup_code.required()
@@ -148,7 +148,7 @@ def register():
     if token:
         invitation = _valid_invitation(token)
         if invitation is None:
-            return jsonify({"error": "invalid or expired invitation token"}), 422
+            return jsonify({"error": "This invitation is not valid or has expired. Ask an owner for a new one."}), 422
     if db.session.query(User).filter_by(email=email).first():
         hash_password(password)  # spend what a real registration spends
         return jsonify(_REGISTERED), 201
@@ -163,7 +163,7 @@ def register():
         )
         if not consumed:
             db.session.rollback()
-            return jsonify({"error": "invalid or expired invitation token"}), 422
+            return jsonify({"error": "This invitation is not valid or has expired. Ask an owner for a new one."}), 422
         group = invitation.group
         is_owner = False
     else:
@@ -187,8 +187,8 @@ def register():
         claimed = setup_code.claim()
         if claimed is None:
             db.session.rollback()
-            return jsonify({"error": "the setup code has just been used to create "
-                                     "the first account: sign in instead"}), 409
+            return jsonify({"error": "Another person used the setup code to create the "
+                                     "first account. Sign in instead."}), 409
     try:
         db.session.commit()
     except BaseException:
@@ -201,7 +201,7 @@ def register():
 
 
 def _too_many_failures():
-    return jsonify({"error": "too many failed attempts: wait a few minutes and try again"}), 429
+    return jsonify({"error": "Too many failed attempts. Wait a few minutes, then try again."}), 429
 
 
 def _raw_peer_key() -> str:
@@ -240,7 +240,7 @@ def login():
         _LOGGER.warning("login failed for %s from %s", mask_email(email),
                         scrub(request.remote_addr))
         login_attempts.failed(email)
-        return jsonify({"error": "invalid credentials"}), 401
+        return jsonify({"error": "The email or password is not correct."}), 401
     _LOGGER.info("login ok for %s from %s", mask_email(email),
                  scrub(request.remote_addr))
     login_attempts.succeeded(email)
@@ -266,7 +266,7 @@ def refresh():
         original = int(original)
         started = datetime.fromtimestamp(original, timezone.utc)
         if utcnow() >= started + max_session_age():
-            return jsonify({"error": "this sign-in is too old to renew: sign in again"}), 401
+            return jsonify({"error": "Your sign-in is too old to renew. Sign in again."}), 401
     else:
         original = None
     token = create_token(current_user(), original_issue=original)
@@ -292,8 +292,8 @@ def logout():
         # sign out, but it can't close an unlock then. A browser discarding its token
         # ends that session anyway; an HA or open-mode identity reads on through it
         # until it expires, so say so.
-        return jsonify({"message": "logged out", "vaultStillOpen": True})
-    return jsonify({"message": "logged out"})
+        return jsonify({"message": "signed out", "vaultStillOpen": True})
+    return jsonify({"message": "signed out"})
 
 
 @bp.get("/users/self")
@@ -322,8 +322,8 @@ def update_self():
         # in some other way and have no login email to change.
         if user.ha_user_id or user.email == DEFAULT_EMAIL:
             db.session.rollback()
-            return jsonify({"error": "this account signs in through Home Assistant, "
-                                     "so it has no email to change"}), 403
+            return jsonify({"error": "This account uses Home Assistant to sign in, so "
+                                     "it has no email to change."}), 403
         new_email = clean_email(raw_email)
         current = data.get("currentPassword")
         if login_attempts.reauth_locked(user.id):
@@ -332,8 +332,8 @@ def update_self():
         if not isinstance(current, str) or not verify_password(current, user.password_hash):
             db.session.rollback()
             login_attempts.reauth_failed(user.id)
-            return jsonify({"error": "enter your current password to change your email",
-                            "fields": {"currentPassword": "Current password is incorrect"}}), 400
+            return jsonify({"error": "To change your email, enter your current password.",
+                            "fields": {"currentPassword": "The current password is not correct"}}), 400
         reauthed = True
         if new_email != user.email:
             taken = (
@@ -342,7 +342,7 @@ def update_self():
                 .first()
             )
             if taken:
-                return jsonify({"error": "email already in use"}), 409
+                return jsonify({"error": "This email address is already in use."}), 409
             user.email = new_email
     # After the email check: its lock check can roll the session back (fail open),
     # which would silently drop a name set before it.
@@ -370,9 +370,9 @@ def delete_self():
             User.id != me.id,
         ).count()
         if other_owners == 0:
-            return jsonify({"error": "you are the last owner of this household — "
-                            "make someone else an owner on the Household page "
-                            "before leaving"}), 409
+            return jsonify({"error": "You are the last owner of this household. Before "
+                            "you leave, make another member an owner on the "
+                            "Household page."}), 409
     # An unlock row keeps the user it names, and nothing else clears one.
     from ..services import vault
     vault.lock_all_for_user(me.id)
@@ -395,7 +395,7 @@ def change_password():
         return _too_many_failures()
     if not verify_password(data.get("current", ""), user.password_hash):
         login_attempts.reauth_failed(user.id)
-        return jsonify({"error": "current password incorrect"}), 400
+        return jsonify({"error": "The current password is not correct."}), 400
     ok, err = _password_ok(data.get("new", ""))
     if not ok:
         return err

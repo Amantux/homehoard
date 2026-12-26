@@ -26,22 +26,22 @@ class Refusal(str, Enum):
 # ever comes from the sidecar's own text.
 _COPY = {
     Refusal.PORT_PUBLISHED: (
-        "Port {port} is published in the add-on's Network tab, but MCP has no key "
-        "protecting it, so it would be open to your whole network.",
-        "Turn on mcp_expose_external and create an MCP API key, or turn on "
-        "mcp_require_key, or unpublish port {port} in the add-on's Network tab. "
+        "Port {port} is published in the add-on's Network tab, but MCP does not need "
+        "a key. MCP did not start, because your whole network can reach that port.",
+        "Turn on mcp_expose_external and create an MCP API key, turn on "
+        "mcp_require_key, or clear port {port} in the add-on's Network tab. "
         "Then restart the add-on."),
     Refusal.KEYLESS_BIND: (
-        "Sign-in is on, but MCP is set to accept keyless requests on a "
-        "non-loopback address, so anything that can reach it would act as the owner.",
+        "Sign-in is on, but MCP accepts requests without a key on a network "
+        "address. MCP did not start, because any client there can act as the owner.",
         "Unset HBOX_MCP_KEY_REQUIRED (it then follows sign-in), set "
-        "HBOX_MCP_SERVER_TOKEN, or bind HBOX_MCP_HOST=127.0.0.1. Then restart."),
+        "HBOX_MCP_SERVER_TOKEN, or set HBOX_MCP_HOST=127.0.0.1. Then restart."),
     Refusal.EXTERNAL_NEEDS_KEY: (
-        "mcp_expose_external is on, but no MCP API key exists yet.",
+        "MCP did not start. mcp_expose_external is on, but there is no MCP API key.",
         "Create an API key with scope MCP below, then restart the add-on."),
     Refusal.KEY_CHECK_FAILED: (
         "MCP could not check whether an MCP API key exists, so it did not start.",
-        "Check the add-on log for the cause, then restart the add-on."),
+        "Find the cause in the add-on log, then restart the add-on."),
 }
 
 

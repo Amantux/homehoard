@@ -263,8 +263,8 @@ def _archived(api, loc, item):
 
 
 @pytest.mark.parametrize("happened, reason, says", [
-    (_changed, "changed", "Stock went from 4 to 9"), (_lent, "lent_out", "Lent out"),
-    (_moved, "gone", "Moved"), (_placement_removed, "gone", "removed"),
+    (_changed, "changed", "The quantity changed from 4 to 9"), (_lent, "lent_out", "was lent out"),
+    (_moved, "gone", "moved"), (_placement_removed, "gone", "removed"),
     (_archived, "gone", "archived")])
 def test_stock_that_changed_since_it_was_counted_is_reported_not_overwritten(
         api, happened, reason, says):
@@ -308,7 +308,7 @@ def test_a_quantity_that_moved_before_the_tap_is_not_taken_as_known(api):
     count = api.start(locationId=loc)
     _changed(api, loc, tape)
     for body in ({"outcome": "quantity", "quantity": 3}, {"outcome": "found"}, {"outcome": "missing"}):
-        assert "went from 4 to 9" in count.count("Tape", recorded=4, expect=409, **body)["error"]
+        assert "changed from 4 to 9" in count.count("Tape", recorded=4, expect=409, **body)["error"]
     assert count.row("Tape")["line"] is None
     r = count.count("Tape", "found", recorded=None, expect=422)
     assert r["fields"].keys() == {"recorded"}
@@ -394,7 +394,7 @@ def test_what_is_applied_is_what_was_reviewed(api):
     reviewed = count.view()["revision"]
     count.count("Tape", "missing")  # another phone, after the review was read
     r = api.post(f"{count.url}/apply", expect=409, revision=reviewed)
-    assert "changed since you reviewed" in r["error"] and api.quantity(tape) == 4
+    assert "changed after you reviewed" in r["error"] and api.quantity(tape) == 4
     assert api.post(f"{count.url}/apply", expect=422)["fields"].keys() == {"revision"}
 
 
@@ -411,7 +411,7 @@ def test_a_lent_out_item_is_not_missing(api):
     assert v["total"] == 1, "nobody is asked to find it"
     assert (count.row("Drill")["lentOut"], count.row("Drill")["lentTo"]) == (True, "Bo")
     for outcome in ("found", "missing"):
-        assert "Check it in" in count.count("Drill", outcome, expect=409)["error"]
+        assert "check it in first" in count.count("Drill", outcome, expect=409)["error"]
     count.apply()
     assert api.quantity(drill) == 1
     # Back home it is counted like anything else.
@@ -448,7 +448,7 @@ def test_a_locked_session_sees_and_counts_nothing_hidden(app, api):
     assert v["revision"] != opened["revision"]
     # Its placement answers exactly as one that doesn't exist, and so does its line.
     absent = api.post(f"{count.url}/lines", expect=404, holdingId="nope", recorded=2, outcome="found")
-    assert absent == {"error": "That isn't in this count."}
+    assert absent == {"error": "This item is not in this count."}
     for outcome in ("found", "missing"):
         assert api.post(f"{count.url}/lines", expect=404, holdingId=hidden["holdingId"],
                         recorded=2, outcome=outcome) == absent
@@ -584,7 +584,7 @@ def test_a_total_too_large_to_store_is_refused_whole(api):
     api.post(f"/items/{screws}/holdings", locationId=there, quantity=999999999)
     count = api.start(locationId=here)
     count.count("Screws", "quantity", quantity=5)
-    assert "largest quantity" in count.apply(expect=422)["error"]
+    assert "too large for HomeHoard" in count.apply(expect=422)["error"]
     assert api.quantity(screws) == 1000000000
 
 

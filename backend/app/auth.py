@@ -324,9 +324,9 @@ def _warn_open_mode_exposure() -> None:
         return
     _OPEN_MODE_WARNED.add(peer)
     _LOGGER.warning(
-        "unauthenticated access from %s: disable_auth is on and the port is "
-        "reachable off the Home Assistant network — anyone who can reach it is "
-        "the household owner",
+        "unauthenticated access from %s: disable_auth is on, and a client outside "
+        "the Home Assistant network can reach the port. Anyone who can reach it "
+        "acts as the household owner",
         scrub(peer),
     )
 
@@ -617,7 +617,7 @@ def owner_required(fn):
         if user is None:
             return jsonify({"error": "unauthorized"}), 401
         if not user.is_owner:
-            return jsonify({"error": "owner privileges required"}), 403
+            return jsonify({"error": "Only an owner can do this."}), 403
         blocked = _read_only_blocked()
         if blocked:
             return blocked
@@ -637,7 +637,7 @@ def no_api_key(fn):
     def wrapper(*args, **kwargs):
         token = _bearer_token(request.headers.get("Authorization", ""))
         if token and token.startswith(TOKEN_PREFIX):
-            return jsonify({"error": "this can't be done with an API key: sign in instead",
+            return jsonify({"error": "An API key cannot do this. Sign in instead.",
                             "requestId": request_id_var.get()}), 403
         return fn(*args, **kwargs)
 

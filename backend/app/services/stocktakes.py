@@ -36,7 +36,7 @@ MAX_ROWS = 1000
 # Finished counts kept per household, newest first.
 KEEP_APPLIED = 20
 
-NOT_IN_COUNT = "That isn't in this count."
+NOT_IN_COUNT = "This item is not in this count."
 
 
 def _countable(stocktake):
@@ -99,7 +99,7 @@ def lock_open(stocktake) -> None:
     if not locked:
         if db.session.get(Stocktake, sid) is None:
             raise NotFound()
-        raise Conflict("This count has already been applied. Start a new one to count again.")
+        raise Conflict("This count has already been applied. To count again, start a new count.")
 
 
 def _reason(line, holding):
@@ -108,12 +108,12 @@ def _reason(line, holding):
     from ..schemas.serializers import num  # local: schemas imports services
     # The item check: undoing a merge hands a placement to another item.
     if holding is None or holding.item_id != line.item_id:
-        return "gone", "Moved, archived or removed since you counted it."
+        return "gone", "This item was moved, archived or removed after you counted it."
     if holding.item.checked_out:
-        return "lent_out", "Lent out since you counted it."
+        return "lent_out", "This item was lent out after you counted it."
     if holding.quantity != line.recorded_quantity:
-        return "changed", (f"Stock went from {num(line.recorded_quantity)} to "
-                           f"{num(holding.quantity)} since you counted it.")
+        return "changed", (f"The quantity changed from {num(line.recorded_quantity)} to "
+                           f"{num(holding.quantity)} after you counted it.")
     return None
 
 
@@ -229,12 +229,12 @@ def record(stocktake, holding_id, seen, counted=None):
     if holding is None:
         return None
     if holding.item.checked_out:
-        raise Conflict("This item is lent out, so it isn't counted here. "
-                       "Check it in first if it is back.")
+        raise Conflict("This item is lent out, so you cannot count it here. "
+                       "If it is back, check it in first.")
     if holding.quantity != seen:
         from ..schemas.serializers import num
-        raise Conflict(f"Stock here went from {num(seen)} to {num(holding.quantity)} "
-                       "while you were counting. Check it and count it again.")
+        raise Conflict(f"The quantity here changed from {num(seen)} to {num(holding.quantity)} "
+                       "during your count. Count this item again.")
     if counted is None and not holding.quantity:
         raise UnprocessableEntity("HomeHoard has 0 of these here. Enter how many you found.")
     line = (db.session.query(StocktakeLine)
@@ -275,7 +275,7 @@ def apply(stocktake, revision) -> list:
         return out
     if revision != _revision(changes):
         db.session.rollback()
-        raise Conflict("This count changed since you reviewed it. Check the changes, then apply.")
+        raise Conflict("This count changed after you reviewed it. Check the changes, then apply.")
     items = {}
     for line in changes:
         line.holding.quantity = line.counted_quantity
@@ -284,8 +284,8 @@ def apply(stocktake, revision) -> list:
     for item in items.values():
         if to_quantity(sum(h.quantity for h in item.holdings)) is None:
             db.session.rollback()
-            raise UnprocessableEntity("One of these counts would take an item past the largest "
-                                      "quantity HomeHoard can store. Check the changes.")
+            raise UnprocessableEntity("One of these counts makes a total that is too large for "
+                                      "HomeHoard. Check the changes.")
         resync_item(item)  # total and primary place, and ends a snooze a refill settles
     stocktake.status, stocktake.finished_at = "applied", utcnow()
     db.session.flush()

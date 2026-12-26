@@ -75,8 +75,8 @@ def download_backup():
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
     if not uri.startswith("sqlite"):
         return jsonify({
-            "error": "full backup applies to the built-in SQLite database only; "
-                     "back up your PostgreSQL server with pg_dump"
+            "error": "The full backup is only for the built-in SQLite database. "
+                     "Back up your PostgreSQL server with pg_dump."
         }), 400
 
     src_db = db.engine.url.database
@@ -135,4 +135,4 @@ def download_backup():
         if os.path.isdir(tmpdir):
             os.rmdir(tmpdir)
         current_app.logger.exception("full-backup download failed")
-        return jsonify({"error": "backup failed"}), 500
+        return jsonify({"error": "The backup failed. Find the cause in the HomeHoard log."}), 500

@@ -67,7 +67,7 @@ def test_download_of_missing_file_is_404(auth_client, app):
         os.remove(db.session.get(Attachment, a["id"]).document.path)
     r = auth_client.get(f"/api/v1/items/{item['id']}/attachments/{a['id']}")
     assert r.status_code == 404
-    assert "no longer on disk" in r.get_json()["error"]
+    assert "cannot find this file" in r.get_json()["error"]
 
 
 @pytest.mark.parametrize("kind", ["attachment", "manual", "warranty", "wifi", "photo", "receipt"])

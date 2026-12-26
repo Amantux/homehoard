@@ -42,7 +42,7 @@ def _provider_error_message(exc: ProviderError) -> str:
     "provider": the chat panel takes an error holding it to mean none is set up."""
     rid = request_id_var.get()
     _LOGGER.warning("AI provider error (ref %s): %s", rid, safe_upstream_detail(exc))
-    return f"The AI service returned an error (ref {rid})."
+    return f"The AI service returned an error (ref {rid}). Try again."
 
 
 def _may_open(session) -> bool:
@@ -156,13 +156,13 @@ def _vault_phrase_turn(session, phrase: str) -> str:
     stamp = vault.turn_stamp(group.id, session.messages)
     if not unlock_attempt_allowed():
         # Same bucket as POST /vault/unlock: no attempt is made once exhausted.
-        reply = "Too many passphrase attempts — try again later."
+        reply = "Too many passphrase attempts. Try again later."
     elif vault.unlock(group, current_user(), phrase):
         n = vault.hidden_count(group.id)
-        reply = f"Unlocked — {n} hidden item{'s' if n != 1 else ''} now visible."
+        reply = f"Unlocked. You can now see {n} hidden item{'s' if n != 1 else ''}."
     else:
-        reply = ("That passphrase isn't right — the vault stays locked. "
-                 "Ask me to unhide again when you want to retry.")
+        reply = ("The passphrase is not correct. The vault stays locked. "
+                 "To try again, ask me to unlock the vault.")
     pos = _next_position(session)
     db.session.add_all([
         ChatMessage(role="user", content=_PHRASE_PLACEHOLDER, position=pos,
@@ -183,10 +183,10 @@ def chat():
     data = json_body()
     message = str(data.get("message") or "").strip()
     if not message:
-        return jsonify({"error": "message is required"}), 422
+        return jsonify({"error": "Enter a message."}), 422
     if len(message) > MAX_MESSAGE_CHARS:
-        return jsonify({"error": f"message is too long: keep it under "
-                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
+        return jsonify({"error": f"This message is too long. Use "
+                                 f"{MAX_MESSAGE_CHARS} characters or fewer."}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")
@@ -273,10 +273,10 @@ def chat_stream():
     data = json_body()
     message = str(data.get("message") or "").strip()
     if not message:
-        return jsonify({"error": "message is required"}), 422
+        return jsonify({"error": "Enter a message."}), 422
     if len(message) > MAX_MESSAGE_CHARS:
-        return jsonify({"error": f"message is too long: keep it under "
-                                 f"{MAX_MESSAGE_CHARS} characters"}), 422
+        return jsonify({"error": f"This message is too long. Use "
+                                 f"{MAX_MESSAGE_CHARS} characters or fewer."}), 422
 
     gid = current_group().id
     session_id = data.get("sessionId")
@@ -341,7 +341,7 @@ def chat_stream():
             return
         except Exception:  # noqa: BLE001 - never leak a stack into the stream
             db.session.rollback()
-            yield json.dumps({"type": "error", "error": "The assistant failed."}) + "\n"
+            yield json.dumps({"type": "error", "error": "The assistant failed. Try again."}) + "\n"
             return
 
         try:
@@ -363,7 +363,7 @@ def chat_stream():
             db.session.commit()
         except Exception:  # noqa: BLE001 - a commit failure must surface, not end silently
             db.session.rollback()
-            yield json.dumps({"type": "error", "error": "Could not save the reply."}) + "\n"
+            yield json.dumps({"type": "error", "error": "HomeHoard could not save the reply. Try again."}) + "\n"
             return
         yield json.dumps({
             "type": "done",

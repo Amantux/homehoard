@@ -270,7 +270,7 @@ integration — so an **LLM-powered** Assist can call them directly. Everything
 - **Vault** — `hide_item`, `unhide_items`, `lock_items`, `list_hidden`
 - **Housekeeping** — `update_item`, `describe_item`, `merge_duplicate_items`, `undo_merge`
 
-What each one does, and which ones a read-only key may call: [MCP tool reference](https://github.com/Amantux/homehoard/blob/main/docs/mcp-tools.md).
+For what each tool does and which tools a read-only key can call, see the [MCP tool reference](https://github.com/Amantux/homehoard/blob/main/docs/mcp-tools.md).
 <!-- mcp-tools:end -->
 
 Every tool tells the client whether it only reads, changes data or can delete

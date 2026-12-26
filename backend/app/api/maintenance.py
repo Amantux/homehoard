@@ -169,7 +169,7 @@ def update_entry(item_id, entry_id):
     # date is a real edit there.
     if data.get("onlyIfOpen") and (entry.completed_date is not None
                                    or entry.item.archived or entry.item.sold_date):
-        abort(409, description="This maintenance is not open any more: it was already "
+        abort(409, description="This maintenance job is no longer open. It was already "
                                "completed, or its item was sold or archived.")
     if "name" in data:
         entry.name = data["name"]

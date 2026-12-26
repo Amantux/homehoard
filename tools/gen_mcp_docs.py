@@ -75,7 +75,7 @@ def render_summary() -> str:
     for group, members in groups.items():
         lines.append(f"- **{group}** — " + ", ".join(f"`{t.name}`" for t in members))
     lines += ["",
-              f"What each one does, and which ones a read-only key may call: "
+              f"For what each tool does and which tools a read-only key can call, see the "
               f"[MCP tool reference]({REFERENCE_URL}).",
               END]
     return "\n".join(lines)
@@ -91,25 +91,24 @@ def render_reference() -> str:
         "",
         f"The MCP server (`backend/mcp_server.py`, SSE on `:7766/sse`) serves "
         f"**{len(tools)} tools** in {len(mcp_server.GROUPS)} families. Tool and "
-        "argument names are a contract (Home Assistant Assist setups and API-key "
-        "allowlists depend on them) and are never renamed.",
+        "argument names never change, because Home Assistant Assist setups and "
+        "API-key allowlists depend on them.",
         "",
         "## How a client sees the families",
         "",
-        "MCP has no tool-group field, so each tool carries its family three ways:",
+        "MCP has no field for tool groups, so a client gets the family in three ways:",
         "",
         "- its **title**, e.g. `Find: Where is it?` (sent as the tool's `title` and "
         "as `annotations.title`);",
-        "- a **`[Find]` prefix** on its description, the one text every client "
-        "passes to the model;",
+        "- a **`[Find]` prefix** on its description, the only text that every client "
+        "gives to the model;",
         "- the family index in the **server instructions** (below), for clients "
-        "that forward those to the model. Home Assistant's MCP client does not.",
+        "that give them to the model. Home Assistant's MCP client does not.",
         "",
-        "**Access** below is what the tool's annotations declare. `read` "
-        "(`readOnlyHint: true`) is exactly the list a read-only API key may call: "
-        "the hint is derived from the allowlist the server enforces, so the two "
-        "cannot disagree. `write, destructive` marks tools that delete or "
-        "overwrite information.",
+        "**Access** below comes from the tool's annotations. A read-only API key "
+        "can call only the `read` tools (`readOnlyHint: true`). The server makes "
+        "this hint from the allowlist that it enforces, so the two always agree. "
+        "`write, destructive` marks tools that delete or overwrite information.",
         "",
     ]
     for group, members in _by_group(tools).items():
@@ -122,12 +121,12 @@ def render_reference() -> str:
     debug = [(n, m) for n, m in mcp_server.TOOL_CATALOG.items()
              if m.group == mcp_server.DEBUG_GROUP]
     out += [f"## {mcp_server.DEBUG_GROUP}", "",
-            "Served only when `mcp_debug_tools` is on and a `debug`-scoped API key "
-            "exists, and callable only with that key. They read logs and metrics; "
-            "they are not counted above.", ""]
+            "The server has these tools only if `mcp_debug_tools` is on and an API key "
+            "with the `debug` scope exists. Only that key can call them. They read "
+            "logs and metrics. The tool count above does not include them.", ""]
     out += [f"- `{name}` — {meta.title}" for name, meta in debug]
     out += ["", "## Server instructions", "",
-            "Sent once when a client connects:", "", "```text",
+            "The server sends this text once, when a client connects:", "", "```text",
             mcp_server.mcp.instructions or "", "```", ""]
     return "\n".join(out)
 

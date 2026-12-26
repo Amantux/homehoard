@@ -171,7 +171,7 @@ def announce() -> None:
         code = ensure()
         _LOGGER.warning(
             "No account exists yet. To create the first (owner) account, open "
-            "HomeHoard, choose Register and enter this setup code: %s "
-            "(also in %s; it is deleted once used).", _formatted(code), path())
+            "HomeHoard, select Register and enter this setup code: %s "
+            "(also in %s; HomeHoard deletes it after use).", _formatted(code), path())
     except Exception as exc:  # noqa: BLE001 - best-effort, boot must go on
         _LOGGER.warning("could not prepare the setup code: %s", type(exc).__name__)
