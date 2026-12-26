@@ -8,7 +8,7 @@ const optId = (i) => `${uid}-opt-${i}`
 const props = defineProps({
   modelValue: { type: String, default: '' },
   options: { type: Array, default: () => [] }, // [{ id, label, sublabel? }]
-  placeholder: { type: String, default: 'Type to search…' },
+  placeholder: { type: String, default: 'Search…' },
   allowCreate: { type: Boolean, default: false },
   createNoun: { type: String, default: 'item' },
   ariaLabel: { type: String, default: '' },

@@ -10,7 +10,7 @@ from datetime import datetime
 
 from ..extensions import db
 from .holdings import ensure_holding
-from ..models import Item, Label, Location, ItemField
+from ..models import Group, Item, Label, Location, ItemField
 from . import money
 from . import vault
 from ..schemas.serializers import num
@@ -38,6 +38,10 @@ HEADERS = [
     "HB.sold_price",
     "HB.sold_time",
     "HB.sold_notes",
+    # Not homebox's. Unlocked, an export includes hidden rows, and restoring one must not
+    # bring them back in plain view. Locked, it holds no hidden rows to mark.
+    "HB.hidden",
+    "HB.expires_on",
 ]
 
 
@@ -133,6 +137,8 @@ def export_items(group_id) -> str:
             i.sold_price,
             i.sold_date.date().isoformat() if i.sold_date else "",
             i.sold_notes,
+            i.hidden,
+            i.expires_on.date().isoformat() if i.expires_on else "",
         ]
         field_map = {f.name: f.text_value for f in i.fields}
         row += [field_map.get(n, "") for n in field_names]
@@ -140,8 +146,14 @@ def export_items(group_id) -> str:
     return out.getvalue()
 
 
+def _cap(value, limit):
+    """A cell cut to its column's length, as the API does for a barcode: Postgres
+    refuses an over-long string outright, which would fail the whole import."""
+    return (value or "")[:limit]
+
+
 def _get_or_create_location(group_id, name, cache):
-    name = (name or "").strip()
+    name = _cap((name or "").strip(), 255)
     if not name:
         return None
     if name in cache:
@@ -160,7 +172,7 @@ def _get_or_create_location(group_id, name, cache):
 
 
 def _get_or_create_label(group_id, name, cache):
-    name = name.strip()
+    name = _cap(name.strip(), 255)
     if not name:
         return None
     if name in cache:
@@ -176,43 +188,82 @@ def _get_or_create_label(group_id, name, cache):
     return label
 
 
+MAX_IMPORT_ROWS = 10_000
+
+
+class CsvImportError(ValueError):
+    """The uploaded CSV can't be imported; the message is safe to show."""
+
+
 def import_items(group_id, text: str) -> int:
+    if "\x00" in text:
+        raise CsvImportError("The file is not valid CSV text. It contains NUL bytes.")
     # Detect delimiter (homebox historically used tab, newer uses comma).
     sample = text.split("\n", 1)[0]
     delimiter = "\t" if sample.count("\t") > sample.count(",") else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
 
+    # Parse everything first so a malformed or oversized file imports nothing.
+    rows = []
+    try:
+        for raw_row in reader:
+            if len(rows) >= MAX_IMPORT_ROWS:
+                raise CsvImportError(f"The file has too many rows. The maximum is {MAX_IMPORT_ROWS}.")
+            rows.append(raw_row)
+    except csv.Error as exc:  # csv's own messages carry no file content
+        raise CsvImportError(f"The file is not valid CSV: {exc}") from exc
+
+    # The same rules the API applies, checked before anything is written so a file
+    # that breaks one imports nothing.
+    group = db.session.get(Group, group_id)
+    for n, raw_row in enumerate(rows, start=2):  # row 1 is the header
+        row = {k: _csv_unescape(v) for k, v in raw_row.items()}
+        for col in ("HB.purchase_price", "HB.sold_price"):
+            if money.is_negative(row.get(col)):
+                raise CsvImportError(f"row {n}: {col[3:]} must not be negative")
+        # The API creates a hidden item through the vault; with no passphrase nobody
+        # could ever unlock it, and a locked session would never see it.
+        if _bool(row.get("HB.hidden")) and not (group and vault.configured(group)):
+            raise CsvImportError(
+                f"row {n}: HB.hidden is set, but this household has no vault passphrase. "
+                "Set one on the Items page, or remove the column from the file.")
+
     loc_cache, label_cache = {}, {}
     count = 0
-    for raw_row in reader:
+    for raw_row in rows:
         # Reverse the export-side formula-injection escaping cell-by-cell so the
         # round-trip is lossless (and negatives don't crash numeric parsing).
         row = {k: _csv_unescape(v) for k, v in raw_row.items()}
-        name = (row.get("HB.name") or "").strip()
+        name = _cap((row.get("HB.name") or "").strip(), 255)
         if not name:
             continue
         item = Item(
             group_id=group_id,
-            import_ref=(row.get("HB.import_ref") or "").strip(),
+            import_ref=_cap((row.get("HB.import_ref") or "").strip(), 100),
             name=name,
             description=row.get("HB.description", ""),
             quantity=_num_or(row.get("HB.quantity"), 1),
             insured=_bool(row.get("HB.insured")),
-            serial_number=row.get("HB.serial_number", ""),
-            model_number=row.get("HB.model_number", ""),
-            manufacturer=row.get("HB.manufacturer", ""),
+            serial_number=_cap(row.get("HB.serial_number"), 255),
+            model_number=_cap(row.get("HB.model_number"), 255),
+            manufacturer=_cap(row.get("HB.manufacturer"), 255),
             barcode=(row.get("HB.barcode") or "").strip()[:64],
             notes=row.get("HB.notes", ""),
-            purchase_from=row.get("HB.purchase_from", ""),
+            purchase_from=_cap(row.get("HB.purchase_from"), 255),
             purchase_price=money.to_money(row.get("HB.purchase_price")),
             purchase_date=_dt(row.get("HB.purchase_time")),
             lifetime_warranty=_bool(row.get("HB.lifetime_warranty")),
             warranty_expires=_dt(row.get("HB.warranty_expires")),
             warranty_details=row.get("HB.warranty_details", ""),
-            sold_to=row.get("HB.sold_to", ""),
+            sold_to=_cap(row.get("HB.sold_to"), 255),
             sold_price=money.to_money(row.get("HB.sold_price")),
             sold_date=_dt(row.get("HB.sold_time")),
             sold_notes=row.get("HB.sold_notes", ""),
+            hidden=_bool(row.get("HB.hidden")),
+            # Missing OR empty cell -> None (row.get on a legacy CSV without
+            # the column yields None, which _dt maps to None): HB.* imports
+            # written before HB.expires_on existed keep importing unchanged.
+            expires_on=_dt(row.get("HB.expires_on")),
         )
         db.session.add(item)
         loc = _get_or_create_location(group_id, row.get("HB.location"), loc_cache)
@@ -229,7 +280,7 @@ def import_items(group_id, text: str) -> int:
         for key, value in row.items():
             if key and key.startswith("HB.field.") and value:
                 item.fields.append(
-                    ItemField(name=key[len("HB.field."):], text_value=value)
+                    ItemField(name=_cap(key[len("HB.field."):], 255), text_value=value)
                 )
         count += 1
     db.session.commit()

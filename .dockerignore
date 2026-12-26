@@ -7,3 +7,6 @@ backend/.venv
 data
 *.db
 .git
+.env
+.env.*
+*.env

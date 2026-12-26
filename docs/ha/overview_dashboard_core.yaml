@@ -1,10 +1,10 @@
 # HomeHoard — Overview dashboard (core Lovelace, no custom card)
 # ==============================================================
-# Equivalent of the custom homehoard-card built only from core cards.
-# Requires docs/ha/overview_package.yaml (input_text + script helpers) installed.
-# Paste the `views:` item into your dashboard's raw config, or add cards manually.
-#
-# ⚠️ Replace the ingress slug `b3264f33_homehoard` with yours if different.
+# Shows the same data as the custom homehoard-card, with built-in cards only.
+#   1. Install the helpers in docs/ha/overview_package.yaml.
+#   2. If your ingress slug is not `b3264f33_homehoard`, replace it below.
+#   3. Paste the `views:` item into your dashboard's raw configuration, or add the
+#      cards by hand.
 
 views:
   - title: HomeHoard

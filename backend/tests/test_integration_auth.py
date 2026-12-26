@@ -221,21 +221,46 @@ def test_preexisting_backdoor_password_is_rotated_on_upgrade(app):
         db.session.commit()
 
     client = app.test_client()
-    still_works = client.post(
+    refused = client.post(
         "/api/v1/users/login",
         json={"username": DEFAULT_EMAIL, "password": "unused"},
     )
-    assert still_works.status_code == 200  # sanity: the seeded state is exploitable
+    # Refused by login itself, before anything has rotated the stored password.
+    assert refused.status_code == 401
 
-    from app.auth import _default_user
+    from app.auth import _default_user, verify_password
     with app.app_context():
-        _default_user()  # e.g. the startup integration-token mint resolving it
+        user = db.session.query(User).filter_by(email=DEFAULT_EMAIL).one()
+        assert verify_password("unused", user.password_hash)  # sanity: not rotated yet
+        user = _default_user()  # e.g. the startup integration-token mint resolving it
+        assert not verify_password("unused", user.password_hash)
 
     healed = client.post(
         "/api/v1/users/login",
         json={"username": DEFAULT_EMAIL, "password": "unused"},
     )
     assert healed.status_code == 401
+
+
+def test_old_default_password_is_refused_only_for_built_in_accounts(app):
+    from app.auth import hash_password
+    from app.models import Group, User
+
+    with app.app_context():
+        group = Group(name="Home", currency="usd")
+        db.session.add(group)
+        db.session.flush()
+        for email, ha_id in (("ha:abc", "abc"), ("person@example.com", None)):
+            db.session.add(User(name="U", email=email, ha_user_id=ha_id,
+                                password_hash=hash_password("unused"),
+                                is_owner=False, group_id=group.id))
+        db.session.commit()
+
+    client = app.test_client()
+    codes = [client.post("/api/v1/users/login",
+                         json={"username": e, "password": "unused"}).status_code
+             for e in ("ha:abc", "person@example.com")]
+    assert codes == [401, 200]
 
 
 def test_valid_jwt_authenticates_through_reordered_branch(client):
@@ -339,3 +364,50 @@ def test_synthetic_account_does_not_join_an_ambiguous_household(app):
 
         assert user.group_id not in (g1_id, g2_id)
         assert db.session.query(Group).count() == 3
+
+
+def test_startup_replaces_the_old_default_password(app):
+    from app import _init_schema
+    from app.auth import DEFAULT_EMAIL, hash_password, verify_password
+    from app.models import Group, User
+
+    rows = ((DEFAULT_EMAIL, None), ("ha:abc", "abc"), ("person@example.com", None))
+    with app.app_context():
+        group = Group(name="Home", currency="usd")
+        db.session.add(group)
+        db.session.flush()
+        for email, ha_id in rows:
+            db.session.add(User(name="U", email=email, ha_user_id=ha_id,
+                                password_hash=hash_password("unused"),
+                                is_owner=False, group_id=group.id))
+        db.session.commit()
+
+    _init_schema(app)
+
+    with app.app_context():
+        left = [email for email, _ in rows if verify_password(
+            "unused", db.session.query(User).filter_by(email=email).one().password_hash)]
+    assert left == ["person@example.com"]
+
+
+def test_a_built_in_account_cannot_set_a_password(app):
+    from app.auth import DEFAULT_EMAIL, create_token, hash_password, verify_password
+    from app.models import Group, User
+
+    with app.app_context():
+        group = Group(name="Home", currency="usd")
+        db.session.add(group)
+        db.session.flush()
+        user = User(name="U", email=DEFAULT_EMAIL, password_hash=hash_password("unused"),
+                    is_owner=True, group_id=group.id)
+        db.session.add(user)
+        db.session.commit()
+        token = create_token(user)
+
+    resp = app.test_client().put(
+        "/api/v1/users/change-password", headers={"Authorization": f"Bearer {token}"},
+        json={"current": "unused", "new": "a-new-password-1"})
+    assert resp.status_code == 403
+    with app.app_context():
+        user = db.session.query(User).filter_by(email=DEFAULT_EMAIL).one()
+        assert not verify_password("a-new-password-1", user.password_hash)

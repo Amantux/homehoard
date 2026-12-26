@@ -113,6 +113,36 @@ function makeRouter() {
   })
 }
 
+// Mirrors GET /api/v1/reports/inventory for the pieces the report view renders:
+// the warranty summary counts plus the per-item warranty statuses.
+function inventoryReport({ warranty = {}, items = [] } = {}) {
+  const rows = items.length
+    ? items
+    : [
+        { id: '1', name: 'Drill', location: '', labels: [], serialNumber: '', purchaseFrom: '', purchaseDate: null, purchasePrice: 100, quantity: 1, lineValue: 100, insured: true, warrantyStatus: 'active', imageId: null },
+        { id: '2', name: 'Ladder', location: '', labels: [], serialNumber: '', purchaseFrom: '', purchaseDate: null, purchasePrice: 50, quantity: 2, lineValue: 100, insured: false, warrantyStatus: 'expiring', imageId: null },
+      ]
+  const counts = { lifetime: 0, active: 0, expiring: 0, expired: 0, none: 0 }
+  for (const it of rows) counts[it.warrantyStatus] = (counts[it.warrantyStatus] || 0) + 1
+  const totalValue = rows.reduce((a, i) => a + (Number(i.lineValue) || 0), 0)
+  const insuredValue = rows.reduce((a, i) => a + (i.insured ? Number(i.lineValue) || 0 : 0), 0)
+  return {
+    generatedAt: new Date().toISOString(),
+    currency: 'usd',
+    summary: {
+      totalItems: rows.length,
+      totalValue,
+      insuredValue,
+      uninsuredValue: totalValue - insuredValue,
+      insuredCount: rows.filter((i) => i.insured).length,
+      warranty: { ...counts, ...warranty },
+    },
+    byLocation: [],
+    byLabel: [],
+    items: rows,
+  }
+}
+
 async function mountReport(path = '/reports/inventory') {
   const router = makeRouter()
   router.push(path)
@@ -139,7 +169,7 @@ describe('Report (registry-driven)', () => {
     api.getReport.mockReturnValue(new Promise(() => {}))
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    expect(wrapper.text()).toContain('Loading your inventory report')
+    expect(wrapper.text()).toContain('Loading the report')
   })
 
   it('loads the chosen registered report through the shared loader', async () => {
@@ -180,7 +210,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/attention')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('attention')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('renders the item data-completeness report through the shared loader', async () => {
@@ -194,7 +224,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/completeness')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('completeness')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('renders the stale items report through the shared loader', async () => {
@@ -207,7 +237,7 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/stale')
     wrapper = w
     expect(api.getReport).toHaveBeenCalledWith('stale')
-    expect(wrapper.text()).toContain('This report has no printable layout yet.')
+    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
   })
 
   it('shows the error state and retries through the shared loader', async () => {
@@ -259,7 +289,7 @@ describe('Report (registry-driven)', () => {
     const csv = wrapper.findAll('button').find((b) => b.text().includes('CSV'))
     await csv.trigger('click')
     await flushPromises()
-    expect(errorSpy).toHaveBeenCalledWith('Could not download the CSV.')
+    expect(errorSpy).toHaveBeenCalledWith('Cannot download the CSV file.')
   })
 })
 
@@ -281,7 +311,7 @@ describe('Report inventory data-completeness', () => {
     expect(text).toContain('Data completeness')
     expect(text).toContain('Missing value')
     expect(text).toContain('Missing purchase date')
-    expect(text).toContain('1 missing')
+    expect(text).toContain('Missing purchase date: 1')
   })
 
   it('links every missing gap to the item list filter', async () => {
@@ -312,7 +342,33 @@ describe('Report inventory data-completeness', () => {
     })
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    expect(wrapper.text()).toContain('All key facts present')
+    expect(wrapper.text()).toContain('No information missing')
+  })
+
+  // ---- row reasons and the listing header ------------------------------------
+
+  it('explains a flagged row in a text line under its name', async () => {
+    // Frozen at 2026-12-09, so the 2026-12-20 expiry is 11 days out.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 9, 12, 0))
+    try {
+      const report = makeGapReport()
+      report.items = [
+        { ...report.items[0], warrantyStatus: 'expiring',
+          reason: { rule: 'warranty_expiring_soon', params: { days: 60, expires: '2026-12-20' } } },
+        ...report.items.slice(1),
+      ]
+      api.getReport.mockResolvedValue(report)
+      const { wrapper: w } = await mountReport('/reports/inventory')
+      wrapper = w
+      const rows = wrapper.find('table.items').findAll('tbody tr')
+      expect(rows[0].find('.row-reason').text()).toBe(
+        'Warranty expires in 11 days (within 60-day window)')
+      // A row without a reason renders exactly as before: no reason element.
+      expect(rows[1].find('.row-reason').exists()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -338,7 +394,7 @@ describe('Report inventory attention', () => {
     expect(text).toContain('Old Drill')
     expect(text).toContain('Soon Drill')
 
-    // Severity chips per row (expired / expiring), through the shared wlabel.
+    // Severity chips per row (expired / expiring), through the shared label util.
     const chips = wrapper.findAll('span.chip').map((c) => c.text())
     expect(chips).toContain('Expired')
     expect(chips).toContain('Expiring soon')
@@ -363,5 +419,165 @@ describe('Report inventory attention', () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
     expect(wrapper.text()).toContain('Nothing needs attention')
+  })
+})
+
+// The inventory payload's "expiring" section: warranties and checkouts falling
+// due, bucketed by calendar urgency against the household's local today. The
+// backend builds it from the same items the item rows come from, so every entry
+// has a row here and the counts match the entries.
+const DUE_ITEMS = [
+  { id: 'i7', name: 'Old toaster', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'expired', imageId: null },
+  { id: 'i9', name: 'Camera lens', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'none', imageId: null },
+  { id: 'i12', name: 'Cordless drill', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'active', imageId: null },
+  { id: 'i3', name: 'Sewing machine', location: '', labels: [], serialNumber: '', purchaseFrom: '',
+    purchaseDate: '2024-01-02', purchasePrice: 100, quantity: 1, lineValue: 100,
+    insured: false, warrantyStatus: 'expiring', imageId: null },
+]
+
+const DUE_SOON = {
+  counts: { expired: 2, thisWeek: 1, thisMonth: 1 },
+  items: [
+    { id: 'i9', name: 'Camera lens', kind: 'checkoutDue', due: '2026-12-08', bucket: 'expired' },
+    { id: 'i7', name: 'Old toaster', kind: 'warranty', due: '2026-12-09', bucket: 'expired' },
+    { id: 'i12', name: 'Cordless drill', kind: 'checkoutDue', due: '2026-12-12', bucket: 'thisWeek' },
+    { id: 'i3', name: 'Sewing machine', kind: 'warranty', due: '2026-12-28', bucket: 'thisMonth' },
+  ],
+}
+
+function makeDueReport(expiring) {
+  return {
+    generatedAt: '2026-12-10T08:00:00+00:00',
+    currency: 'usd',
+    summary: {
+      totalItems: DUE_ITEMS.length, totalValue: 400, insuredValue: 0, uninsuredValue: 400,
+      insuredCount: 0,
+      warranty: { lifetime: 0, active: 1, expiring: 1, expired: 1, none: 1 },
+    },
+    byLocation: [],
+    byLabel: [],
+    ...(expiring === undefined ? {} : { expiring }),
+    items: DUE_ITEMS,
+  }
+}
+
+describe('Report inventory needs attention (due soon)', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(makeDueReport(DUE_SOON))
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('renders the three due-soon counts from one report fetch', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(api.getReport).toHaveBeenCalledTimes(1)
+
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['2', '1', '1'])
+    expect(card.findAll('.sum .l').map((n) => n.text()))
+      .toEqual(['Expired', 'This week', 'This month'])
+  })
+
+  it('lists due items with kind, due date and bucket, linking to the item', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('thead th').map((th) => th.text()))
+      .toEqual(['Item', 'Kind', 'Due date', 'Bucket'])
+
+    const rows = card.findAll('tbody tr')
+    expect(rows).toHaveLength(4)
+    const rowFor = (name) => rows.find((r) => r.text().includes(name))
+
+    const toaster = rowFor('Old toaster')
+    expect(toaster.text()).toContain('Warranty')
+    expect(toaster.text()).toContain('Expired')
+    expect(toaster.find('a').attributes('href')).toBe('/items/i7')
+    // Cells: item, kind, due date, bucket — the date renders, not an em dash.
+    expect(toaster.findAll('td')[2].text()).toContain('2026')
+
+    const drill = rowFor('Cordless drill')
+    expect(drill.text()).toContain('Checkout due')
+    expect(drill.text()).toContain('This week')
+    expect(drill.find('a').attributes('href')).toBe('/items/i12')
+  })
+
+  it('shows a single Nothing due line when all three counts are zero', async () => {
+    api.getReport.mockResolvedValue(makeDueReport({ counts: { expired: 0, thisWeek: 0, thisMonth: 0 }, items: [] }))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['0', '0', '0'])
+    expect(card.text()).toContain('Nothing due')
+    expect(card.find('table').exists()).toBe(false)
+  })
+
+  it('renders an older payload without the expiring section without breaking', async () => {
+    api.getReport.mockResolvedValue(makeDueReport(undefined))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.find('.report').exists()).toBe(true)
+    expect(wrapper.text()).toContain('By location')
+    const card = wrapper.get('.needs-attention')
+    expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['0', '0', '0'])
+    expect(card.text()).toContain('Nothing due')
+  })
+})
+
+// The PR's plain-language severity labels, exercised through the registry-driven
+// loader the report now uses (GET /reports/inventory via the shared loader).
+describe('Report plain-language severity labels', () => {
+  let wrapper
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(inventoryReport({ warranty: { lifetime: 0, active: 1, expiring: 1, expired: 0, none: 0 } }))
+    wrapper = undefined
+  })
+  afterEach(() => { wrapper?.unmount(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+  it('announces the report’s overall completeness / severity via a polite live region', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const live = wrapper.find('[aria-live="polite"]')
+    expect(live.exists()).toBe(true)
+    expect(live.attributes('aria-live')).toBe('polite')
+    // Visually hidden, but announced: the report’s overall severity summary.
+    expect(live.classes()).toContain('visually-hidden')
+    // 1 warranty expiring soon out of 2 total warranties.
+    expect(live.text()).toBe('Inventory report: 1 warranty needs attention')
+  })
+
+  it('renders a visible plain-language severity label on every colored status chip', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const chips = wrapper.findAll('.chip')
+    const texts = chips.map((c) => c.text().trim())
+    // The covered aggregate keeps its plain-language word; the status chips
+    // read the shared util’s plain-language label, e.g. "1 Expiring soon".
+    expect(texts.join(' ')).toContain('covered')
+    expect(texts).toContain('1 Expiring soon')
+    expect(texts).toContain('0 Expired')
+    expect(texts).toContain('0 None')
+  })
+
+  it('renders each item’s warranty status as a visible plain-language label', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const statuses = wrapper.findAll('tbody tr td span').map((s) => s.text().trim())
+    expect(statuses).toContain('Active')
+    expect(statuses).toContain('Expiring soon')
   })
 })

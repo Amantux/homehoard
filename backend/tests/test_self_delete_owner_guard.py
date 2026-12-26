@@ -24,6 +24,7 @@ def iapp(tmp_path):
         RATELIMIT_ENABLED = False
         PROXY_HOPS = 0
     app = create_app(C)
+    app.config["INGRESS_TRUSTED"] = True  # models the add-on (SUPERVISOR_TOKEN set)
     yield app
     with app.app_context():
         db.session.remove()

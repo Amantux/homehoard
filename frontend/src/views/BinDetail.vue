@@ -5,6 +5,7 @@ import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import PhotoCapture from '../components/PhotoCapture.vue'
@@ -51,7 +52,7 @@ function searchItems(term) {
       const next = res.items
       itemMatches.value = picked && !next.some((i) => i.id === picked.id) ? [picked, ...next] : next
     } catch (e) {
-      if (seq === searchSeq) ui.error(e.message || 'Item search failed')
+      if (seq === searchSeq) ui.error(e.message || 'Cannot search for items. Try again.')
     }
   }, 200)
 }
@@ -163,7 +164,7 @@ async function createItemHere() {
     })
   } catch (e) {
     // Values are preserved so the user can retry without retyping.
-    ui.error(e.message || `Could not create “${name}”.`)
+    ui.error(e.message || `Cannot create “${name}”.`)
     creating.value = false
     return
   }
@@ -181,7 +182,7 @@ async function createItemHere() {
       await api.upload(`/items/${created.id}/attachments`, form)
     } catch (e) {
       photoFailed = true
-      ui.error(`“${name}” was created, but its photo didn’t upload (${e.message || 'upload failed'}). Open the item to add it.`)
+      ui.error(`HomeHoard created “${name}”, but cannot upload the photo (${e.message || 'error'}). Open the item to add the photo.`)
     }
   }
 
@@ -194,7 +195,7 @@ async function createItemHere() {
   // Passive awareness, never a gate: if this name now exists more than once,
   // point at the page that resolves it.
   findDuplicates(name).then((dupes) => {
-    if (dupes.length > 1) ui.toast(`“${name}” now exists ${dupes.length} times — see Duplicates to merge`, 'info')
+    if (dupes.length > 1) ui.toast(`“${name}” is the name of ${dupes.length} items. To merge them, open Duplicates.`, 'info')
   })
   await load()
 }
@@ -206,8 +207,19 @@ async function removeItem(item) {
     ui.error(e.message)
   }
 }
+const counting = ref(false)
+async function countHere() {
+  counting.value = true
+  try {
+    await startStocktake(router, 'bin', id)
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    counting.value = false
+  }
+}
 async function remove() {
-  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'Items are kept but removed from the bin.', confirmLabel: 'Delete bin', danger: true }))) return
+  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'This also deletes the photos of the bin. It does not delete the items in it.', confirmLabel: 'Delete bin', danger: true }))) return
   try {
     await api.del('/bins/' + id)
   } catch (e) {
@@ -245,6 +257,7 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
         <button class="danger secondary" @click="remove">Delete</button>
         <button @click="editing=true">Edit</button>
       </template>
@@ -280,7 +293,7 @@ async function remove() {
           📷 Photo
         </button>
         <span v-else class="row" style="gap:6px;align-items:center">
-          <img :src="newItemPreview" alt="Photo staged for the new item"
+          <img :src="newItemPreview" alt="Photo for the new item"
                style="height:32px;width:32px;object-fit:cover;border-radius:var(--radius)" />
           <button aria-label="Remove this photo" type="button" class="ghost sm" title="Remove this photo"
                   @click="clearItemPhoto">✕</button>
@@ -304,7 +317,7 @@ async function remove() {
           {{ creating ? 'Creating…' : (newItemPhoto ? '＋ Create with photo' : '＋ Create here') }}
         </button>
         <span class="muted" style="align-self:center">or</span>
-        <div style="max-width:240px;flex:1">
+        <div style="max-width:240px;flex:1 1 180px">
           <Combobox v-model="addItemId" :options="addItemOptions" remote
                     placeholder="Add an existing item…" aria-label="Add an existing item"
                     @search="searchItems" />
@@ -320,7 +333,7 @@ async function remove() {
           </div>
         </div>
       </div>
-      <div v-else class="card muted">No items in this bin yet.</div>
+      <div v-else class="card muted">There are no items in this bin.</div>
     </div>
 
     <div v-show="tab==='photos'" class="card">

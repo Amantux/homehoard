@@ -34,7 +34,7 @@ def test_falls_back_to_the_container_hostname_when_supervisor_is_unreachable(mon
     host, source = ha_discovery.resolve_host()
 
     assert host == "9f3c1b2d4e5a"
-    assert "not resolvable" in source  # the log says why this is a last resort
+    assert "cannot resolve" in source  # the log says why this is a last resort
 
 
 def test_a_blank_supervisor_hostname_is_not_advertised(monkeypatch):
@@ -126,6 +126,8 @@ def _discovery_env(monkeypatch, outcomes):
         ha_discovery, "_supervisor_self_info", lambda: {"hostname": "local-homehoard"})
     monkeypatch.setattr(ha_discovery.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(ha_discovery.time, "sleep", sleeps.append)
+    # MCP is a second, optional message; its own tests turn it on.
+    monkeypatch.setattr(ha_discovery, "_offer_mcp", lambda host: None)
     # The local app is ready at once unless a test says otherwise.
     monkeypatch.setattr(ha_discovery, "_ready_probe", lambda: None)
     return posts, sleeps
@@ -194,3 +196,68 @@ def test_discovery_posts_anyway_when_never_ready(monkeypatch, capsys):
     assert len(posts) == 1  # a late offer beats none
     assert sleeps == [2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0, 30.0, 30.0]  # ~3 min, capped at 30
     assert "registering discovery anyway" in capsys.readouterr().out
+
+
+# --- the MCP offer to Home Assistant's own MCP client -------------------------
+
+def _mcp_settings(monkeypatch, **ha):
+    from app.settings import load_settings
+    opts = {"disable_auth": True, "enable_mcp": True, "mcp_require_key": False,
+            "mcp_expose_external": False, **ha}
+    monkeypatch.setattr(ha_discovery, "_SETTINGS", load_settings(env={}, ha_options=opts))
+
+
+def test_default_addon_offers_mcp_by_the_name_ha_core_resolves(monkeypatch):
+    _mcp_settings(monkeypatch)
+    assert ha_discovery.build_mcp_payload("local-homehoard") == {
+        "service": "mcp", "config": {"url": "http://local-homehoard:7766/sse"}}
+
+
+def test_mcp_is_not_offered_when_it_is_off_or_wants_a_key(monkeypatch):
+    # HA's client has nowhere to enter an API key: the offer could only fail.
+    for ha in ({"enable_mcp": False}, {"mcp_require_key": True}, {"mcp_expose_external": True}):
+        _mcp_settings(monkeypatch, **ha)
+        assert ha_discovery.build_mcp_payload("local-homehoard") is None, ha
+
+
+def _offer(monkeypatch, version, probe=lambda: None):
+    sent = []
+    _mcp_settings(monkeypatch)
+    monkeypatch.setattr(ha_discovery, "_ha_version", lambda: version)
+    monkeypatch.setattr(ha_discovery, "_mcp_probe", probe)
+    monkeypatch.setattr(ha_discovery.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ha_discovery, "_register", lambda m, what: sent.append(m) or {})
+    ha_discovery._offer_mcp("local-homehoard")
+    return [m["service"] for m in sent]
+
+
+def test_mcp_offer_needs_a_home_assistant_that_understands_it(monkeypatch):
+    assert _offer(monkeypatch, (2026, 11)) == ["mcp"]
+    assert _offer(monkeypatch, (2027, 1)) == ["mcp"]
+    assert _offer(monkeypatch, (2026, 10)) == []
+    assert _offer(monkeypatch, None) == []
+
+
+def test_mcp_is_not_offered_when_the_sidecar_refused_to_start(monkeypatch, capsys):
+    def refused():
+        raise OSError("connection refused")
+    assert _offer(monkeypatch, (2026, 11), refused) == []
+    assert "non-fatal" in capsys.readouterr().out
+
+
+def test_ha_version_is_parsed_and_a_bad_answer_is_unknown(monkeypatch):
+    for body, want in ((b'{"data": {"version": "2026.11.3"}}', (2026, 11)),
+                       (b'{"data": {}}', None), (b"not json", None)):
+        monkeypatch.setattr(ha_discovery.urllib.request, "urlopen",
+                            lambda req, timeout=None, b=body: _FakeResponse(b))
+        assert ha_discovery._ha_version() == want
+
+
+def test_the_manifest_declares_every_service_we_post():
+    # The Supervisor rejects a discovery message whose service is not listed.
+    import pathlib
+    import re
+    text = (pathlib.Path(__file__).resolve().parents[2] / "homehoard/config.yaml").read_text()
+    block = text[text.index("\ndiscovery:\n") + len("\ndiscovery:\n"):]
+    block = block[:re.search(r"^\S(?<!#)", block, re.M).start()]
+    assert set(re.findall(r"^  - (\S+)", block, re.M)) == {"homehoard", "mcp"}

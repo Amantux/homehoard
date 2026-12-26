@@ -65,6 +65,11 @@ def _ids(app, client, a):
                                   "source": "external", "code": f"SW-{item['id'][:8]}"})
     token = post("/tokens", json={"name": "k"})
     notifier = post("/notifiers", json={"name": "n", "url": ""})
+    count = post("/stocktakes", json={"binId": b["id"]})
+    line = post(f"/stocktakes/{count['id']}/lines",
+                json={"holdingId": count["rows"][0]["holdingId"], "outcome": "found",
+                      "recorded": count["rows"][0]["recorded"]})
+    invitation = post("/groups/invitations", json={"uses": 1})
     # Jobs, chat sessions and suggestions are created by worker/AI flows; insert
     # the rows directly in A's group.
     uid = client.get(f"{H}/users/self", headers={"Authorization": a}).get_json()["item"]["id"]
@@ -84,9 +89,12 @@ def _ids(app, client, a):
         "label_id": label["id"], "holding_id": holding["id"],
         "attachment_id": att["id"], "entry_id": entry["id"], "tag_id": tag["id"],
         "token_id": token["id"], "document_id": doc_id,
+        "_placement_id": count["rows"][0]["holdingId"],
         "_bin_attachment_id": bin_att["id"], "_video_id": video["id"],
         "job_id": job_id, "session_id": session_id, "sugg_id": sugg_id,
         "notifier_id": notifier["id"], "asset_id": item["assetId"],
+        "stocktake_id": count["id"], "line_id": line["id"],
+        "inv_id": invitation["id"], "user_id": uid,
     }
 
 
@@ -172,6 +180,10 @@ BODY_PROBES = [
     ("POST", "/locations", {"name": "x", "parentId": "{location_id}"}),
     ("PUT", "/locations/{own_location_id}", {"parentId": "{location_id}"}),
     ("POST", "/items/{own_item_id}/holdings", {"binId": "{bin_id}", "quantity": 1}),
+    ("POST", "/stocktakes", {"locationId": "{location_id}"}),
+    ("POST", "/stocktakes", {"binId": "{bin_id}"}),
+    ("POST", "/stocktakes/{own_stocktake_id}/lines",
+     {"holdingId": "{_placement_id}", "recorded": 1, "outcome": "missing"}),
 ]
 
 

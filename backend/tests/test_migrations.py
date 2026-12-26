@@ -196,6 +196,40 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     _round_trip_0019(create_app())
 
 
+def test_expires_on_round_trip_on_a_populated_db(app):
+    """0023 on a populated DB: every pre-existing row survives the add with
+    expires_on NULL (nullable, no server default, no backfill), and the
+    downgrade drops the column cleanly — the SQLite FK dance — so rolling the
+    feature back is safe on real data."""
+    from alembic import command
+    from app.models import Item
+
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        db.session.add_all([Item(name="Flour", group_id=g.id, asset_id=0),
+                            Item(name="Rice", group_id=g.id, asset_id=0)])
+        db.session.commit()
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        command.downgrade(cfg, "0022_session_membership")
+        assert "expires_on" not in {c["name"]
+                                    for c in inspect(db.engine).get_columns("items")}
+        command.upgrade(cfg, "head")
+
+        assert _revision() == _head()
+        assert "expires_on" in {c["name"]
+                                for c in inspect(db.engine).get_columns("items")}
+        with db.engine.connect() as c:
+            rows = c.execute(text("SELECT name, expires_on FROM items "
+                                  "ORDER BY name")).fetchall()
+        assert [r[0] for r in rows] == ["Flour", "Rice"], "rows lost in migration"
+        assert all(r[1] is None for r in rows), "existing rows must stay NULL"
+
+
 def _notifier_delivery_columns(engine):
     return {c["name"] for c in inspect(engine).get_columns("notifiers")
             if c["name"] in ("last_sent_at", "last_ok", "last_error",
@@ -203,7 +237,7 @@ def _notifier_delivery_columns(engine):
 
 
 def test_notifiers_delivery_state_round_trip(app):
-    """0021 is expand-only: upgrade adds the four delivery-state columns,
+    """0026 is expand-only: upgrade adds the four delivery-state columns,
     downgrade drops exactly them, upgrade restores them. The fresh `app` DB
     already carries the columns (the metadata-driven baseline builds them
     from the current models), so the real exercise is the drop/re-add path an

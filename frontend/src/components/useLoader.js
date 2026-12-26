@@ -31,7 +31,7 @@ export function useLoader(loadFn, { immediate = true, live = true } = {}) {
       try {
         await loadFn()
       } catch (e) {
-        error.value = e?.message || 'Something went wrong loading this page.'
+        error.value = e?.message || 'Cannot load this page.'
       } finally {
         loading.value = false
       }

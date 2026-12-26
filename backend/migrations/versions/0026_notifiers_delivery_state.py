@@ -20,15 +20,18 @@ pointing AT notifiers, so the SQLite table rebuild that batch_alter_table
 performs needs no foreign-keys dance — the 0012 precedent (attachments), not
 the 0016/0019/0020 one (items/users, which are FK-referenced).
 
-Revision ID: 0021_notifiers_delivery_state
-Revises: 0020_auth_lifecycle
+Revision ID: 0026_notifiers_delivery_state
+Revises: 0025_stocktake
 Create Date: 2026-12-10
+
+Numbered 0026 rather than the 0021 it was authored as: the base branch shipped
+0021..0025 while this was in review, so it chains onto the current head.
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0021_notifiers_delivery_state"
-down_revision = "0020_auth_lifecycle"
+revision = "0026_notifiers_delivery_state"
+down_revision = "0025_stocktake"
 branch_labels = None
 depends_on = None
 

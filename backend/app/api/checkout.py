@@ -1,5 +1,5 @@
 """Check items in and out — 'yes it's here' vs 'no, it's out'."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, request, jsonify, abort
 
@@ -7,10 +7,13 @@ from ..extensions import db
 from ..models import Item, CheckoutEntry
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import list_limit
+from ._validation import json_body, list_limit, snooze_until
 from ..schemas.serializers import item_out, item_summary, checkout_out, iso
-from ..timeutil import as_utc, utcnow
+from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
+from ..services.report_dates import is_past_due
+from ..timeutil import to_local, utcnow
 from ..services import vault
+from ..services.holdings import lock_item
 
 bp = Blueprint("checkout", __name__)
 
@@ -35,14 +38,19 @@ def _get_item(item_id) -> Item:
 @login_required
 def check_out(item_id):
     item = _get_item(item_id)
+    lock_item(item)  # two simultaneous checkouts: the second must see the first
     if item.checked_out:
-        return jsonify({"error": "already checked out",
+        return jsonify({"error": "This item is already checked out.",
                         "checkedOutTo": item.checked_out_to}), 409
     data = request.get_json(silent=True) or {}
     item.checked_out = True
     item.checked_out_to = (data.get("person") or "").strip()
     item.checked_out_at = utcnow()
     item.checkout_due = _parse_dt(data.get("due"))
+    # A new lend is a new round: a checkout snooze left over from an earlier
+    # lend must never mask this one going overdue. The low-stock snooze is
+    # another list's and stays.
+    item.checkout_snoozed_until = None
     db.session.add(
         CheckoutEntry(
             action="out", person=item.checked_out_to,
@@ -62,8 +70,9 @@ def update_checkout(item_id):
     checked out, this fills in the optional bits afterwards.
     """
     item = _get_item(item_id)
+    lock_item(item)
     if not item.checked_out:
-        return jsonify({"error": "not checked out"}), 409
+        return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
 
     if "person" in data:
@@ -93,8 +102,9 @@ def update_checkout(item_id):
 @login_required
 def check_in(item_id):
     item = _get_item(item_id)
+    lock_item(item)
     if not item.checked_out:
-        return jsonify({"error": "not checked out"}), 409
+        return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
     db.session.add(
         CheckoutEntry(
@@ -106,6 +116,33 @@ def check_in(item_id):
     item.checked_out_to = ""
     item.checked_out_at = None
     item.checkout_due = None
+    # Back home: the checkout snooze ends with the checkout, in the same commit
+    # — a stale snooze must never mask the next round. Low stock keeps its own.
+    item.checkout_snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.post("/items/<item_id>/checkout/snooze")
+@login_required
+def snooze_checkout(item_id):
+    """Quiet this item's CHECKOUT attention (overdue and due soon) until a
+    calendar day — the twin of POST /items/<id>/snooze, same {"until":
+    "YYYY-MM-DD"} body and rules, on the checkout's own column so it never
+    quiets the item's low stock. /checkouts keeps the row, carrying
+    snoozedUntil. Checking it in, or lending it out again, ends the snooze."""
+    item = _get_item(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    item.checkout_snoozed_until = snooze_until(json_body(), current_group())
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.delete("/items/<item_id>/checkout/snooze")
+@login_required
+def unsnooze_checkout(item_id):
+    """Clear the checkout snooze. Idempotent, like the item twin."""
+    item = _get_item(item_id)
+    item.checkout_snoozed_until = None
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -139,12 +176,26 @@ def all_checked_out():
         .all()
     )
     now = utcnow()
+    # `overdue` and `dueSoon` both compare the household-local calendar date,
+    # the rule the alert digest and the HA summary use (report_dates.is_past_due):
+    # an item due today is due soon, not overdue.
+    today = to_local(now).date()
+    due_soon_end = today + timedelta(days=CHECKOUT_DUE_SOON_DAYS)
     out = []
     for i in items:
         data = item_summary(i)
         data["checkedOutTo"] = i.checked_out_to
         data["checkedOutAt"] = iso(i.checked_out_at)
         data["checkoutDue"] = iso(i.checkout_due)
-        data["overdue"] = bool(i.checkout_due and as_utc(i.checkout_due) < now)
+        overdue = is_past_due(i.checkout_due, today)
+        data["overdue"] = overdue
+        # `not overdue` keeps a row's two flags disjoint: an overdue item is
+        # never also "due soon".
+        data["dueSoon"] = bool(
+            i.checkout_due and not overdue
+            and today <= i.checkout_due.date() <= due_soon_end)
+        # The app's list keeps a snoozed checkout (the UI dims it); only the
+        # digest and the HA summary go quiet on it. The checkout's own snooze.
+        data["snoozedUntil"] = iso(i.checkout_snoozed_until)
         out.append(data)
     return jsonify({"items": out, "total": len(out)})

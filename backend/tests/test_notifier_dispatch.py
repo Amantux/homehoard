@@ -32,7 +32,9 @@ def test_alert_digest_collects_the_three_alert_kinds(auth_client, app):
         db.session.commit()
         digest = alert_digest(gid, now=now)
     assert digest["counts"] == {"overdueCheckouts": 1,
+                                "checkoutDueSoon": 0,
                                 "warrantyExpiringSoon": 1,
+                                "expiringSoon": 0,
                                 "maintenanceOverdue": 1,
                                 "restock": 0}
     assert digest["isEmpty"] is False
@@ -194,6 +196,26 @@ def test_apprise_failure_is_logged_without_the_url(monkeypatch, caplog):
     msg = records[0].getMessage()
     assert "ConnectionError" in msg and "tgram" in msg
     assert "SECRET-BOT-TOKEN" not in msg and "123456" not in msg
+
+
+import pytest as _pytest  # noqa: E402
+
+
+@_pytest.mark.parametrize("url", [
+    "discord://a/b, json://127.0.0.1:8123/",        # second target after a comma
+    "discord://a/b json://127.0.0.1:8123/",         # ... or after a space
+    "discord://a/b\njson://127.0.0.1/",
+    "mailto://u:p@8.8.8.8?smtp=127.0.0.1",          # host override in the query
+    "mailtos://u:p@example.com?SERVER=10.0.0.5",
+    "file:///etc/passwd",                            # scheme not on the allowlist
+    "gopher://example.com/",
+])
+def test_url_is_safe_refuses_hidden_targets_and_unlisted_schemes(url):
+    assert url_is_safe(url) is False
+
+
+def test_url_is_safe_still_accepts_plain_provider_urls():
+    assert url_is_safe("discord://id/token") is True
 
 
 # ---- persisted delivery state (dispatch_alerts read-modify-writes each row) --
@@ -388,3 +410,4 @@ def test_list_notifiers_delivery_keys_null_for_never_sent(auth_client):
     assert listed["isActive"] is True
     for key in ("id", "groupId", "userId", "createdAt", "updatedAt"):
         assert key in listed
+

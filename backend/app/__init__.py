@@ -82,12 +82,21 @@ def create_app(config_object=Config):
     app.config["SQLALCHEMY_DATABASE_URI"] = settings.sqlalchemy_uri
     # pool_pre_ping recycles connections a remote Postgres dropped (idle timeout,
     # restart). Harmless for SQLite. Enables the optional Postgres backend.
-    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True,
+                                                # a failed statement must not log row values
+                                                "hide_parameters": True}
     # Stays a CALLABLE that creates the directory: three call sites invoke it as
     # `app.config["attachments_dir"]()`, and settings resolution is deliberately
     # side-effect free, so the mkdir lives here.
     app.config["attachments_dir"] = lambda: _ensure_dir(settings.attachments_dir)
     app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_bytes
+    # Running as a Home Assistant add-on: the Supervisor injects this token and
+    # nothing else does. Read once here; auth narrows open-mode trust on it.
+    app.config["UNDER_SUPERVISOR"] = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    # HA ingress exists only under the Supervisor, so its identity headers are
+    # trusted only there (auth._request_from_ingress). Its own key so a test can
+    # model ingress without also narrowing open mode.
+    app.config["INGRESS_TRUSTED"] = app.config["UNDER_SUPERVISOR"]
     for warning in settings.warnings:
         _LOGGER.warning("Configuration: %s", warning)
     _db_uri = app.config["SQLALCHEMY_DATABASE_URI"]
@@ -104,9 +113,9 @@ def create_app(config_object=Config):
     app.config["SECRET_KEY"] = secret
     if generated:
         _LOGGER.warning(
-            "No HBOX_SECRET_KEY was supplied; generated one and persisted it to "
-            "%s so sessions and API tokens survive restarts. Back this file up "
-            "with your data.", os.path.join(app.config["DATA_DIR"], ".secret_key"))
+            "HBOX_SECRET_KEY is not set, so HomeHoard made a key and saved it in "
+            "%s. Users stay signed in after a restart. Back up this file with "
+            "your data.", os.path.join(app.config["DATA_DIR"], ".secret_key"))
 
     # Fail closed: never sign real tokens with a shipped default or a weak
     # (too-short) secret when authentication is enabled.
@@ -114,15 +123,15 @@ def create_app(config_object=Config):
         secret = app.config["SECRET_KEY"] or ""
         if secret in app.config["KNOWN_DEFAULT_SECRETS"] or len(secret) < 32:
             raise RuntimeError(
-                "HBOX_SECRET_KEY is unset, a known default, or shorter than 32 "
-                "characters. Set a strong random secret before enabling "
-                "authentication (e.g. `openssl rand -base64 48`)."
+                "HBOX_SECRET_KEY is not set, is a known default, or has fewer than 32 "
+                "characters. Before you turn on authentication, set a strong random "
+                "secret (e.g. `openssl rand -base64 48`)."
             )
     if app.config["DISABLE_AUTH"]:
         _LOGGER.warning(
-            "HBOX_DISABLE_AUTH is on: every request runs as the default user "
-            "with NO authentication. Only expose this behind Home Assistant "
-            "ingress or a trusted authenticating proxy."
+            "HBOX_DISABLE_AUTH is on: a request without its own identity acts as "
+            "the default user, with NO authentication. Use this only behind Home "
+            "Assistant ingress or a trusted proxy that authenticates users."
         )
 
     # Trust N reverse proxies so rate limiting keys on the real client IP.
@@ -142,6 +151,7 @@ def create_app(config_object=Config):
     _init_schema(app)
 
     _register_request_context(app)
+    _register_browser_origin_guards(app)
     from .auth import enforce_read_only
     app.before_request(enforce_read_only)  # after request-id: a 403 still gets an id
     from . import backup_guard
@@ -192,6 +202,93 @@ def _register_request_context(app):
                             scrub(request.method), scrub(request.path),
                             resp.status_code, elapsed_ms)
         return resp
+
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def _open_mode_hosts(app) -> frozenset:
+    """Host names an uncredentialed open-mode request may name: loopback, the
+    configured public URL, the discovery override and this container's own name.
+    An IP literal is always fine (see _host_is_known)."""
+    from urllib.parse import urlsplit
+    import socket
+
+    names = {"localhost"}
+    public = (app.config.get("PUBLIC_URL") or "").strip()
+    if public:
+        host = urlsplit(public if "//" in public else "//" + public).hostname
+        if host:
+            names.add(host.lower())
+    for extra in ((app.config.get("DISCOVERY_HOST") or "").strip(), socket.gethostname()):
+        if extra:
+            names.add(extra.lower())
+    return frozenset(names)
+
+
+def _host_is_known(host_header: str, known: frozenset) -> bool:
+    """True for an IP literal or a recognised name. DNS rebinding needs a name the
+    attacker controls that resolves to this box, so an IP literal (the page was
+    loaded from this very address) can't be one."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    try:
+        host = urlsplit("//" + host_header).hostname or ""
+    except ValueError:
+        return False
+    host = host.rstrip(".").lower()
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return host in known or host.endswith(".localhost")
+
+
+def _register_browser_origin_guards(app):
+    """Browser-origin defences for the API (HH-07).
+
+    1. A mutating /api/v1 request the browser labels ``Sec-Fetch-Site: cross-site``
+       is refused, unless its Origin is on the explicit CORS allowlist. HA ingress and
+       the SPA are same-origin; machine clients don't send the header.
+    2. In open mode (DISABLE_AUTH) an uncredentialed /api request must name a known
+       Host, so a DNS-rebinding page can't read the API as the owner. Exempt: any
+       request with an Authorization header (the HA integration calling by container
+       hostname, API keys) and the HA ingress peer, whose Host is HA's own."""
+    from .auth import _request_from_ingress
+
+    known_hosts = _open_mode_hosts(app)
+    cors_origins = frozenset(app.config.get("CORS_ORIGINS") or ())
+
+    @app.before_request
+    def _refuse_cross_site_writes():
+        if request.method in _SAFE_METHODS or not request.path.startswith("/api/v1/"):
+            return None
+        if (request.headers.get("Sec-Fetch-Site") or "").strip().lower() != "cross-site":
+            return None
+        if (request.headers.get("Origin") or "") in cors_origins:
+            return None
+        return jsonify({"error": "Another website cannot change data in HomeHoard. "
+                                 "Open HomeHoard and try again.",
+                        "requestId": request_id_var.get()}), 403
+
+    @app.before_request
+    def _check_open_mode_host():
+        if not app.config["DISABLE_AUTH"] or not request.path.startswith("/api/"):
+            return None
+        if request.headers.get("Authorization", "").strip() or _request_from_ingress():
+            return None
+        if _host_is_known(request.host or "", known_hosts):
+            return None
+        _LOGGER.warning("open mode: refused a request for unknown host %s",
+                        scrub(request.host or ""))
+        return jsonify({"error": "HomeHoard does not know the address of this request. "
+                                 "Set public_url (HBOX_PUBLIC_URL) to the address where "
+                                 "you open HomeHoard, or turn on authentication.",
+                        "requestId": request_id_var.get()}), 421
 
 
 def _register_security_headers(app):
@@ -252,6 +349,8 @@ def _init_schema(app):
         with app.app_context():
             _maybe_boot_migrate(app)
             _run_migrations(app)
+            from .auth import rotate_known_backdoor_passwords
+            rotate_known_backdoor_passwords()
 
 
 def _warn_stranded_sqlite(app, db_filename):
@@ -266,10 +365,10 @@ def _warn_stranded_sqlite(app, db_filename):
     if not os.path.exists(src_file):
         return
     _LOGGER.warning(
-        "A Postgres database is configured but migrate_from_sqlite is off, and a "
-        "local %s still holds data. The app is serving Postgres, which may be "
-        "empty — your SQLite data is intact but not shown. To copy it over, enable "
-        "migrate_from_sqlite and restart once.", src_file)
+        "HomeHoard uses a Postgres database, but migrate_from_sqlite is off and a "
+        "local %s still exists. If Postgres is empty, HomeHoard shows no items. "
+        "Your SQLite data is intact. To copy it to an empty Postgres database, "
+        "turn on migrate_from_sqlite and restart once.", src_file)
 
 
 def _maybe_boot_migrate(app):
@@ -305,8 +404,8 @@ def _maybe_boot_migrate(app):
         # boot loudly; the SQLite source is intact — fix the target (or unset
         # HBOX_MIGRATE_FROM_SQLITE / revert HBOX_DATABASE_URL) and restart.
         raise RuntimeError(
-            "migrate_from_sqlite failed and the target isn't populated; refusing to "
-            f"start on an empty database (your SQLite data is intact): {exc}"
+            "migrate_from_sqlite failed, so HomeHoard did not start. Your SQLite "
+            f"data is intact. Cause: {exc}"
         ) from exc
 
 
@@ -344,8 +443,8 @@ def _run_migrations(app):
     if legacy or current not in (None, head):
         db_path = db.engine.url.database
         if db.engine.url.get_backend_name() != "sqlite":
-            _LOGGER.info("pending migrations on postgres: back up with pg_dump "
-                         "before upgrading — no automatic snapshot is taken")
+            _LOGGER.info("pending migrations on postgres: HomeHoard makes no "
+                         "automatic copy. Before you upgrade, back up with pg_dump")
         elif db_path and db_path != ":memory:":
             snapshot_sqlite(db_path, app.config["DATA_DIR"], current or "pre-alembic")
     if legacy:
@@ -470,6 +569,7 @@ def _register_blueprints(app):
     from .api.notifiers import bp as notifiers_bp
     from .api.qrtags import bp as qrtags_bp
     from .api.reports import bp as reports_bp
+    from .api.stocktakes import bp as stocktakes_bp
     from .api.suggestions import bp as suggestions_bp
     from .api.tokens import bp as tokens_bp
     from .api.users import bp as users_bp
@@ -492,6 +592,7 @@ def _register_blueprints(app):
         ha_bp,
         lookup_bp,
         checkout_bp,
+        stocktakes_bp,
         tokens_bp,
         reports_bp,
         chat_bp,
@@ -518,14 +619,14 @@ def _register_errors(app):
         # number is a dead end, and video hits this far more often than photos.
         limit = app.config.get("MAX_UPLOAD_MB", 50)
         return jsonify({
-            "error": f"that file is larger than the {limit} MB upload limit. "
-                     "Link to the video instead, or raise max_upload_mb in the "
-                     "add-on configuration."
+            "error": f"This file is larger than the {limit} MB upload limit. "
+                     "Use a smaller file, or add a link to a video instead. To "
+                     "change the limit outside the add-on, set HBOX_MAX_UPLOAD_MB."
         }), 413
 
     @app.errorhandler(429)
     def rate_limited(e):
-        return jsonify({"error": "too many requests, slow down"}), 429
+        return jsonify({"error": "Too many requests. Try again later."}), 429
 
     @app.errorhandler(Exception)
     def unhandled(e):
@@ -561,7 +662,7 @@ def _register_errors(app):
         rid = request_id_var.get()
         _LOGGER.exception("unhandled error [%s] %s %s", rid,
                           scrub(request.method), scrub(request.path))
-        return jsonify({"error": "internal server error", "requestId": rid}), 500
+        return jsonify({"error": "Internal server error. Details are in the HomeHoard log.", "requestId": rid}), 500
 
 
 # --- SPA serving ---------------------------------------------------------

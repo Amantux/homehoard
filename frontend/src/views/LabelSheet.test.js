@@ -135,7 +135,7 @@ const http500 = () => ({ ok: false, status: 500, blob: async () => new Blob([]) 
 const stubFetch = (handler) => vi.stubGlobal('fetch', vi.fn(async (url) => handler(String(url))))
 const fetchedImages = (id) => fetch.mock.calls.filter(([url]) => String(url).includes(`/qr-tags/${id}/image`)).length
 
-// The "Select all" / "Deselect all" button of a group, found by the group's heading.
+// The "Select all" / "Clear all" button of a group, found by the group's heading.
 const groupButton = (heading) =>
   wrapper.findAll('h2').find((h) => h.text().startsWith(heading)).element.parentElement.querySelector('button')
 const button = (label) => wrapper.findAll('button').find((b) => b.text() === label)
@@ -173,7 +173,7 @@ describe('LabelSheet layout', () => {
     expect(radio('address-3up').element.checked).toBe(true)
     expect(radio('small-4up').element.checked).toBe(false)
     expect(radio('large-2up').element.checked).toBe(false)
-    expect(wrapper.find('.layout-summary').text()).toMatch(/63\.5×38\.1\s*mm per label,\s*3 across/)
+    expect(wrapper.find('.layout-summary').text()).toMatch(/63\.5×38\.1\s*mm, with\s*3 in each row/)
 
     // Generated codes only: the user's own external label has nothing to print.
     expect(tagRow('Cordless drill')).toBeTruthy()
@@ -190,11 +190,11 @@ describe('LabelSheet layout', () => {
 
     await useLayout('small-4up')
     expect(sheetVars()).toEqual(LAYOUT_VARS['small-4up'])
-    expect(wrapper.find('.layout-summary').text()).toMatch(/50\.8×25\.4\s*mm per label,\s*4 across/)
+    expect(wrapper.find('.layout-summary').text()).toMatch(/50\.8×25\.4\s*mm, with\s*4 in each row/)
 
     await useLayout('large-2up')
     expect(sheetVars()).toEqual(LAYOUT_VARS['large-2up'])
-    expect(wrapper.find('.layout-summary').text()).toMatch(/101\.6×50\.8\s*mm per label,\s*2 across/)
+    expect(wrapper.find('.layout-summary').text()).toMatch(/101\.6×50\.8\s*mm, with\s*2 in each row/)
 
     await useLayout('address-3up')
     expect(sheetVars()).toEqual(LAYOUT_VARS['address-3up'])
@@ -480,7 +480,7 @@ describe('LabelSheet extra line', () => {
 
     expect(wrapper.find('input[type="checkbox"][disabled]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('short code')
-    expect(wrapper.find('.layout-summary').text()).toContain('asset id')
+    expect(wrapper.find('.layout-summary').text()).toContain('asset ID')
   })
 })
 
@@ -543,10 +543,10 @@ describe('LabelSheet selection', () => {
     expect(cell('Cordless drill').find('img.label-qr').exists()).toBe(true)
     expect(cell('Loose screws').find('img.label-qr').exists()).toBe(true)
     expect(cell('Garage bin')).toBeUndefined() // the other groups are untouched
-    expect(groupButton('Items').textContent).toContain('Deselect all')
+    expect(groupButton('Items').textContent).toContain('Clear all')
   })
 
-  it('Deselect all clears that group and no other', async () => {
+  it('Clear all clears that group and no other', async () => {
     await mountSheet()
     await pick('Garage bin')
     groupButton('Items').click()
@@ -590,7 +590,7 @@ describe('LabelSheet failed images', () => {
     const banner = wrapper.find('.load-failed')
     expect(banner.attributes('role')).toBe('alert')
     expect(banner.classes()).toContain('no-print')
-    expect(banner.text()).toContain('1 QR image could not be loaded')
+    expect(banner.text()).toContain('Cannot load 1 QR image.')
     expect(cell('Cordless drill').find('.label-qr-failed').exists()).toBe(true)
     expect(cell('Cordless drill').find('img').exists()).toBe(false)
     expect(cell('Garage bin').find('img.label-qr').exists()).toBe(true)
@@ -607,7 +607,7 @@ describe('LabelSheet failed images', () => {
 
     await pick('Cordless drill', 'Garage bin')
 
-    expect(wrapper.find('.load-failed').text()).toContain('2 QR images could not be loaded')
+    expect(wrapper.find('.load-failed').text()).toContain('Cannot load 2 QR images.')
   })
 
   it.each([

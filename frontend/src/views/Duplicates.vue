@@ -41,21 +41,20 @@ async function mergeInto(keep, source) {
   // Destructive: the confirm names both objects and says what merging means —
   // this is the ONE place a dialog belongs, not on every create.
   if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge “${source.name}” into the one in ${where(keep)}?`, body:
-    `Merge the “${source.name}” in ${where(source)} (qty ${source.quantity}) into ` +
-    `the one in ${where(keep)}? Quantities and placements combine, labels and ` +
-    `photos carry over, and the ${where(source)} entry is removed.` })) return
+    `HomeHoard moves the quantity (${source.quantity}), placements, labels and photos of the ` +
+    `item in ${where(source)} to the item in ${where(keep)}. Then it deletes the item in ${where(source)}.` })) return
   merging.value = source.id
   try {
     const merged = await api.post(`/items/${keep.id}/merge`, { sourceId: source.id })
     // The server's undo payload is the road back for a destructive action:
     // it recreates the source and moves the same holdings/photos/history rows
     // back, so Undo restores — it does not duplicate.
-    ui.toast(`Merged — “${keep.name}” now has both placements`, 'success', {
+    ui.toast(`Merged. “${keep.name}” now has the placements of both items`, 'success', {
       action: { label: 'Undo', run: () => undoMerge(merged.undo, keep.name) },
     })
     await load()
   } catch (e) {
-    ui.error(e.message || 'Could not merge those.')
+    ui.error(e.message || 'Cannot merge the items.')
   } finally {
     merging.value = ''
   }
@@ -64,11 +63,11 @@ async function mergeInto(keep, source) {
 async function undoMerge(undo, name) {
   try {
     await api.post('/items/undo-merge', undo)
-    ui.toast(`Merge undone — “${name}” is split back out`)
+    ui.toast(`Merge undone. “${name}” is two items again`)
     await load()
   } catch (e) {
     // Errors persist until dismissed (house rule) — ui.error does that.
-    ui.error(e.message || 'Could not undo that merge.')
+    ui.error(e.message || 'Cannot undo the merge.')
   }
 }
 </script>
@@ -81,12 +80,12 @@ async function undoMerge(undo, name) {
   </div>
 
   <p v-if="!loading && !error && total > items.length" class="muted txt-sm" role="status">
-    Checked the first {{ items.length }} of {{ total }} items — duplicates among the rest aren't shown.
+    HomeHoard checked only the first {{ items.length }} of {{ total }} items. There can be more duplicates.
   </p>
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!groups.length" icon="✨" title="No duplicate names"
-              hint="When two items share a name, they show up here with a one-click merge — quantities and placements combine instead of splitting your counts." />
+              hint="Items with the same name show here. You can merge them into one item with one total quantity." />
 
   <div v-else class="stack">
     <div v-for="g in groups" :key="g[0].id" class="card">

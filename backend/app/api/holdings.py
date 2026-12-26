@@ -11,7 +11,7 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 from ..schemas.serializers import holding_out, item_out
-from ..services.holdings import resync_item
+from ..services.holdings import lock_item, resync_item
 from ..services import vault
 from ..utils_validation import to_quantity
 
@@ -75,6 +75,7 @@ def list_holdings(item_id):
 @login_required
 def add_holding(item_id):
     it = _item(item_id)
+    lock_item(it)
     data = json_body()
     location_id, bin_id = _placement(data)
     qty, err = _positive_qty(data.get("quantity", 1))
@@ -99,6 +100,7 @@ def add_holding(item_id):
 @login_required
 def update_holding(holding_id):
     h = _holding(holding_id)
+    lock_item(h.item)
     data = json_body()
     if "binId" in data or "locationId" in data:
         h.location_id, h.bin_id = _placement(data)
@@ -118,9 +120,10 @@ def update_holding(holding_id):
 @login_required
 def delete_holding(holding_id):
     h = _holding(holding_id)
+    lock_item(h.item)
     item = h.item
     if len(item.holdings) <= 1:
-        return jsonify({"error": "an item must have at least one placement"}), 422
+        return jsonify({"error": "An item must have at least one placement."}), 422
     db.session.delete(h)
     item.holdings.remove(h)
     resync_item(item)
@@ -135,6 +138,7 @@ def move_holding(holding_id):
     move relocates the holding; a partial move splits it, merging into an existing
     holding at the destination if one is there. Total quantity is conserved."""
     h = _holding(holding_id)
+    lock_item(h.item)
     data = json_body()
     dest_loc, dest_bin = _placement({"binId": data.get("toBinId"),
                                      "locationId": data.get("toLocationId")})
@@ -148,7 +152,7 @@ def move_holding(holding_id):
         if err:
             return err
     if amount > h.quantity:
-        return jsonify({"error": "can't move more than the placement holds"}), 422
+        return jsonify({"error": "You cannot move more than the quantity in this placement."}), 422
 
     dest = next((x for x in item.holdings if x.id != h.id
                  and x.location_id == dest_loc and x.bin_id == dest_bin), None)

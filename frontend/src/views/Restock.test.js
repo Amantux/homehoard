@@ -5,12 +5,13 @@ import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('../api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn() },
 }))
 
 const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
 const Restock = (await import('./Restock.vue')).default
+const { addDays, localToday } = await import('../utils/snooze')
 
 const BAGS = { id: 'b', name: 'Bags', onHand: 1, threshold: 6, target: 6, suggestedQuantity: 6 }
 const BATTERIES = { id: 'a', name: 'AA batteries', onHand: 8, threshold: 10, target: 12, suggestedQuantity: 4 }
@@ -109,7 +110,7 @@ describe('Restock one-tap Bought', () => {
     expect(ui.toasts).toHaveLength(1)
     expect(ui.toasts[0].type).toBe('success')
     expect(ui.toasts[0].message).toContain('AA batteries')
-    expect(ui.toasts[0].message).toContain('12 on hand')
+    expect(ui.toasts[0].message).toContain('You now have 12 of')
     expect(ui.toasts[0].message).not.toContain('still')
     expect(restockGets()).toBeGreaterThan(before)
   })
@@ -123,7 +124,7 @@ describe('Restock one-tap Bought', () => {
     await tap('Bags')
     later(120)
     // The same spot on screen: the first button. It must still be Bags.
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
 
     expect(api.post).toHaveBeenCalledTimes(1)
@@ -177,7 +178,7 @@ describe('Restock one-tap Bought', () => {
     later(350)
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
     list = [CUPS]
-    await wrapper.findAll('tbody button')[1].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[1].trigger('click')
     await flushPromises()
 
     expect(api.post).toHaveBeenCalledTimes(2)
@@ -258,13 +259,13 @@ describe('Restock one-tap Bought', () => {
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
 
     later(200)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).not.toHaveBeenCalled()
 
     // Once they have settled, a click there means what it says.
     later(1000)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/restock/a/restocked', { quantity: 4 })
   })
@@ -283,7 +284,7 @@ describe('Restock one-tap Bought', () => {
     // That moved rows too, so the same guard applies to it.
     api.post.mockImplementation(writes(BATTERIES_BOUGHT))
     later(100)
-    await wrapper.findAll('tbody button')[0].trigger('click')
+    await wrapper.findAll('tbody td:last-child button')[0].trigger('click')
     await flushPromises()
     expect(api.post).toHaveBeenCalledTimes(1)
   })
@@ -329,7 +330,7 @@ describe('Restock one-tap Bought', () => {
     await tap('Bags')
 
     expect(ui.toasts).toHaveLength(1)
-    expect(ui.toasts[0].message).toContain('7 on hand')
+    expect(ui.toasts[0].message).toContain('You now have 7 of')
     expect(onHand('Bags')).toBe('7')
     expect(button('Bags').text()).toBe('Undo')
     expect(button('Bags').attributes('aria-disabled')).toBe('false')
@@ -352,7 +353,7 @@ describe('Restock one-tap Bought', () => {
 
     await tap('Bags')
 
-    expect(lastToast().message).toContain('4 on hand')
+    expect(lastToast().message).toContain('You now have 4 of')
     expect(lastToast().message).toContain('still at or below')
     expect(button('Bags').text()).toBe('Undo') // the refresh agrees on 4, so still held
   })
@@ -532,7 +533,7 @@ describe('Restock one-tap Bought', () => {
 
       expect(api.put).toHaveBeenCalledWith('/items/a', { quantity: 8 })
       expect(errors()).toEqual([])
-      expect(lastToast().message).toContain('back to 8')
+      expect(lastToast().message).toContain('You have 8 of')
       expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
       expect(onHand('AA batteries')).toBe('8')
       expect(button('AA batteries').text()).toBe('Bought 4')
@@ -653,7 +654,7 @@ describe('Restock one-tap Bought', () => {
       expect(api.put).not.toHaveBeenCalled()
       expect(errors()).toEqual([])
       expect(lastToast().type).toBe('info')
-      expect(lastToast().message).toContain('can’t be undone')
+      expect(lastToast().message).toContain('cannot undo this')
       expect(slots()).toEqual(['Bags', 'Cups'])
     })
 
@@ -665,26 +666,234 @@ describe('Restock one-tap Bought', () => {
       await tap('AA batteries')
 
       expect(errors()).toEqual([])
-      expect(lastToast().message).toContain('can’t be undone')
+      expect(lastToast().message).toContain('cannot undo this')
       expect(slots()).toEqual(['Bags', 'Cups'])
     })
 
     it('any other failure keeps Undo on the row so it can be retried', async () => {
       item = { id: 'a', quantity: 12 }
-      api.put.mockRejectedValue(apiError(500, 'HomeHoard hit an error. Try again.'))
+      api.put.mockRejectedValue(apiError(500, 'HomeHoard had an error. Try again.'))
       list = [BAGS, CUPS]         // it did not go through, so it's still not low
       const before = restockGets()
 
       await tap('AA batteries')
 
-      expect(errors()).toEqual(['HomeHoard hit an error. Try again.'])
+      expect(errors()).toEqual(['HomeHoard had an error. Try again.'])
       expect(restockGets()).toBeGreaterThan(before)
       expect(button('AA batteries').text()).toBe('Undo')
 
       api.put.mockImplementation(writes({ id: 'a', quantity: 8 }))
       later()
       await tap('AA batteries')
-      expect(lastToast().message).toContain('back to 8')
+      expect(lastToast().message).toContain('You have 8 of')
     })
+  })
+
+  // ---- Snooze ------------------------------------------------------------------
+
+  describe('Snooze', () => {
+    const weekOut = () => addDays(localToday(), 7)
+    const row = (name) => wrapper.findAll('tbody tr').find((tr) => tr.find('strong').text() === name)
+    const rowButton = (name, text) => row(name).findAll('button').find((b) => b.text() === text)
+    async function open(name) {
+      await wrapper.find(`button[aria-label="Snooze ${name}"]`).trigger('click')
+      await flushPromises()
+    }
+
+    it('a week posts the calendar day 7 days out, dims the row, keeps it buyable, toasts with Undo', async () => {
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: `${weekOut()}T00:00:00+00:00` })
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: weekOut() })
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(row('Bags').text()).toContain('Snoozed until')
+      expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
+      expect(button('Bags').text()).toBe('Bought 6')
+      expect(lastToast().message).toContain('“Bags” is snoozed until')
+      expect(lastToast().action.label).toBe('Undo')
+
+      // Undo is the same DELETE as Clear, and the row comes back.
+      api.del.mockResolvedValue({ ...BAGS, snoozedUntil: null })
+      await lastToast().action.run()
+      await flushPromises()
+      expect(api.del).toHaveBeenCalledWith('/items/b/snooze')
+      expect(row('Bags').classes()).not.toContain('snoozed')
+    })
+
+    it('a chosen day is posted as that day; today or earlier, or past a year, cannot be set', async () => {
+      api.post.mockResolvedValue({ ...BAGS, snoozedUntil: '2099-01-02T00:00:00+00:00' })
+      await open('Bags')
+      const input = row('Bags').find('input[type="date"]')
+      await input.setValue(localToday())
+      expect(rowButton('Bags', 'Set').attributes('disabled')).toBeDefined()
+      await input.setValue(addDays(localToday(), 366))
+      expect(rowButton('Bags', 'Set').attributes('disabled')).toBeDefined()
+      expect(input.attributes('max')).toBe(addDays(localToday(), 365))
+      const day = addDays(localToday(), 365)
+      await input.setValue(day)
+      await rowButton('Bags', 'Set').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledWith('/items/b/snooze', { until: day })
+    })
+
+    it('a snoozed row offers Clear; an expired snooze leaves the row plain', async () => {
+      list = [{ ...BAGS, snoozedUntil: '2099-01-01T00:00:00+00:00' },
+        { ...BATTERIES, snoozedUntil: `${localToday()}T00:00:00+00:00` }, CUPS]
+      ui.dataChanged()
+      await flushPromises()
+
+      expect(row('Bags').classes()).toContain('snoozed')
+      expect(row('Bags').find('button[aria-label="Snooze Bags"]').exists()).toBe(false)
+      // Back on the day itself.
+      expect(row('AA batteries').classes()).not.toContain('snoozed')
+      expect(row('AA batteries').find('button[aria-label="Snooze AA batteries"]').exists()).toBe(true)
+
+      api.del.mockResolvedValue({ ...BAGS, snoozedUntil: null })
+      await wrapper.find('button[aria-label="Clear snooze for Bags"]').trigger('click')
+      await flushPromises()
+      expect(api.del).toHaveBeenCalledWith('/items/b/snooze')
+      expect(row('Bags').classes()).not.toContain('snoozed')
+      expect(lastToast().message).toContain('no longer snoozed')
+    })
+
+    it('a refused snooze keeps the row as it was and says why', async () => {
+      api.post.mockRejectedValue(apiError(422, 'until must be after today'))
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+      expect(errors()).toEqual(['until must be after today'])
+      expect(row('Bags').classes()).not.toContain('snoozed')
+    })
+
+    it('a 404 names the item and refreshes the out-of-date list', async () => {
+      api.post.mockRejectedValue(apiError(404, 'not found'))
+      list = [BATTERIES, CUPS]
+      await open('Bags')
+      await rowButton('Bags', '1 week').trigger('click')
+      await flushPromises()
+      expect(errors()).toEqual(['“Bags” is no longer available.'])
+      expect(slots()).toEqual(['AA batteries', 'Cups'])
+    })
+  })
+})
+
+// ---- row reasons and the "what counts here" header ---------------------------
+
+describe('Restock row reasons', () => {
+  // BAGS at threshold 6, on hand 1, carrying the reason the restock feed
+  // emits for exactly that state.
+  const REASONED = { ...BAGS, reason: { rule: 'below_minimum', params: { min: 6, current: 1 } } }
+  let wrapper, ui
+
+  async function mountWith(rows) {
+    vi.resetAllMocks()
+    api.get.mockImplementation(async (url) =>
+      url === '/restock' ? { items: rows.map((r) => ({ ...r })) } : null)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  }
+
+  afterEach(() => {
+    wrapper?.unmount()
+    ui?.toasts.slice().forEach((t) => ui.dismiss(t.id))
+  })
+
+  it('explains a flagged row in a text line under its name', async () => {
+    await mountWith([REASONED, BATTERIES])
+    const tr = wrapper.findAll('tbody tr')[0]
+    expect(tr.find('.row-reason').text()).toBe(
+      'At or below the restock minimum (1 on hand, minimum 6)')
+  })
+
+  it('leaves a row without a reason exactly as it was', async () => {
+    await mountWith([REASONED, BATTERIES])
+    expect(wrapper.findAll('tbody tr')[1].find('.row-reason').exists()).toBe(false)
+  })
+
+  it('says what counts above the list', async () => {
+    await mountWith([REASONED, BATTERIES])
+    expect(wrapper.text()).toContain(
+      'What counts here: items at or below their restock minimum.')
+  })
+
+  it('shows no header and no reasons when no row carries one', async () => {
+    await mountWith([BAGS, BATTERIES])
+    expect(wrapper.text()).not.toContain('What counts here')
+    expect(wrapper.findAll('.row-reason')).toHaveLength(0)
+  })
+})
+
+describe('Restock expiry badges', () => {
+  // The badge counts calendar days against the viewer's today, exactly like
+  // shortDate — so the fixtures are relative dates, not fixed ones.
+  const dayStr = (offset) => {
+    const d = new Date(Date.now() + offset * 86400000)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const row = (over) => ({ id: 'x', name: 'Milk', onHand: 1, threshold: 2, target: 4, suggestedQuantity: 3, ...over })
+
+  let wrapper, ui
+  beforeEach(async () => {
+    vi.resetAllMocks()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    api.get.mockImplementation(async (url) => (url === '/restock' ? {
+      items: [
+        row({ expiresOn: dayStr(5), isExpiringSoon: true }),
+        row({ id: 'y', name: 'Salt', isExpiringSoon: false, expiresOn: null }),
+        // Already expired: the server still flags it, the badge says so.
+        row({ id: 'z', name: 'Yogurt', expiresOn: dayStr(-2), isExpiringSoon: true }),
+      ],
+    } : null))
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    ui.toasts.slice().forEach((t) => ui.dismiss(t.id))
+  })
+
+  const rowOf = (name) => wrapper.findAll('tbody tr')
+    .find((tr) => tr.find('strong').text() === name)
+  const nameCell = (name) => rowOf(name).findAll('td')[0]
+
+  it('badges a row the server flags as expiring soon, and marks the row', () => {
+    expect(nameCell('Milk').text()).toContain('expires in 5d')
+    expect(rowOf('Milk').classes()).toContain('expiring')
+  })
+
+  it('leaves a row without an expiry unbadged and unflagged', () => {
+    expect(nameCell('Salt').find('.badge').exists()).toBe(false)
+    expect(rowOf('Salt').classes()).not.toContain('expiring')
+  })
+
+  it('badges an already-expired row as expired, in danger', () => {
+    const badge = nameCell('Yogurt').find('.badge')
+    expect(badge.text()).toBe('expired')
+    expect(badge.classes()).toContain('danger')
   })
 })

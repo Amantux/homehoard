@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { setActivePinia, createPinia } from 'pinia'
+import { createRouter, createMemoryHistory } from 'vue-router'
+
+vi.mock('../api', () => ({
+  api: { get: vi.fn(), post: vi.fn(async () => ({})) },
+}))
+
+const { api } = await import('../api')
+const { addDays, localToday } = await import('../utils/snooze')
+const Checkouts = (await import('./Checkouts.vue')).default
+
+// One checkout row as GET /api/v1/checkouts returns it: the server computes
+// `overdue` and `dueSoon` (never both); the view only renders what it is told.
+function row(overrides = {}) {
+  return {
+    id: 'i1',
+    name: 'Drill',
+    checkedOutTo: 'Dana',
+    checkedOutAt: '2026-11-01T09:00:00Z',
+    checkoutDue: '2026-12-31T00:00:00Z',
+    overdue: false,
+    dueSoon: false,
+    ...overrides,
+  }
+}
+
+async function mountCheckouts(rows) {
+  api.get.mockImplementation(async (url) =>
+    url === '/checkouts' ? { items: rows, total: rows.length } : {})
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/checkouts', component: Checkouts },
+      { path: '/items/:id', component: { template: '<div/>' } },
+    ],
+  })
+  router.push('/checkouts')
+  await router.isReady()
+  const wrapper = mount(Checkouts, { global: { plugins: [router] } })
+  await flushPromises()
+  return wrapper
+}
+
+describe('Checkouts due badges', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('shows the Due soon badge (warn) and no plain date when dueSoon is true', async () => {
+    wrapper = await mountCheckouts([row({ dueSoon: true })])
+    const due = wrapper.findAll('td')[3]
+    expect(due.find('.badge.warn').exists()).toBe(true)
+    expect(due.find('.badge.warn').text()).toMatch(/^Due soon/)
+    expect(due.find('.badge.danger').exists()).toBe(false)
+    // Badge replaces the plain date, it does not sit next to it: the only
+    // element in the cell is the badge (the plain date would be a bare text
+    // node alongside it).
+    expect(due.element.childElementCount).toBe(1)
+  })
+
+  it('leaves the Overdue badge unchanged when overdue is true', async () => {
+    wrapper = await mountCheckouts([row({ overdue: true })])
+    const due = wrapper.findAll('td')[3]
+    expect(due.find('.badge.danger').exists()).toBe(true)
+    expect(due.find('.badge.danger').text()).toMatch(/^Overdue/)
+    expect(due.find('.badge.warn').exists()).toBe(false)
+  })
+
+  it('shows no Due soon badge when dueSoon is false or absent', async () => {
+    wrapper = await mountCheckouts([row({ dueSoon: false }), row({ id: 'i2', dueSoon: undefined })])
+    expect(wrapper.findAll('.badge.warn')).toHaveLength(0)
+    // Plain due dates still render for both rows (text node, no badge element).
+    for (const tr of wrapper.findAll('tbody tr')) {
+      const due = tr.findAll('td')[3]
+      expect(due.element.childElementCount).toBe(0)
+      expect(due.text().length).toBeGreaterThan(0)
+    }
+  })
+
+  it('shows a dash, not a badge, when there is no due date', async () => {
+    wrapper = await mountCheckouts([row({ checkoutDue: null })])
+    const due = wrapper.findAll('td')[3]
+    expect(due.find('.badge.warn').exists()).toBe(false)
+    expect(due.find('.badge.danger').exists()).toBe(false)
+    expect(due.text()).toBe('—')
+  })
+})
+describe('Checkouts snooze', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('offers a snooze on an overdue lend only, and posts a calendar day for it', async () => {
+    wrapper = await mountCheckouts([row({ id: 'late', name: 'Ladder', overdue: true }), row()])
+    expect(wrapper.find('button[aria-label="Snooze Drill"]').exists()).toBe(false)
+    // The answer is the item: its low-stock snooze (snoozedUntil) is not this
+    // list's, so the row must dim from checkoutSnoozedUntil alone.
+    api.post.mockResolvedValueOnce({ snoozedUntil: null, checkoutSnoozedUntil: '2099-01-02T00:00:00+00:00' })
+    await wrapper.find('button[aria-label="Snooze Ladder"]').trigger('click')
+    const day = addDays(localToday(), 30)
+    await wrapper.find('input[type="date"]').setValue(day)
+    await wrapper.findAll('button').find((b) => b.text() === 'Set').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: day })
+    expect(wrapper.find('tbody tr').classes()).toContain('snoozed')
+  })
+})

@@ -1,7 +1,7 @@
 name: HomeHoard
-version: "1.1.55"
+version: "1.1.73"
 slug: homehoard
-description: Home inventory & organization — a personal rewrite of homebox with QR/barcode and Home Assistant support
+description: Home inventory with QR codes, barcodes and Home Assistant support. A personal rewrite of homebox.
 url: https://github.com/Amantux/homehoard
 # Pull the multi-arch image published by CI instead of building on-device.
 image: ghcr.io/amantux/homehoard
@@ -40,21 +40,25 @@ panel_title: HomeHoard
 # Advertise to Home Assistant so the companion integration auto-discovers us.
 discovery:
   - homehoard
-# The MCP server (SSE :7766) is UNPUBLISHED by default (null) — inside HA it's
-# reached over the internal Supervisor network (http://<slug>-homehoard:7766/sse),
-# authenticated by nothing because it's not host-reachable. To use it from OUTSIDE
-# Home Assistant: (1) set mcp_expose_external: true, (2) mint an MCP-scoped API key
-# in the app, (3) map a host port here in the add-on's Network tab. With
-# mcp_expose_external on, every request must carry that key (the server refuses to
-# start otherwise), so the port is never open even once mapped.
+  # Home Assistant's own "Model Context Protocol" client, so Assist can be
+  # connected in one click (ha_discovery.py; only while MCP needs no key).
+  - mcp
+# The MCP port (SSE :7766) is NOT published by default (null). Home Assistant uses
+# the internal Supervisor network (http://<slug>-homehoard:7766/sse). No key is
+# needed there, unless mcp_require_key is on. To use MCP from OUTSIDE Home Assistant:
+# (1) create an API key with the MCP or Full scope in the app, (2) turn on
+# mcp_expose_external, (3) map a host port in the add-on's Network tab. Every request
+# then needs a key, and the server does not start until one exists.
 ports:
   7766/tcp: null
 ports_description:
-  7766/tcp: HomeHoard MCP (SSE) — set mcp_expose_external + mint an MCP key before mapping
-map:
-  - share:rw
-# hassio_api + the manager role let the app read the Supervisor add-on list and
-# discovery messages, so it can find the Shared PostgreSQL add-on to auto-provision.
+  7766/tcp: HomeHoard MCP (SSE). Before you map this port, create an MCP API key and turn on mcp_expose_external.
+# No `map:` on purpose: the app keeps everything under /data and never reads or
+# writes /share, so the add-on does not request read-write access to it.
+# hassio_api + the manager role are needed ONLY by the optional use_shared_postgres
+# feature, which lists sibling add-ons to find the Shared PostgreSQL add-on (the
+# default role can read only /addons/self). With use_shared_postgres off (the
+# default) the app never lists add-ons, but the add-on still holds the role.
 hassio_api: true
 hassio_role: manager
 options:
@@ -73,56 +77,63 @@ options:
   postgres_provision_token: ""
   mcp_debug_tools: false
   log_level: INFO
+  proxy_hops: 0
 schema:
+  # Home Assistant already signs you in, so true is correct for normal use. With
+  # false, people who open HomeHoard outside the panel must sign in.
   disable_auth: bool
   allow_registration: bool
   enable_mcp: bool
-  # Reach the MCP server from OUTSIDE Home Assistant. When on, every MCP request
-  # must carry a valid MCP/Full API key and the server refuses to start until you
-  # mint an MCP-scoped key — then map port 7766 in the Network tab. Off = MCP is
-  # internal-only (HA Assist), unchanged.
+  # Let clients OUTSIDE Home Assistant use the MCP server. First create an API key
+  # with the MCP or Full scope, because the server does not start without one. Then
+  # turn this on and map port 7766 in the Network tab. Every MCP request then needs
+  # a key. Off = MCP is internal only (Home Assistant Assist).
   mcp_expose_external: bool
-  # When on, every MCP request needs an mcp/full API key even on the Home
-  # Assistant network. Default off keeps today's behaviour. Discovery already
-  # hands the integration a key, so it keeps working.
+  # When on, every MCP request needs an MCP or Full API key, also on the Home
+  # Assistant network. The integration gets its key from discovery and still works.
   mcp_require_key: bool
-  # Optional: an Ollama API key (ollama.com) to look items up online and generate
-  # a short searchable description. Blank = the feature is off.
+  # Optional: an Ollama API key (ollama.com). HomeHoard uses it to look items up
+  # online and write a short searchable description. Blank = the feature is off.
   ollama_search_key: password?
-  # Identify an unknown scanned product barcode (UPC/EAN) online — product DB →
-  # Open Food Facts → Ollama web-search — to prefill a new item's name/brand.
-  # Off = scans still resolve your own tags/items, just no online product lookup.
+  # Look up an unknown product barcode (UPC/EAN) online to fill in the name and
+  # brand of a new item: product database, then Open Food Facts, then Ollama web
+  # search. Off = a scan still finds your own QR codes and items.
   barcode_lookup: bool
-  # Optional API key for the product-barcode DB. The default lookup endpoint is
-  # keyless; set this only if you've pointed the lookup at a keyed provider.
+  # Optional API key for the product barcode database. The default database needs
+  # no key.
   barcode_db_key: password?
-  # The URL this HomeHoard is reachable at from your phone (your HA URL + the
-  # ingress path, or a direct port URL). If you forget it, notification digests
-  # still arrive — just as plain text with no tap-through links.
+  # The address where you open HomeHoard on your phone (your Home Assistant URL
+  # and the ingress path, or a direct port URL). If this is blank, notification
+  # digests are plain text without links.
   public_url: str?
   # Optional external Postgres. Blank = built-in SQLite in /data (or the shared
   # add-on below). Format: postgresql+psycopg://user:pass@host:5432/homehoard
   database_url: password?
-  # One-shot: when moving to Postgres (via database_url OR use_shared_postgres)
-  # with existing data in the built-in SQLite, turn this on and restart once to
-  # copy that data into the (empty) Postgres, then leave it on (no-op once the
-  # target has data). Without it, switching to Postgres serves an EMPTY database.
+  # Use this once, when you move to Postgres (database_url OR use_shared_postgres)
+  # and have data in the built-in SQLite. Turn it on and restart once to copy the
+  # data into the (empty) Postgres. You can leave it on: it does nothing when the
+  # target has data. Without it, HomeHoard starts with an EMPTY database.
   migrate_from_sqlite: bool
-  # Auto-provision a private database on the "Shared PostgreSQL" add-on so all
-  # your apps share one Postgres server (each keeps its own database). Requires
-  # that add-on installed. Ignored if database_url is set. If you already have
-  # data in the built-in SQLite, also enable migrate_from_sqlite to carry it over.
+  # Use a private database on the "Shared PostgreSQL" add-on, so that all your apps
+  # share one Postgres server. Install that add-on first. If database_url is set,
+  # this has no effect. If you have data in the built-in SQLite, also turn on
+  # migrate_from_sqlite to copy it.
   use_shared_postgres: bool
-  # Provisioning token for the Shared PostgreSQL add-on. Leave blank to
-  # auto-obtain it from the add-on (recommended); set it only if auto-discovery
-  # can't reach the add-on's token.
+  # Provisioning token for the Shared PostgreSQL add-on. Leave this blank to get it
+  # from the add-on (recommended). Set it only if that fails.
   postgres_provision_token: password?
-  # Let an AI client read this add-on's own logs over MCP to help debug a
-  # problem. Requires an API key with the 'debug' scope even inside Home
-  # Assistant: logs contain login emails and errors that can include database
-  # credentials. Turn it off again when you are done.
+  # Let an AI client read the logs of this add-on over MCP to help find a problem.
+  # It always needs an API key with the 'debug' scope, also inside Home Assistant:
+  # logs contain sign-in emails, and errors that can include database credentials.
+  # Turn it off when you are done.
   mcp_debug_tools: bool
-  # How much detail goes into this add-on's log. Leave at INFO unless you are
-  # chasing a problem: DEBUG is noisy and can include request paths. The startup
-  # line naming the database backend is printed regardless of log_level.
+  # How much detail the add-on log contains. Use INFO, unless you are looking for a
+  # problem. DEBUG writes many lines and can include request paths. The startup line
+  # with the database backend shows at every level.
   log_level: list(DEBUG|INFO|WARNING|ERROR)?
+  # Number of reverse proxies between users and this add-on (0-10). Use 0 for Home
+  # Assistant ingress and direct access. Change it ONLY if you put your own proxy
+  # (nginx, Traefik, ...) in front: HomeHoard then reads the client address from
+  # X-Forwarded-For. If the number is too high, a client can fake its address and
+  # avoid the sign-in limits. If it is too low, all users have the proxy's address.
+  proxy_hops: int(0,10)?

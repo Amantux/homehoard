@@ -5,6 +5,7 @@ import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { startStocktake } from '../composables/useStocktake'
 import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
 import { indexById, pathString } from '../locationTree'
@@ -44,7 +45,7 @@ function searchItems(term) {
       const next = res.items
       itemMatches.value = picked && !next.some((i) => i.id === picked.id) ? [picked, ...next] : next
     } catch (e) {
-      if (seq === searchSeq) ui.error(e.message || 'Item search failed')
+      if (seq === searchSeq) ui.error(e.message || 'Cannot search for items. Try again.')
     }
   }, 200)
 }
@@ -141,8 +142,19 @@ async function save() {
     ui.error(e.message)
   }
 }
+const counting = ref(false)
+async function countHere() {
+  counting.value = true
+  try {
+    await startStocktake(router, 'location', id)
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    counting.value = false
+  }
+}
 async function remove() {
-  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'Its sub-locations and bins are deleted too.', confirmLabel: 'Delete location', danger: true }))) return
+  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'This also deletes its sub-locations and bins. It does not delete the items in them, but they will have no location.', confirmLabel: 'Delete location', danger: true }))) return
   try {
     await api.del('/locations/' + id)
   } catch (e) {
@@ -180,6 +192,7 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
         <button class="danger secondary" @click="remove">Delete</button>
         <button @click="startEdit">Edit</button>
       </template>
@@ -190,7 +203,7 @@ async function remove() {
       <label class="field"><span>Description</span><textarea v-model="loc.description" rows="2"></textarea></label>
       <label class="field"><span>Parent location</span>
         <select v-model="editParentId">
-          <option value="">None — top-level site</option>
+          <option value="">None (top level)</option>
           <option v-for="o in parentOptions" :key="o.id" :value="o.id">{{ o.path }}</option>
         </select></label>
     </div>
@@ -211,7 +224,7 @@ async function remove() {
                title="Quantity" @keyup.enter="createItemHere" />
         <button :disabled="!newItemName.trim()" @click="createItemHere">＋ Create here</button>
         <span class="muted" style="align-self:center">or</span>
-        <div style="max-width:240px;flex:1">
+        <div style="max-width:240px;flex:1 1 180px">
           <Combobox v-model="addItemId" :options="addItemOptions" remote
                     placeholder="Move an existing item here…" aria-label="Move an existing item here"
                     @search="searchItems" />
@@ -219,7 +232,7 @@ async function remove() {
         <button class="secondary" :disabled="!addItemId" @click="addItem">Move here</button>
       </div>
       <div v-if="loc.items?.length" class="card-grid"><ItemCard v-for="i in loc.items" :key="i.id" :item="i" /></div>
-      <div v-else class="card muted">No items directly in this location.</div>
+      <div v-else class="card muted">There are no items here.</div>
     </div>
     <div v-show="tab==='bins'">
       <div v-if="loc.bins?.length" class="card-grid">
@@ -228,7 +241,7 @@ async function remove() {
             <div class="labels"><span class="badge">{{ b.itemCount }} items</span></div></div>
         </div>
       </div>
-      <div v-else class="card muted">No bins here.</div>
+      <div v-else class="card muted">There are no bins here.</div>
     </div>
     <div v-show="tab==='sub'">
       <div v-if="loc.children?.length" class="card-grid">

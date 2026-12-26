@@ -48,10 +48,10 @@ def main(argv: list[str] | None = None) -> int:
             print("HomeHoard configuration is INVALID:", file=sys.stderr)
             for err in exc.errors:
                 print(f"  - {err}", file=sys.stderr)
-            print("\nThe add-on will not start until these are fixed.", file=sys.stderr)
+            print("\nHomeHoard does not start until you correct these problems.", file=sys.stderr)
         return 1
     except Exception as exc:  # noqa: BLE001 - a checker that crashes is useless
-        print(f"config_check failed unexpectedly: {type(exc).__name__}: {exc}",
+        print(f"config_check failed: {type(exc).__name__}: {exc}",
               file=sys.stderr)
         return 2
 
@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     non_default = [(name, src) for name, src in sorted(settings.sources.items())
                    if src != "default"]
     if non_default:
-        print("\nNon-default settings (and where each came from):")
+        print("\nSettings that are not the default (and the source of each):")
         for name, src in non_default:
             print(f"  {name} = {redacted[name]!r}  [{src}]")
 

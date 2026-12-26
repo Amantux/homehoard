@@ -122,7 +122,7 @@ def parse_bool(raw: str) -> bool:
     if v in _FALSE:
         return False
     raise ValueError(
-        f"expected a boolean, got {raw!r}. Accepted: "
+        f"must be true or false, not {raw!r}. Accepted values: "
         f"{', '.join(sorted(_TRUE))} (true) / {', '.join(sorted(_FALSE))} (false)"
     )
 
@@ -132,9 +132,9 @@ def int_between(low: int, high: int) -> Callable[[str], int]:
         try:
             value = int(str(raw).strip())
         except (TypeError, ValueError):
-            raise ValueError(f"expected an integer, got {raw!r}")
+            raise ValueError(f"must be a whole number, not {raw!r}")
         if not (low <= value <= high):
-            raise ValueError(f"expected an integer between {low} and {high}, got {value}")
+            raise ValueError(f"must be a whole number from {low} to {high}, not {value}")
         return value
     return parse
 
@@ -144,9 +144,9 @@ def float_between(low: float, high: float) -> Callable[[str], float]:
         try:
             value = float(str(raw).strip())
         except (TypeError, ValueError):
-            raise ValueError(f"expected a number, got {raw!r}")
+            raise ValueError(f"must be a number, not {raw!r}")
         if not (low <= value <= high):
-            raise ValueError(f"expected a number between {low} and {high}, got {value}")
+            raise ValueError(f"must be a number from {low} to {high}, not {value}")
         return value
     return parse_float
 
@@ -156,7 +156,7 @@ def one_of(*allowed: str) -> Callable[[str], str]:
         v = str(raw).strip()
         if v not in allowed:
             shown = ", ".join(repr(a) if a else "'' (disabled)" for a in allowed)
-            raise ValueError(f"expected one of {shown}, got {v!r}")
+            raise ValueError(f"must be one of {shown}, not {v!r}")
         return v
     return parse
 
@@ -174,7 +174,7 @@ def provider_choice(*allowed: str) -> Callable[[str], str]:
         v = str(raw).strip().lower()
         if v not in allowed:
             shown = ", ".join(repr(a) if a else "'' (disabled)" for a in allowed)
-            raise ValueError(f"expected one of {shown}, got {raw!r}")
+            raise ValueError(f"must be one of {shown}, not {raw!r}")
         return v
     return parse
 
@@ -220,13 +220,13 @@ def normalize_db_url(url: str) -> str:
             return "postgresql+psycopg" + url[len("postgresql"):]
         if driver != "psycopg":
             raise ValueError(
-                f"unsupported Postgres driver '+{driver}'. HomeHoard ships psycopg "
-                "(v3); use postgresql+psycopg://…"
+                f"unsupported Postgres driver '+{driver}'. HomeHoard has only psycopg "
+                "(v3). Use postgresql+psycopg://…"
             )
         return url
     raise ValueError(
-        f"unsupported database scheme {scheme!r}. Only sqlite:// and "
-        "postgresql+psycopg:// are supported."
+        f"unsupported database scheme {scheme!r}. Use sqlite:// or "
+        "postgresql+psycopg://."
     )
 
 
@@ -269,40 +269,45 @@ class Field:
 FIELDS: tuple[Field, ...] = (
     # --- storage ---
     Field("DATA_DIR", as_str, "./data",
-          "Directory for the SQLite database, attachments and persisted secrets."),
+          "Directory for the SQLite database, attachments and saved secrets."),
     Field("DATABASE_URL", as_str, "",
-          "Full SQLAlchemy URL. Blank = SQLite inside DATA_DIR. Postgres is "
-          "supported: postgresql+psycopg://user:pass@host:5432/dbname.",
+          "Full SQLAlchemy URL. Blank = SQLite in DATA_DIR. For PostgreSQL, "
+          "use postgresql+psycopg://user:pass@host:5432/dbname.",
           secret=True, ha_option="database_url", supports_file=True),
     Field("MIGRATE_FROM_SQLITE", parse_bool, False,
-          "One-shot: when DATABASE_URL points at an EMPTY Postgres and a local "
-          "SQLite database exists, copy the SQLite data across at startup "
-          "before serving.",
+          "Copy the local SQLite data to PostgreSQL at startup, before "
+          "HomeHoard serves requests. This occurs only if the PostgreSQL "
+          "database is EMPTY and a local SQLite database exists.",
           ha_option="migrate_from_sqlite"),
     Field("USE_SHARED_POSTGRES", parse_bool, False,
-          "Home Assistant only: discover the Shared PostgreSQL add-on and use a "
-          "database it provisions for HomeHoard. Ignored when DATABASE_URL is set.",
+          "Home Assistant only: find the Shared PostgreSQL add-on and use the "
+          "database that it creates for HomeHoard. Ignored when DATABASE_URL "
+          "is set.",
           ha_option="use_shared_postgres"),
     Field("POSTGRES_PROVISION_TOKEN", as_str, "",
-          "Token for the Shared PostgreSQL add-on's provisioning API. Leave blank "
-          "to auto-obtain it via discovery; set it to the add-on's token if "
-          "discovery can't supply it.",
+          "Token for the provisioning API of the Shared PostgreSQL add-on. "
+          "Leave it blank to get the token automatically. If that fails, set "
+          "it to the add-on's token.",
           secret=True, ha_option="postgres_provision_token"),
 
     # --- security ---
     Field("SECRET_KEY", as_str, "",
-          "JWT signing key. Blank = generated once and persisted in DATA_DIR. "
-          "Deliberately has no add-on option: it must never be minted per boot, "
-          "which would log every user out and void every API token.",
+          "Key that signs sessions. Blank = HomeHoard makes one key and saves "
+          "it in DATA_DIR. There is no add-on option, because a key that "
+          "changes at each start signs out all users.",
           secret=True, supports_file=True),
     Field("JWT_HOURS", int_between(1, 24 * 365), 72,
-          "How long an issued token stays valid, in hours."),
+          "How long a sign-in stays valid, in hours."),
     Field("DISABLE_AUTH", parse_bool, False,
-          "Bind every request to a single local user. ONLY safe behind an "
-          "authenticating proxy such as Home Assistant ingress.",
+          "Turn off sign-in. A request without an API key or a Home Assistant "
+          "user acts as one local owner. This is ONLY safe behind a proxy "
+          "that authenticates users, such as Home Assistant ingress.",
           ha_option="disable_auth"),
     Field("ALLOW_REGISTRATION", parse_bool, True,
-          "Allow anyone who can reach the app to create an account.",
+          "Let anyone who can reach the app create an account. If you do not "
+          "set this, registration closes when the first account exists. "
+          "Invitations continue to work. To keep registration open, set it to "
+          "true.",
           # True standalone: /users/register has no first-user exception, so a
           # fresh install with auth on could never create its first account.
           # False as an add-on, matching config.yaml and the deleted shell line
@@ -310,31 +315,32 @@ FIELDS: tuple[Field, ...] = (
           # missing the key silently opened registration on upgrade.
           ha_option="allow_registration", ha_default=False),
     Field("MIN_PASSWORD_LENGTH", int_between(1, 128), 8,
-          "Minimum password length enforced on register / change-password."),
+          "Minimum number of characters in a new password."),
     Field("WORKER_ENABLED", parse_bool, True,
-          "Run the in-process background-job worker thread (async AI tooling)."),
+          "Run the background job worker in the app process (for AI jobs)."),
 
     # --- network / proxy ---
     Field("PORT", int_between(1, 65535), 7745, "HTTP port for the app."),
     Field("CORS_ORIGINS", csv_list, (),
-          "Comma-separated origins allowed to make credentialed cross-origin "
-          "requests. Empty = same-origin only (correct for normal deployments)."),
+          "Comma-separated list of other websites that can send signed-in "
+          "requests to HomeHoard. Empty = same origin only (correct for "
+          "normal deployments)."),
     Field("PROXY_HOPS", int_between(0, 10), 0,
-          "How many reverse proxies sit in front. 0 = do not trust "
-          "X-Forwarded-* headers at all."),
+          "Number of reverse proxies in front of HomeHoard. 0 = ignore all X-Forwarded-* headers.",
+          ha_option="proxy_hops"),
     Field("RATELIMIT_ENABLED", parse_bool, True,
-          "Enable request rate limiting (disabled automatically under tests)."),
+          "Limit how many requests a client can send. Tests turn this off automatically."),
 
     # --- AI provider (chat + tooling) ---
     Field("AI_PROVIDER", provider_choice("", "claude", "ollama", "ollama_cloud", "openai"), "",
-          "Which AI backend to use. Blank disables AI features cleanly. Can also "
-          "be set in the UI, which wins over this value."),
+          "The AI provider to use. Blank turns off the AI features. You can "
+          "also set the provider in the app, and that value wins."),
     Field("AI_TIMEOUT_SECONDS", int_between(1, 600), 60,
-          "Per-request timeout for AI provider calls."),
+          "Maximum time for one request to the AI provider, in seconds."),
     Field("AI_CONFIDENCE_THRESHOLD", float_between(0.0, 1.0), 0.8,
-          "Auto-categorization: a proposed label at/above this model-reported "
-          "confidence (and matching an existing label) is applied automatically; "
-          "below it, or a new label, goes to the review queue."),
+          "Minimum confidence, reported by the model, to apply a suggested "
+          "label automatically. The label must already exist. All other "
+          "suggestions go to the review queue."),
     Field("ANTHROPIC_API_KEY", as_str, "", "API key for the claude provider.",
           secret=True, supports_file=True),
     Field("CLAUDE_MODEL", as_str, "claude-opus-4-8", "Model for the claude provider."),
@@ -342,100 +348,108 @@ FIELDS: tuple[Field, ...] = (
           secret=True, supports_file=True),
     Field("OPENAI_MODEL", as_str, "gpt-4o-mini", "Model for the openai provider."),
     Field("OPENAI_BASE_URL", as_str, "",
-          "Override the OpenAI API base URL (for compatible gateways / local SLM "
-          "servers such as LM Studio, vLLM, llama.cpp)."),
+          "Use a different base URL for the OpenAI API, for example a "
+          "compatible gateway or a local server (LM Studio, vLLM, llama.cpp)."),
     Field("OLLAMA_URL", as_str, "http://localhost:11434",
           "Base URL of the Ollama server."),
     Field("OLLAMA_MODEL", as_str, "llama3.1", "Model for the ollama provider."),
     Field("OLLAMA_SEARCH_KEY", as_str, "",
-          "Ollama API key (ollama.com) for the hosted web search, used to enrich "
-          "items with a short searchable description. Blank = enrichment is off.",
+          "Ollama API key (ollama.com) for the hosted web search. HomeHoard "
+          "uses it to add a short searchable description to items. Blank = "
+          "this feature is off.",
           secret=True, supports_file=True, ha_option="ollama_search_key"),
     Field("OLLAMA_CLOUD_API_KEY", as_str, "",
-          "API key for Ollama Cloud (ollama.com), a distinct provider from a "
-          "local Ollama server.", secret=True, supports_file=True),
+          "API key for Ollama Cloud (ollama.com). This provider is separate "
+          "from a local Ollama server.", secret=True, supports_file=True),
     Field("OLLAMA_CLOUD_MODEL", as_str, "", "Model for the ollama_cloud provider."),
 
     # --- barcode identification ---
     Field("BARCODE_LOOKUP", parse_bool, False,
-          "Identify a product from a scanned UPC/EAN. Off by default because it "
-          "makes outbound network calls.",
+          "Identify a product from a scanned UPC/EAN barcode. Off by default, "
+          "because it sends requests to the internet.",
           ha_option="barcode_lookup"),
     Field("BARCODE_DB_URL", as_str, "https://api.upcitemdb.com/prod/trial/lookup",
-          "Product barcode database endpoint."),
+          "Address of the product barcode database."),
     Field("BARCODE_DB_KEY", as_str, "",
-          "API key for the barcode database. Blank uses the keyless trial tier.",
+          "API key for the barcode database. Blank = the free trial, which needs no key.",
           secret=True, supports_file=True, ha_option="barcode_db_key"),
 
     # --- time zone ---
     # In the add-on the entrypoint fills this from the Supervisor's time zone
     # (or a plain TZ env var), so it is env-only here, not an add-on option.
     Field("TZ", as_str, "UTC",
-          "IANA time zone for local time (e.g. log timestamps); filled from Home "
-          "Assistant at boot. Storage stays UTC and item dates are never shifted."),
+          "IANA time zone for local time (e.g. log timestamps). In the "
+          "add-on, HomeHoard gets it from Home Assistant at startup. "
+          "HomeHoard stores times in UTC and never shifts item dates."),
 
     # --- MCP (Home Assistant Assist) ---
     Field("MCP_ENABLED", parse_bool, True,
-          "Run the MCP server so Home Assistant Assist can use HomeHoard as a tool.",
+          "Run the MCP server, so that Home Assistant Assist can use HomeHoard.",
           ha_option="enable_mcp"),
-    Field("MCP_HOST", as_str, "0.0.0.0", "Bind address for the MCP server."),
+    Field("MCP_HOST", as_str, "0.0.0.0", "Address that the MCP server listens on."),
     Field("MCP_PORT", int_between(1, 65535), 7766, "Port for the MCP server (SSE)."),
     Field("MCP_API", as_str, "",
-          "Backend API URL the MCP server calls. Blank = derived from PORT."),
+          "URL of the HomeHoard API that the MCP server calls. Blank = made from PORT."),
     Field("MCP_API_TOKEN", as_str, "",
-          "Token the MCP server uses when app auth is enabled.",
+          "API key that the MCP server sends to the HomeHoard API when sign-in is on.",
           secret=True, supports_file=True),
     Field("MCP_SERVER_TOKEN", as_str, "",
-          "Bearer token Home Assistant must present to reach the MCP server. "
-          "Blank leaves it unauthenticated (only safe on a trusted network).",
+          "Shared bearer token for MCP clients. If you set it, every MCP "
+          "request needs this token or an API key. Blank = no shared token; "
+          "HBOX_MCP_KEY_REQUIRED and HBOX_MCP_EXPOSE_EXTERNAL control if a "
+          "client needs an API key.",
           secret=True, supports_file=True),
     Field("MCP_EXPOSE_EXTERNAL", parse_bool, False,
-          "Reach the MCP server from OUTSIDE Home Assistant. When on, every "
-          "request must present a Full- or MCP-scoped API key, and the server "
-          "refuses to start until such a key exists — so it is never open. You "
-          "must also map the MCP port in the add-on's Network tab.",
+          "Let clients OUTSIDE Home Assistant reach the MCP server. Every "
+          "request then needs an API key with the Full or MCP scope. The "
+          "server does not start until such a key exists. You must also map "
+          "the MCP port in the add-on's Network tab.",
           ha_option="mcp_expose_external"),
+    # The declared default is never used as-is: unset, the effective value
+    # follows authentication (Settings.mcp_key_required) — on when DISABLE_AUTH
+    # is off, so a keyless MCP caller can't act as owner while REST demands a
+    # login (HH-02). An explicit value, including false, always wins.
     Field("MCP_KEY_REQUIRED", parse_bool, False,
-          "Require a Full- or MCP-scoped API key on EVERY MCP request, even from "
-          "the Home Assistant network. Off keeps the HA network open so Assist "
-          "works without setup.",
+          "Require an API key with the Full or MCP scope on EVERY MCP "
+          "request, also from the Home Assistant network. Unset = ON when "
+          "sign-in is on (DISABLE_AUTH=false), and off when sign-in is off. "
+          "Set it to false to let Assist work without a key.",
           ha_option="mcp_require_key"),
 
     Field("MCP_DEBUG_TOOLS", parse_bool, False,
-          "Expose read-only debugging tools over MCP (recent logs, error "
-          "summary, metrics, diagnostics) so an AI client can investigate a "
-          "problem. Off by default. When on, those tools require an API key "
-          "with the 'debug' scope — ALWAYS, including on the Home Assistant "
-          "network, because logs contain login emails and tracebacks that can "
-          "carry a database password. No debug key exists = the tools are not "
-          "served at all.",
+          "Add read-only debug tools to MCP (recent logs, error summary, "
+          "metrics, diagnostics), so that an AI client can examine a problem. "
+          "These tools ALWAYS need an API key with the 'debug' scope, also on "
+          "the Home Assistant network. Logs contain sign-in emails and error "
+          "details that can include a database password. If no debug key "
+          "exists, the tools are off.",
           ha_option="mcp_debug_tools"),
 
     # --- misc ---
-    Field("MAX_UPLOAD_MB", int_between(1, 1024), 50, "Maximum upload size in MB."),
+    Field("MAX_UPLOAD_MB", int_between(1, 1024), 50, "Maximum size of an uploaded file, in MB."),
     Field("FRONTEND_DIST", as_str, "",
-          "Path to the built SPA. Blank = the location baked into the image."),
+          "Path to the built web app. Blank = the location in the image."),
     Field("PUBLIC_URL", as_str, "",
-          "The URL this HomeHoard is reachable at from your phone/browser "
-          "(e.g. https://ha.example.com/api/hassio_ingress/<token> or a direct "
-          "port URL). When set, notification digests append tap-through links "
-          "to the Restock / Checked-out / Maintenance pages. Blank = plain-text "
-          "digests with no links.", ha_option="public_url"),
+          "The address where you open HomeHoard on your phone or browser "
+          "(e.g. https://ha.example.com/api/hassio_ingress/<token> or a "
+          "direct port URL). Notification digests then contain links to the "
+          "Restock, Checked-out and Maintenance pages. Blank = digests "
+          "without links.", ha_option="public_url"),
     Field("DISCOVERY_HOST", as_str, "",
-          "Override the hostname advertised to Home Assistant via Supervisor "
-          "discovery. Blank = ask the Supervisor for the add-on's own hostname."),
+          "Hostname that HomeHoard gives to Home Assistant discovery. Blank = "
+          "get the hostname of the add-on from the Supervisor."),
     Field("DEBUG", parse_bool, False,
-          "Flask debug mode. NEVER enable in production — it exposes an "
-          "interactive debugger that executes arbitrary code."),
+          "Flask debug mode. NEVER turn this on in production: it opens a "
+          "debugger that runs any code."),
 
     # --- logging ---
     Field("LOG_LEVEL", one_of("DEBUG", "INFO", "WARNING", "ERROR"), "INFO",
-          "Application log level. Applies to both the app and gunicorn.",
+          "Minimum level of log messages, for the app and gunicorn.",
           ha_option="log_level"),
     Field("SLOW_REQUEST_MS", int_between(0, 600000), 1000,
-          "Log a line for any request slower than this many milliseconds. 0 "
-          "logs every request, which fills the log on a busy instance — the "
-          "gunicorn access log already covers the ordinary case."),
+          "Log every request that takes at least this many milliseconds. 0 "
+          "logs every request, which fills the log quickly. The gunicorn "
+          "access log already lists all requests."),
 )
 
 FIELDS_BY_NAME = {f.name: f for f in FIELDS}
@@ -525,6 +539,15 @@ class Settings:
         return self.values["MCP_API"] or f"http://127.0.0.1:{self.values['PORT']}/api/v1"
 
     @property
+    def mcp_key_required(self) -> bool:
+        """Effective MCP_KEY_REQUIRED: an explicit value (env, add-on option,
+        override) wins; unset follows authentication, so turning auth on also
+        closes the keyless MCP path (HH-02)."""
+        if self.sources.get("MCP_KEY_REQUIRED", "default") != "default":
+            return bool(self.values["MCP_KEY_REQUIRED"])
+        return not self.values["DISABLE_AUTH"]
+
+    @property
     def ai_enabled(self) -> bool:
         return bool(self.values["AI_PROVIDER"])
 
@@ -563,7 +586,7 @@ def load_ha_options(path: str = "/data/options.json") -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise ConfigError([f"{path} could not be read as JSON: {exc}"])
     if not isinstance(data, dict):
-        raise ConfigError([f"{path} must contain a JSON object, got {type(data).__name__}"])
+        raise ConfigError([f"{path} must contain a JSON object, not {type(data).__name__}"])
     return data
 
 
@@ -686,13 +709,13 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
     if secret and not values["DISABLE_AUTH"]:
         if _is_placeholder(secret):
             errors.append(
-                "HBOX_SECRET_KEY is a known placeholder value. Generate one with: "
+                "HBOX_SECRET_KEY is a known placeholder value. Make a new key with: "
                 "python3 -c 'import secrets;print(secrets.token_urlsafe(32))'"
             )
         elif len(secret) < MIN_SECRET_LENGTH:
             errors.append(
-                f"HBOX_SECRET_KEY is only {len(secret)} characters; at least "
-                f"{MIN_SECRET_LENGTH} are required when authentication is enabled."
+                f"HBOX_SECRET_KEY is only {len(secret)} characters. When "
+                f"authentication is on, it must have at least {MIN_SECRET_LENGTH}."
             )
 
     # --- auth mode ---
@@ -700,37 +723,37 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
         if values["ALLOW_REGISTRATION"]:
             warnings.append(
                 "DISABLE_AUTH is on, so ALLOW_REGISTRATION has no effect "
-                "(every request is already the same local user)."
+                "(every request already acts as the same local user)."
             )
         if not in_ha and values["PROXY_HOPS"] == 0:
             warnings.append(
                 "DISABLE_AUTH is on outside Home Assistant with PROXY_HOPS=0. "
-                "Every request will be treated as an authenticated local user. This "
-                "is only safe if something in front of HomeHoard authenticates "
-                "callers — set HBOX_PROXY_HOPS to confirm a proxy is present."
+                "Every request acts as the signed-in local user. This is only safe "
+                "if a proxy in front of HomeHoard authenticates callers. If there "
+                "is a proxy, set HBOX_PROXY_HOPS to confirm it."
             )
         if values["CORS_ORIGINS"]:
             errors.append(
-                "DISABLE_AUTH=true together with HBOX_CORS_ORIGINS is unsafe: it lets "
-                "another website drive this API as the local user. Remove CORS_ORIGINS "
-                "or enable authentication."
+                "DISABLE_AUTH=true together with HBOX_CORS_ORIGINS is unsafe: another "
+                "website can use this API as the local user. Remove HBOX_CORS_ORIGINS "
+                "or turn on authentication."
             )
 
     # --- debug ---
     if values["DEBUG"]:
         if in_ha:
-            errors.append("HBOX_DEBUG cannot be enabled in the Home Assistant add-on.")
+            errors.append("HBOX_DEBUG cannot be on in the Home Assistant add-on. Turn it off.")
         else:
             warnings.append(
-                "HBOX_DEBUG is on. The Werkzeug debugger executes arbitrary code — "
-                "never expose this to an untrusted network."
+                "HBOX_DEBUG is on. The Werkzeug debugger can run any code. Never "
+                "let an untrusted network reach this server."
             )
 
     # --- CORS ---
     if "*" in values["CORS_ORIGINS"]:
         errors.append(
-            "HBOX_CORS_ORIGINS may not contain '*': credentialed requests from any "
-            "origin would be permitted. List explicit origins instead."
+            "HBOX_CORS_ORIGINS must not contain '*', because any website can then "
+            "send signed-in requests. List each origin instead."
         )
     for origin in values["CORS_ORIGINS"]:
         if not re.match(r"^https?://", origin):
@@ -749,9 +772,9 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
         name, env_var = _key_for[provider]
         if not values[name]:
             warnings.append(
-                f"AI_PROVIDER={provider} but {env_var} is not set. AI features will "
-                "report as unavailable until a key is configured (env or the "
-                "Settings UI); the rest of the app is unaffected."
+                f"AI_PROVIDER={provider}, but {env_var} is not set. The AI features "
+                "are unavailable until you set a key, in the environment or on the "
+                "Tools page. The rest of the app works."
             )
 
     # A base URL that isn't a URL is a warning, not a fatal: AI is optional, and
@@ -761,8 +784,8 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
         value = values[name]
         if value and not re.match(r"^https?://", value):
             warnings.append(
-                f"{env_var}={value!r} does not start with http:// or https://; "
-                "that provider will fail to connect."
+                f"{env_var}={value!r} does not start with http:// or https://, so "
+                "HomeHoard cannot connect to that provider."
             )
 
     # --- database ---
@@ -774,9 +797,9 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
             errors.append(f"HBOX_DATABASE_URL: {exc}")
     if values["MIGRATE_FROM_SQLITE"] and not uri and not values["USE_SHARED_POSTGRES"]:
         warnings.append(
-            "MIGRATE_FROM_SQLITE is on but no Postgres target is configured "
-            "(HBOX_DATABASE_URL is blank and USE_SHARED_POSTGRES is off), so there "
-            "is nothing to migrate to and the setting is inert."
+            "MIGRATE_FROM_SQLITE is on, but there is nothing to migrate to "
+            "(HBOX_DATABASE_URL is blank and USE_SHARED_POSTGRES is off). The "
+            "setting has no effect."
         )
 
     # --- time zone ---
@@ -788,20 +811,20 @@ def _validate_semantics(values, sources, in_ha, errors, warnings) -> None:
             ZoneInfo(tz_name)
         except (ZoneInfoNotFoundError, ValueError):
             warnings.append(
-                f"HBOX_TZ={tz_name!r} is not a known IANA time zone; dates are "
-                "rendered in UTC. Use a name like 'Europe/Brussels'."
+                f"HBOX_TZ={tz_name!r} is not a known IANA time zone, so "
+                "HomeHoard uses UTC. Use a name such as 'Europe/Brussels'."
             )
 
     # --- MCP ---
     if values["MCP_ENABLED"] and values["MCP_PORT"] == values["PORT"]:
         errors.append(
-            f"HBOX_MCP_PORT and HBOX_PORT are both {values['PORT']}; "
-            "the MCP server and the web app cannot share a port."
+            f"HBOX_MCP_PORT and HBOX_PORT are both {values['PORT']}. "
+            "The MCP server and the web app cannot share a port. Change one of them."
         )
     if values["MCP_EXPOSE_EXTERNAL"] and not values["MCP_ENABLED"]:
         warnings.append(
-            "MCP_EXPOSE_EXTERNAL is on but MCP_ENABLED is off, so no MCP server "
-            "runs and the setting is inert."
+            "MCP_EXPOSE_EXTERNAL is on, but MCP_ENABLED is off. No MCP server "
+            "runs, so the setting has no effect."
         )
 
 
