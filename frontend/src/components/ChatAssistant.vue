@@ -216,6 +216,7 @@ async function send(text) {
           </div>
           <div style="display:flex;gap:10px;align-items:center">
             <button v-if="msgs.length" class="linkish" @click="reset">New chat</button>
+            <button class="ghost icon-btn phone-close" aria-label="Close" @click="toggle">✕</button>
           </div>
         </header>
 
@@ -354,8 +355,10 @@ async function send(text) {
   .asst-panel-enter-active, .asst-panel-leave-active { transition: none; }
 }
 
-/* On phones the panel docks as a full-height sheet. */
+/* On phones the panel docks as a full-height sheet, over the button that closes it. */
+.phone-close { display: none; }
 @media (max-width: 560px) {
+  .phone-close { display: inline-flex; }
   .panel {
     right: 0; left: 0; bottom: 0; top: 0;
     width: 100%; max-width: none; height: 100%; max-height: none;
