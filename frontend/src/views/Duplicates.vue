@@ -33,23 +33,26 @@ const groups = computed(() => {
     .sort((a, b) => b.length - a.length)
 })
 
-function where(i) {
-  return i.bin?.name || i.location?.name || 'no location'
-}
+const place = (i) => i.bin?.name || i.location?.name || ''
+const where = (i) => place(i) || 'No location'
+// "the item in Garage" / "the item with no location"
+const itemIn = (i) => (place(i) ? `the item in ${place(i)}` : 'the item with no location')
 
 async function mergeInto(keep, source) {
   // Destructive: the confirm names both objects and says what merging means —
   // this is the ONE place a dialog belongs, not on every create.
-  if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge “${source.name}” into the one in ${where(keep)}?`, body:
-    `HomeHoard moves the quantity (${source.quantity}), placements, labels and photos of the ` +
-    `item in ${where(source)} to the item in ${where(keep)}. Then it deletes the item in ${where(source)}.` })) return
+  if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge two “${keep.name}” items into one?`, body:
+    `HomeHoard keeps ${itemIn(keep)} (the oldest). It moves the quantity (${source.quantity}), places, labels ` +
+    `and photos of ${itemIn(source)} to it. Then it deletes ${itemIn(source)}. ` +
+    `The total quantity will be ${Number((keep.quantity + source.quantity).toFixed(3))}.` })) return
   merging.value = source.id
   try {
     const merged = await api.post(`/items/${keep.id}/merge`, { sourceId: source.id })
     // The server's undo payload is the road back for a destructive action:
     // it recreates the source and moves the same holdings/photos/history rows
     // back, so Undo restores — it does not duplicate.
-    ui.toast(`Merged. “${keep.name}” now has the placements of both items`, 'success', {
+    const places = merged.placementCount > 1 ? ` in ${merged.placementCount} places` : ''
+    ui.toast(`Merged. “${keep.name}” is now one item: quantity ${merged.quantity}${places}`, 'success', {
       action: { label: 'Undo', run: () => undoMerge(merged.undo, keep.name) },
     })
     await load()
@@ -92,13 +95,13 @@ async function undoMerge(undo, name) {
       <h2 class="m-0" style="margin-bottom:8px">{{ g[0].name }} <span class="muted txt-sm">× {{ g.length }}</span></h2>
       <div v-for="(i, idx) in g" :key="i.id" class="row" style="padding:6px 0;border-top:1px solid var(--border)">
         <router-link :to="'/items/' + i.id" class="fill">
-          {{ where(i) }} · qty {{ i.quantity }}
+          {{ where(i) }} · quantity {{ i.quantity }}
           <span v-if="idx === 0" class="muted txt-sm">· oldest</span>
         </router-link>
         <!-- Merge INTO the oldest (first) — it keeps history and identity. -->
         <button v-if="idx > 0" class="secondary sm" :disabled="merging === i.id"
                 @click="mergeInto(g[0], i)">
-          {{ merging === i.id ? 'Merging…' : '⇤ Merge into oldest' }}
+          {{ merging === i.id ? 'Merging…' : 'Merge into oldest' }}
         </button>
       </div>
     </div>
