@@ -10,6 +10,7 @@ from ..auth import (
     create_token,
     current_user,
     hash_password,
+    is_builtin_account,
     is_known_backdoor_login,
     login_required,
     max_session_age,
@@ -391,6 +392,8 @@ def delete_self():
 def change_password():
     data = json_body()
     user = current_user()
+    if is_builtin_account(user):
+        return jsonify({"error": "This account has no password to change."}), 403
     # Shared across workers and restarts, unlike the decorator (login_attempts.py).
     if login_attempts.reauth_locked(user.id):
         return _too_many_failures()
