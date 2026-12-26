@@ -412,6 +412,60 @@ describe('QuickCreate', () => {
       expect(posts()[0][1].barcode).toBe('012345678905')
     })
 
+    it('that the last item has just used warns for the next item', async () => {
+      held({ status: 'not_found' })
+      await mountIt()
+      await nameInput().setValue('Can A')
+      await codeInput().setValue('4440001112225')
+      await button(/^Save/).trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+      held({ status: 'item', targetId: 'new1', target: { name: 'Can A' } })
+      await nameInput().setValue('Can B')
+      await codeInput().setValue('4440001112225')
+      await vi.waitFor(() => expect(wrapper.find('.warn-note').exists()).toBe(true)) // while the user types
+      expect(wrapper.get('.warn-note').text()).toContain('The item “Can A” already has this code.')
+      expect(button(/^Create anyway/)).toBeTruthy()
+    })
+
+    it('that was free when it was typed is looked up again at the save', async () => {
+      held({ status: 'not_found' })
+      await mountIt()
+      await nameInput().setValue('Can B')
+      await codeInput().setValue('4440001112225')
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/barcode/4440001112225'))
+      await flushPromises()
+      held({ status: 'item', targetId: 'a', target: { name: 'Can A' } })
+      await createBtn().trigger('click')
+      await flushPromises()
+      expect(api.post).not.toHaveBeenCalled()
+      expect(wrapper.get('.warn-note').text()).toContain('Can A')
+    })
+
+    it('brings its warning into view when the warning comes up', async () => {
+      held(BIN)
+      await mountIt()
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+      await codeInput().setValue('012345678905')
+      await vi.waitFor(() => expect(scroll.mock.contexts).toContain(wrapper.get('.warn-note').element))
+      scroll.mockRestore()
+    })
+
+    it('stays in view when late suggestions push it down', async () => {
+      let answer
+      api.get.mockImplementation((url) => (url.includes('suggest-placement')
+        ? new Promise((resolve) => { answer = resolve }) : Promise.resolve([])))
+      await mountIt()
+      await nameInput().setValue('Hammer')
+      await vi.waitFor(() => expect(answer).toBeTruthy())
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+      codeInput().element.focus()
+      answer({ suggestions: [{ type: 'location', id: 'k', name: 'Hall closet' }] })
+      await flushPromises()
+      expect(scroll.mock.contexts).toContain(codeInput().element)
+      scroll.mockRestore()
+    })
+
     it('that something else has cannot go on a new bin', async () => {
       held(BIN)
       await mountIt({ initialKind: 'bin' })
@@ -443,6 +497,34 @@ describe('QuickCreate', () => {
     await button(/^Create anyway/).trigger('click')
     await flushPromises()
     expect(posts()[0][0]).toBe('/bins')
+  })
+
+  it('the next bin after "Save & add another" warns about the bin that was just saved', async () => {
+    withPlaces()
+    await mountIt({ initialKind: 'bin' })
+    api.post.mockImplementationOnce(async () => ({ id: 'z', name: 'Shelf Z', locationId: 'h', location: { id: 'h', name: 'House' } }))
+    await nameInput().setValue('Shelf Z')
+    await wrapper.get('input[aria-label="Location"]').setValue('House')
+    await button(/^Save/).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.twin').exists()).toBe(false)
+    await nameInput().setValue('shelf z')
+    expect(wrapper.get('.twin').text()).toContain('“House” already has a bin with the name “Shelf Z”.')
+    expect(button(/^Create anyway/)).toBeTruthy()
+  })
+
+  it('a location from "Save & add another" can hold the next item', async () => {
+    await mountIt({ initialKind: 'location' })
+    api.post.mockImplementationOnce(async () => ({ id: 'p', name: 'Pantry', parent: null }))
+    await nameInput().setValue('Pantry')
+    await button(/^Save/).trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.type-picker button').find((b) => b.text().includes('Item')).trigger('click')
+    await nameInput().setValue('Rice')
+    await wrapper.get('input[aria-label="Location"]').setValue('Pantry')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts().at(-1)[1].locationId).toBe('p')
   })
 
   it('a selected bin replaces the text typed as the location', async () => {

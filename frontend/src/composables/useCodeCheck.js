@@ -15,7 +15,7 @@ export function useCodeCheck(code, { known = () => '', ownId = () => '' } = {}) 
 
   async function look() {
     const c = typed()
-    if (!c || c === known() || c === answer.value.code) return
+    if (!c || c === known()) return
     try {
       const r = await api.get('/barcode/' + encodeURIComponent(c))
       const taken = (r.status === 'item' || r.status === 'registered') && r.targetId !== ownId()
@@ -28,7 +28,8 @@ export function useCodeCheck(code, { known = () => '', ownId = () => '' } = {}) 
   onUnmounted(() => clearTimeout(timer))
 
   // Before a save: true if there is a warning that was not on the screen yet. A hardware
-  // scanner types and presses Enter at once, faster than the check above.
+  // scanner types and presses Enter at once, faster than the check above. An old "free"
+  // answer does not count: the last save can have used the code.
   async function stops() {
     if (holder.value) return false
     await look()

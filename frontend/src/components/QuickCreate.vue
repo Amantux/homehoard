@@ -312,6 +312,16 @@ const codeRefused = computed(() => codeHolder.value && kind.value !== 'item')
 const twin = computed(() => (kind.value === 'bin' ? binTwin(bins.value, name.value, locationId.value) : null))
 const anyway = computed(() => !codeRefused.value && !!(codeHolder.value || twin.value))
 const twinPlace = computed(() => locationOptions.value.find((l) => l.id === twin.value?.locationId)?.label)
+// A warning, or suggestions that come in late and push the code field down, can end up
+// below the pinned buttons.
+const codeWarning = ref(null)
+const twinWarning = ref(null)
+function reveal(el) { el?.scrollIntoView?.({ block: 'nearest' }) }
+watch(codeHolder, () => reveal(codeWarning.value), { flush: 'post' })
+watch(twin, () => reveal(twinWarning.value), { flush: 'post' })
+watch(suggestions, () => {
+  if (document.activeElement === codeInput.value) reveal(codeWarning.value || codeInput.value)
+}, { flush: 'post' })
 // Enter must not go past a warning that has just come up. It goes to the button.
 function enter() {
   if (anyway.value) createButton.value?.focus()
@@ -354,7 +364,8 @@ async function submit(stay = false) {
   try {
     if (await codeStops() || codeRefused.value) {
       codeInput.value?.focus()
-      codeInput.value?.scrollIntoView?.({ block: 'center' }) // with the warning below it
+      await nextTick()
+      reveal(codeWarning.value)
       return
     }
     let created
@@ -393,7 +404,7 @@ async function submit(stay = false) {
       })
       dest = '/maintenance'
     } else {
-      await api.post('/labels', { name: name.value, description: description.value })
+      created = await api.post('/labels', { name: name.value, description: description.value })
       dest = '/labels'
     }
     // Attach the captured photo (items + bins support attachments). Never let a photo
@@ -419,6 +430,8 @@ async function submit(stay = false) {
     }
     emit('created')
     if (stay) {
+      // The next record can use this one, and must not repeat its name unseen.
+      ({ bin: bins, location: locations, label: allLabels })[kind.value]?.value.push(created)
       resetPerItem()
       carriedPlace.value = kind.value === 'item' && !!chosenPlaceId.value
       await nextTick()
@@ -477,7 +490,7 @@ async function submit(stay = false) {
                :aria-invalid="fieldErrors.name ? 'true' : undefined"
                @keyup.enter="enter" /></Field>
       <div v-if="kind === 'bin'" role="status">
-        <p v-if="twin" class="warn-note twin">{{ twinText(twin, twinPlace, 'Create anyway') }}</p>
+        <p v-if="twin" ref="twinWarning" class="warn-note twin">{{ twinText(twin, twinPlace, 'Create anyway') }}</p>
       </div>
       <label class="field"><span>Description</span>
         <textarea v-model="description" rows="2"></textarea></label>
@@ -578,7 +591,7 @@ async function submit(stay = false) {
                @keyup.enter="enter" /></label>
       <!-- Always present, so a screen reader announces the text when it comes up. -->
       <div role="status">
-        <p v-if="codeHolder" class="warn-note">The {{ codeHolder.kind }} “{{ codeHolder.name }}” already has this code.
+        <p v-if="codeHolder" ref="codeWarning" class="warn-note">The {{ codeHolder.kind }} “{{ codeHolder.name }}” already has this code.
           <template v-if="codeRefused">Enter a different code, or clear the field.</template>
           <template v-else>A scan can open it, and not the new item. Enter a different code, or select Create anyway.</template></p>
       </div>
