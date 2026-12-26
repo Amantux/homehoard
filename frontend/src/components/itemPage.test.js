@@ -50,13 +50,15 @@ describe('ItemCheckout', () => {
     expect(w.find('form').exists()).toBe(false)
   })
 
-  it('asks for the details after a check out, and Skip writes nothing', async () => {
-    show(ItemCheckout, { checkIn: vi.fn(), item: { ...lent, checkedOutTo: '', checkoutDue: null, checkoutHistory: [] }, ask: true })
-    expect(w.find('form').exists()).toBe(true)
-    await button('Skip').trigger('click')
-    expect(w.find('form').exists()).toBe(false)
-    expect(w.emitted('asked')).toHaveLength(1)
-    expect(api.patch).not.toHaveBeenCalled()
+  it('warns about a due date in the past, and still saves it', async () => {
+    show(ItemCheckout, { checkIn: vi.fn(), item: { ...lent, checkoutDue: null } })
+    await button('Change details').trigger('click')
+    expect(w.text()).not.toContain('in the past')
+    await w.find('input[type="date"]').setValue('2020-01-15')
+    expect(w.find('[role="status"]').text()).toBe('This date is in the past.')
+    api.patch.mockResolvedValueOnce(lent)
+    await w.find('form').trigger('submit')
+    expect(api.patch.mock.calls[0][1].due).toBe('2020-01-15')
   })
 })
 

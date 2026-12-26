@@ -1,17 +1,21 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, shortDate, loadCurrency, assetIdText, expiryBadge } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useTrash } from '../composables/useTrash'
+import { useHidePassphrase } from '../composables/useHidePassphrase'
+import { useVault } from '../stores/vault'
 import QrPanel from '../components/QrPanel.vue'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
 import TabBar from '../components/TabBar.vue'
 import HeadMenu from '../components/HeadMenu.vue'
 import ItemCheckout from '../components/ItemCheckout.vue'
+import CheckoutSheet from '../components/CheckoutSheet.vue'
+import VaultPassphraseModal from '../components/VaultPassphraseModal.vue'
 import CheckoutHistory from '../components/CheckoutHistory.vue'
 import ItemPlacements from '../components/ItemPlacements.vue'
 import MaintenanceDone from '../components/MaintenanceDone.vue'
@@ -24,6 +28,8 @@ const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
 const { undo } = useTrash()
+const vault = useVault()
+const { asking, answer, ensurePassphrase } = useHidePassphrase()
 const id = route.params.id
 const showCapture = ref(false)
 
@@ -41,7 +47,7 @@ const newMaint = ref({ name: '', cost: 0, scheduledDate: '', completedDate: '', 
 const doneFor = ref(null) // the maintenance job in the "Mark done" dialog
 const plannedCost = computed(() =>
   maint.value.entries.filter((m) => !m.completedDate).reduce((sum, m) => sum + Number(m.cost || 0), 0))
-const askCheckout = ref(false) // just checked out: the card asks for the details
+const checkingOut = ref(false) // the check out sheet is open
 
 const selectedLabels = computed({
   get: () => (item.value?.labels || []).map((l) => l.id),
@@ -72,7 +78,7 @@ async function loadAll({ live = false } = {}) {
 }
 const notFound = ref(false)
 // The delete itself signals "data changed", which refreshes every open view. This
-// one is about to close, and its item is gone: a refresh would only get a 404.
+// one is about to close, and its item is gone (or hidden): a refresh would only get a 404.
 let deleting = false
 const { loading, error, reload } = useLoader(async () => {
   if (deleting) return
@@ -122,6 +128,41 @@ async function save() {
 }
 
 const acting = ref(false) // a check out or an archive is on its way: no second tap
+// ── Vault: in and out ─────────────────────────────────────────────────────────
+async function setHidden(hidden, message) {
+  acting.value = true
+  // With the vault locked the item is out of reach at once, for an Undo too.
+  const leaving = hidden && vault.locked
+  const here = route.path === '/items/' + id // an Undo can come when this page is closed
+  deleting = leaving && here
+  try {
+    await api.patch('/items/' + id, { hidden })
+    if (leaving) {
+      ui.toast('The item is in the vault. To see it, unlock the vault.')
+      if (here) router.push('/items')
+      return
+    }
+    if (item.value) item.value.hidden = hidden
+    ui.toast(message, 'success', { action: { label: 'Undo',
+      run: () => setHidden(!hidden, hidden ? 'Removed from the vault' : 'Hidden in the vault') } })
+  } catch (e) {
+    deleting = false
+    ui.error(e.message || 'Cannot change this item.')
+  } finally {
+    acting.value = false
+  }
+}
+async function hide() {
+  if (!(await confirm({ title: `Hide “${item.value.name}” in the vault?`, body: 'A hidden item does not show in any list, search or total until you unlock the vault with the passphrase. This does not delete it.', confirmLabel: 'Hide in vault' }))) return
+  if (await ensurePassphrase()) await setHidden(true, 'Hidden in the vault')
+}
+// Locked while a hidden item is open: take it off the screen, an open edit form too.
+watch(() => vault.locked, (locked) => {
+  if (!locked || !item.value?.hidden) return
+  editing.value = false
+  checkingOut.value = false
+  notFound.value = true
+})
 // Its jobs cannot be marked done: that would plan the next one for an item that is gone.
 const jobsClosed = computed(() => !!(item.value?.archived || item.value?.soldDate))
 
@@ -167,6 +208,15 @@ async function remove() {
   router.push('/items')
 }
 
+// Units in several places: no single path or place is where the item is.
+const split = computed(() => (item.value?.holdings?.length > 1 ? item.value.holdings : null))
+const crumbs = computed(() => (split.value ? path.value.filter((p) => p.type === 'item') : path.value))
+const restock = computed(() => {
+  const { minQuantity: at, targetQuantity: to } = item.value
+  if (at == null) return 'No reminder'
+  return to != null && to > at ? `At ${at} or less, buy up to ${to}` : `At ${at} or less`
+})
+
 // Look this item up online (Ollama web search) → a short searchable description.
 const describing = ref(false)
 const described = ref(null)   // { description, sources }
@@ -183,25 +233,16 @@ async function describe() {
   } finally { describing.value = false }
 }
 
-// One tap checks the item out; the card then asks for the details, with Skip.
-async function checkOut() {
-  if (acting.value) return
-  acting.value = true
-  try {
-    item.value = await api.post(`/items/${id}/checkout`, {})
-    tab.value = 'details'
-    askCheckout.value = true
-    ui.toast('Checked out')
-  } catch (e) {
-    ui.error(e.message || 'Cannot check out this item.')
-  } finally {
-    acting.value = false
-  }
+function onCheckedOut(updated) {
+  checkingOut.value = false
+  item.value = updated
+  tab.value = 'details'
+  ui.toast('Checked out')
 }
 function onCheckout(updated) {
   if (!editing.value) { item.value = updated; return }
   // The edit form is open: show the new checkout state, and keep what was typed.
-  for (const key of ['checkedOut', 'checkedOutTo', 'checkedOutAt', 'checkoutDue', 'checkoutHistory']) {
+  for (const key of ['checkedOut', 'checkedOutTo', 'checkedOutAt', 'checkoutDue', 'overdue', 'dueSoon', 'checkoutHistory']) {
     item.value[key] = updated[key]
   }
 }
@@ -338,7 +379,7 @@ async function addMaint() {
   <div v-else-if="item">
     <div class="breadcrumb" style="margin-bottom:10px">
       <router-link to="/items">Items</router-link>
-      <template v-for="p in path" :key="p.id">
+      <template v-for="p in crumbs" :key="p.id">
         <span class="sep">/</span>
         <router-link v-if="p.type === 'location'" :to="'/locations/' + p.id">{{ p.name }}</router-link>
         <span v-else>{{ p.name }}</span>
@@ -349,8 +390,10 @@ async function addMaint() {
       <h1>{{ item.name }}</h1>
       <span v-if="assetIdText(item.assetId)" class="badge" title="Asset ID"><span class="sr-only">Asset ID </span>{{ item.assetId }}</span>
       <span v-if="item.archived" class="badge warn">Archived</span>
+      <span v-if="item.hidden" class="badge">🔒 Hidden</span>
       <span v-if="item.checkedOut" class="badge danger">📤 Checked out</span>
-      <span v-else-if="!item.archived" class="badge ok">✅ Here</span>
+      <span v-if="item.checkedOut && item.overdue" class="badge danger">Overdue</span>
+      <span v-if="!item.checkedOut && !item.archived" class="badge ok">✅ Here</span>
       <span v-if="expiry && !editing" class="badge" :class="expiry.tone">{{ expiry.text }}</span>
       <div class="grow"></div>
       <template v-if="editing">
@@ -359,12 +402,14 @@ async function addMaint() {
       </template>
       <div v-else class="head-actions">
         <button @click="editing = true">Edit</button>
-        <button v-if="!item.checkedOut && !item.archived" class="secondary" :disabled="acting" @click="checkOut">Check out</button>
+        <button v-if="!item.checkedOut && !item.archived" class="secondary" :disabled="acting" @click="checkingOut = true">Check out</button>
         <HeadMenu>
           <button class="secondary" :disabled="describing" @click="describe"
             title="Find this item online and save a description for search">
             {{ describing ? 'Searching…' : '✨ Describe' }}</button>
           <button v-if="!item.archived" class="secondary" :disabled="acting" @click="setArchived(true, 'Item archived')">Archive</button>
+          <button v-if="item.hidden" class="secondary" :disabled="acting" @click="setHidden(false, 'Removed from the vault')">Remove from the vault</button>
+          <button v-else class="secondary" :disabled="acting" @click="hide">Hide in vault</button>
           <button class="danger secondary" @click="remove">Delete</button>
         </HeadMenu>
       </div>
@@ -377,7 +422,7 @@ async function addMaint() {
     <div v-else-if="expiry?.tone === 'danger' && !editing" class="card notice">
       <p><strong>This item expired on {{ shortDate(item.expiresOn) }}.</strong>
         If you no longer have it, archive it. Its history stays.</p>
-      <button class="secondary" :disabled="acting" @click="setArchived(true, 'Item archived')">Used up / thrown away</button>
+      <button class="secondary" :disabled="acting" @click="setArchived(true, 'Item archived')">Archive this item</button>
     </div>
 
     <div v-if="described" class="card" style="margin-bottom:12px">
@@ -400,8 +445,7 @@ async function addMaint() {
 
     <!-- DETAILS -->
     <div v-show="tab==='details'">
-      <ItemCheckout v-if="item.checkedOut" :item="item" :ask="askCheckout" :check-in="checkIn"
-                    @updated="onCheckout" @asked="askCheckout = false" />
+      <ItemCheckout v-if="item.checkedOut" :item="item" :check-in="checkIn" @updated="onCheckout" />
 
       <div class="item-cols">
         <div class="card fill">
@@ -411,15 +455,24 @@ async function addMaint() {
               <!-- Linked: "where is it" is the question this app exists to
                    answer, and the answer was a dead end you had to re-navigate
                    to by hand. Matches the breadcrumb's existing link style. -->
+              <template v-if="split">
+                <dt>Places</dt>
+                <dd><div v-for="h in split" :key="h.id">
+                  <router-link v-if="h.bin" :to="'/bins/' + h.bin.id">{{ h.bin.name }}</router-link>{{ h.bin && h.location ? ' · ' : '' }}<router-link v-if="h.location" :to="'/locations/' + h.location.id">{{ h.location.name }}</router-link>{{ h.bin || h.location ? '' : 'No bin or location' }}: {{ h.quantity }}
+                </div></dd>
+              </template>
+              <template v-else>
               <dt>Location</dt>
               <dd><router-link v-if="item.location" :to="'/locations/' + item.location.id">{{ item.location.name }}</router-link>
                   <template v-else>—</template></dd>
               <dt>Bin</dt>
               <dd><router-link v-if="item.bin" :to="'/bins/' + item.bin.id">{{ item.bin.name }}</router-link>
                   <template v-else>—</template></dd>
+              </template>
               <dt>Quantity</dt><dd>{{ item.quantity }} ·
                 <button type="button" class="linklike" @click="goToPlacements">
                   {{ item.placementCount > 1 ? `in ${item.placementCount} places` : 'move or add' }}</button></dd>
+              <dt>Restock</dt><dd>{{ restock }}</dd>
               <dt>Manufacturer</dt><dd>{{ item.manufacturer || '—' }}</dd>
               <dt>Model #</dt><dd>{{ item.modelNumber || '—' }}</dd>
               <dt>Serial #</dt><dd>{{ item.serialNumber || '—' }}</dd>
@@ -617,7 +670,7 @@ async function addMaint() {
         <label class="field fill" style="margin:0;min-width:180px"><span>Video link</span>
           <input v-model="newVideoUrl" placeholder="https://youtu.be/…" @keyup.enter="addVideo()" /></label>
         <label class="field" style="margin:0;width:170px"><span>Title (optional)</span>
-          <input v-model="newVideoTitle" placeholder="e.g. Clean the filter" /></label>
+          <input v-model="newVideoTitle" placeholder="e.g. How to set it up" /></label>
         <button :disabled="videoBusy" @click="addVideo()">
           {{ videoBusy ? 'Adding…' : 'Add link' }}</button>
         <label class="secondary btnlike">
@@ -635,6 +688,8 @@ async function addMaint() {
     </div>
   </div>
 
+  <CheckoutSheet v-if="checkingOut" :item="item" @close="checkingOut = false" @done="onCheckedOut" />
+  <VaultPassphraseModal v-if="asking" mode="set" @close="answer(false)" @done="answer(true)" />
   <MaintenanceDone v-if="doneFor" :job="doneFor" @close="doneFor = null" @changed="loadMaint" />
 </template>
 

@@ -10,6 +10,7 @@ vi.mock('../api', () => ({
 }))
 const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
+const { useVault } = await import('../stores/vault')
 const { addDays, localToday } = await import('../utils/snooze')
 const ItemDetail = (await import('./ItemDetail.vue')).default
 const Maintenance = (await import('./Maintenance.vue')).default
@@ -48,7 +49,7 @@ describe('Item page', () => {
     await item({ expiresOn: addDays(localToday(), -5) })
     expect(w.find('.page-head .badge.danger').text()).toBe('Expired')
     api.patch.mockImplementation(async (_u, body) => ({ ...base, ...body }))
-    await button('Used up / thrown away').trigger('click')
+    await button('Archive this item').trigger('click')
     await flushPromises()
     expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { archived: true })
     expect(w.text()).toContain('This item is archived.')
@@ -132,20 +133,125 @@ describe('Item page', () => {
     expect(w.find('.checkout').text()).toContain('Checked out to Sam')
   })
 
-  it('a double tap on Check out or Archive sends one request', async () => {
-    for (const [text, call] of [['Check out', api.post], ['Archive', api.patch]]) {
-      await item()
-      let answer
-      call.mockImplementationOnce(() => new Promise((r) => { answer = r }))
-      await button(text).trigger('click')
-      expect(button(text).element.disabled).toBe(true)
-      await button(text).trigger('click')
-      expect(call).toHaveBeenCalledTimes(1)
-      answer({ ...base })
+  it('a double tap on Archive sends one request', async () => {
+    await item()
+    let answer
+    api.patch.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await button('Archive').trigger('click')
+    expect(button('Archive').element.disabled).toBe(true)
+    await button('Archive').trigger('click')
+    expect(api.patch).toHaveBeenCalledTimes(1)
+    answer({ ...base })
+    await flushPromises()
+    expect(button('Archive').element.disabled).toBe(false)
+  })
+
+  it('Check out asks first: Cancel records nothing, one submit records the loan with its details', async () => {
+    await item()
+    const sheet = () => w.find('[role="dialog"]')
+    const inSheet = (text) => sheet().findAll('button').find((b) => b.text() === text)
+    await button('Check out').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(sheet().find('input').element)
+    await inSheet('Cancel').trigger('click')
+    expect(sheet().exists()).toBe(false)
+    expect(api.post).not.toHaveBeenCalled()
+
+    await button('Check out').trigger('click')
+    await flushPromises()
+    await sheet().find('input').setValue(' Sam ')
+    let answer
+    api.post.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await sheet().find('form').trigger('submit')
+    await sheet().find('form').trigger('submit')
+    expect(api.post).toHaveBeenCalledExactlyOnceWith('/items/i1/checkout', { person: 'Sam', due: null, notes: '' })
+    answer({ ...base, ...out })
+    await flushPromises()
+    expect(sheet().exists()).toBe(false)
+    expect(w.find('.checkout').text()).toContain('Checked out to Sam')
+  })
+
+  it('keeps the check out sheet open, with the reason, when it fails', async () => {
+    await item()
+    await button('Check out').trigger('click')
+    api.post.mockRejectedValueOnce(new Error('This item is already checked out.'))
+    await w.find('[role="dialog"] form').trigger('submit')
+    await flushPromises()
+    expect(w.find('[role="dialog"] [role="alert"]').text()).toBe('This item is already checked out.')
+  })
+
+  it('marks an overdue loan in the header and on the card', async () => {
+    await item({ ...out, checkoutDue: '2026-01-02', overdue: true })
+    expect(w.findAll('.page-head .badge').map((b) => b.text())).toContain('Overdue')
+    expect(w.find('.checkout .badge.danger').text()).toMatch(/^Overdue/)
+  })
+
+  it('lists every place of a split item, and no single path', async () => {
+    api.get.mockReset()
+    await open(ItemDetail, {
+      '/items/i1': { ...base, placementCount: 2, bin: { id: 'b1', name: 'Christmas' }, location: { id: 'l1', name: 'Attic' },
+        holdings: [{ id: 'h1', quantity: 2, bin: { id: 'b1', name: 'Christmas' }, location: { id: 'l1', name: 'Attic' } },
+                   { id: 'h2', quantity: 1, location: { id: 'l2', name: 'Garage' } }] },
+      '/items/i1/maintenance': { entries: [], costTotal: 0 },
+      '/items/i1/path': [{ id: 'l1', type: 'location', name: 'Attic' }, { id: 'i1', type: 'item', name: 'Paracetamol' }],
+    })
+    const terms = w.findAll('.kv dt').map((d) => d.text())
+    expect(terms).toContain('Places')
+    expect(terms).not.toContain('Bin')
+    expect(w.findAll('.kv dd')[0].findAll('div').map((d) => d.text())).toEqual(['Christmas · Attic: 2', 'Garage: 1'])
+    expect(w.find('.breadcrumb').text()).not.toContain('Attic')
+  })
+
+  it.each([[{}, 'No reminder'], [{ minQuantity: 2 }, 'At 2 or less'], [{ minQuantity: 0, targetQuantity: 4 }, 'At 0 or less, buy up to 4']])(
+    'shows the restock settings: %o', async (over, text) => {
+      await item(over)
+      const i = w.findAll('.kv dt').findIndex((d) => d.text() === 'Restock')
+      expect(w.findAll('.kv dd')[i].text()).toBe(text)
+    })
+
+  describe('and the vault', () => {
+    const unlock = (locked = false) => useVault().$patch({ configured: true, locked })
+    const text = () => w.findAll('.head-actions button').map((b) => b.text())
+
+    it('takes a hidden item out, with Undo', async () => {
+      await item({ hidden: true })
+      unlock()
       await flushPromises()
-      expect(button(text).element.disabled).toBe(false)
-      w.unmount()
-    }
+      expect(w.find('.page-head').text()).toContain('🔒 Hidden')
+      expect(text()).not.toContain('Hide in vault')
+      api.patch.mockResolvedValue({})
+      await button('Remove from the vault').trigger('click')
+      await flushPromises()
+      expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { hidden: false })
+      expect(text()).toContain('Hide in vault')
+      await useUI().toasts.at(-1).action.run()
+      expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { hidden: true })
+    })
+
+    it('hides an item, and leaves its page when the vault is locked', async () => {
+      await item()
+      unlock(true)
+      api.get.mockImplementation(async (url) => (url === '/vault/status' ? { configured: true, locked: true } : []))
+      api.patch.mockResolvedValue({})
+      await button('Hide in vault').trigger('click')
+      expect(api.patch).not.toHaveBeenCalled()
+      useUI().resolveConfirm(true)
+      await flushPromises()
+      expect(api.patch).toHaveBeenLastCalledWith('/items/i1', { hidden: true })
+      expect(w.vm.$router.currentRoute.value.path).toBe('/items')
+    })
+
+    it('takes a hidden item off the screen when the vault locks, an open form too', async () => {
+      await item({ hidden: true })
+      unlock()
+      await flushPromises()
+      await button('Edit').trigger('click')
+      unlock(true)
+      await flushPromises()
+      expect(w.text()).not.toContain('Paracetamol')
+      expect(w.findAll('input')).toHaveLength(0)
+      expect(w.text()).toContain('was deleted or never existed')
+    })
   })
 
   it.each([{ archived: true }, { soldDate: '2026-01-01' }])('offers no Mark done when the item is gone: %o', async (gone) => {
