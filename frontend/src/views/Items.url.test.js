@@ -97,6 +97,28 @@ describe('Items', () => {
       expect(lastList().get('page')).toBe('1')
     })
 
+    it('applies the same search again when the field was changed but the URL was not yet', async () => {
+      await open('/items?q=tent')
+      await wrapper.find('input[aria-label="Search items"]').setValue('tentacle')
+      await router.push('/items?q=tent')
+      await settle()
+      expect(wrapper.find('input[aria-label="Search items"]').element.value).toBe('tent')
+      expect(lastList().get('q')).toBe('tent')
+    })
+
+    it('waits with the URL while a sheet is open, because a new URL closes the sheet', async () => {
+      await open('/items')
+      const sheet = document.body.appendChild(document.createElement('div'))
+      sheet.setAttribute('aria-modal', 'true')
+      await wrapper.find('input[aria-label="Search items"]').setValue('tent')
+      await settle()
+      expect(lastList().get('q')).toBe('tent')
+      expect(router.currentRoute.value.query).toEqual({})
+      sheet.remove()
+      await settle()
+      expect(router.currentRoute.value.query).toEqual({ q: 'tent' })
+    })
+
     it('does not touch the URL of the next page', async () => {
       await open('/items')
       await wrapper.find('input[aria-label="Search items"]').setValue('tent')

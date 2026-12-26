@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
 import { money, expiryBadge, assetIdText } from '../format'
@@ -362,9 +362,17 @@ let timer = null
 let syncedQuery = JSON.stringify(toQuery())
 const home = route.path
 function syncUrl() {
+  if (route.path !== home) return
+  // An open sheet has a history entry of its own on this URL, and a new URL now would
+  // close it (useSheetHistory). So wait until it closes.
+  if (document.querySelector('[aria-modal="true"]')) {
+    stopTimer()
+    timer = setTimeout(syncUrl, 250)
+    return
+  }
   const query = toQuery()
   syncedQuery = JSON.stringify(query)
-  if (route.path === home) router.replace({ path: home, query, hash: route.hash })
+  router.replace({ path: home, query, hash: route.hash })
 }
 function stopTimer() {
   clearTimeout(timer)
@@ -393,17 +401,25 @@ function goToPage(n) {
 // The query changed from outside: a link to Items while Items is open. Our own
 // replace comes back here too, and must not overwrite what was typed since.
 watch(() => route.query, (query) => {
-  if (route.path !== home || JSON.stringify(query) === syncedQuery) return
+  if (route.path === home && JSON.stringify(query) !== syncedQuery) applyQuery(query)
+})
+function applyQuery(query) {
   stopTimer()
   readQuery(query)
   syncedQuery = JSON.stringify(toQuery())
   appliedKey = filterKey()
   clearSelection()
   load()
+}
+// The same search again, from the search sheet, while the field was changed but the URL
+// was not yet: the router calls that a duplicate and changes nothing, so apply it here.
+const offSame = router.afterEach((to, from, failure) => {
+  if (to.path === home && isNavigationFailure(failure, NavigationFailureType.duplicated)
+      && JSON.stringify(toQuery()) !== JSON.stringify(to.query)) applyQuery(to.query)
 })
 // A replace during a navigation would cancel it, so leaving drops a waiting one.
 const offLeave = router.beforeEach((to) => { if (to.path !== home) stopTimer() })
-onBeforeUnmount(() => { offLeave(); stopTimer() })
+onBeforeUnmount(() => { offLeave(); offSame(); stopTimer() })
 
 loadVault()
 // Hides what only an owner can do; the server enforces it either way.
