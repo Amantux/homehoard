@@ -108,7 +108,7 @@ onMounted(load)
   <div class="card">
     <div class="row" style="gap:8px">
       <h2 style="margin-bottom:6px">Codes <span class="badge">{{ tags.length }}</span></h2>
-      <router-link to="/labels/print" style="margin-left:auto"><button class="ghost sm" title="Print a sheet of QR labels">🖨️ Print sheet…</button></router-link>
+      <router-link to="/labels/print" style="margin-left:auto"><button class="ghost sm" title="Select and print QR labels">🖨️ Open label sheet</button></router-link>
     </div>
     <p class="muted" style="font-size:0.85rem;margin-top:0">
       Print a HomeHoard QR code, or link your <strong>own</strong> QR codes and barcodes to this {{ kind }}.
