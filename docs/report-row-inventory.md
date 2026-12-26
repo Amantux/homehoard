@@ -77,7 +77,13 @@ report-shaped rows:
 
 Source: `backend/app/api/reports.py`.
 
-Top-level keys: `generatedAt`, `currency`, `summary`, `byLocation`, `byLabel`, `items`.
+Top-level keys: `generatedAt`, `currency`, `title`, `description`, `filterable`, `filters`,
+`summary`, `expiring`, `byLocation`, `byLabel`, `items`. The other registered reports also
+send `columns` (`{key, label, kind}`) and `rows`, the same table as their `.csv`.
+
+`?location=<id>` (with its sub-locations) and `?label=<id>` narrow every report that is
+`filterable`. With a location filter, `quantity`, `lineValue` and all totals count only the
+placements in that location.
 
 `summary` keys: `totalItems`, `totalValue`, `insuredValue`, `uninsuredValue`,
 `insuredCount`, `warranty` (`{lifetime, active, expiring, expired, none}` counts).
@@ -99,7 +105,7 @@ Item row fields (emitted by `_row`):
 | purchaseFrom | `purchaseFrom` | string | purchase-from, `""` when none | Report-specific |
 | purchaseDate | `purchaseDate` | string\|null | ISO date | Report-specific |
 | purchasePrice | `purchasePrice` | number | `money.out(...) or 0` | Report-specific |
-| quantity | `quantity` | number | `num(...) or 1` | Report-specific |
+| quantity | `quantity` | number | `num(...)`, 1 when not set | Report-specific |
 | lineValue | `lineValue` | number | `money.out(money.line_total(purchase_price, quantity))` | Report-specific |
 | insured | `insured` | bool | | Report-specific |
 | warrantyStatus | `warrantyStatus` | string | `lifetime`/`active`/`expiring`/`expired`/`none` | Report-specific |
@@ -117,13 +123,14 @@ Aggregates & quirks:
   calendar day, both edges inclusive (`_EXPIRING_SOON_DAYS`); else `active`.
 - Value is the **documented** value (purchase price × quantity); no depreciation is
   invented.
-- `byLocation` aggregates only items that have a location; `byLabel` aggregates per
+- `byLocation` aggregates placements: an item in two locations counts in both, each
+  with the value that is there. It leaves out placements without a location; `byLabel` aggregates per
   label (an item with N labels contributes to each); unassigned items appear in
   `items` but in neither breakdown.
 
 ### 3.2 `GET /api/v1/reports/inventory.csv` — inventory valuation report (CSV)
 
-Source: `backend/app/api/reports.py` — `inventory_report_csv`.
+Source: `backend/app/api/reports.py` — `report_csv`. Every registered report has this export.
 
 Header row: `Name, Location, Labels, Serial, Purchased from, Purchase date, Purchase price, Quantity, Line value, Insured, Warranty`
 
@@ -181,7 +188,7 @@ target if target > threshold else threshold + 1`; `suggestedQuantity =
 round(max(goal - on_hand, 1), 4)`.
 
 `restock_suggestions(gid, *, include_hidden=None) -> [{id, name, onHand, threshold,
-target, suggestedQuantity}]` — `isLow` stripped before returning; sorted by
+target, suggestedQuantity, where}]` — `isLow` stripped before returning; sorted by
 `(onHand, name.lower())`.
 
 Surfaces that emit/project the same rows:
@@ -310,12 +317,12 @@ Source: `backend/app/api/groups.py`.
 
 | Tool / agent tool | Backing | Returns |
 |---|---|---|
-| MCP `inventory_value` | `GET /reports/inventory` | `{currency, totalValue, insuredValue, uninsuredValue, itemCount, byLocation, byLabel, warranty}` |
+| MCP `inventory_value` | `GET /reports/inventory` | `{currency, totalValue, insuredValue, uninsuredValue, itemCount, byLocation, byLabel, warranty, purchasesByMonth, purchasesNote}`; the months come from `/groups/statistics/purchase-price` |
 | MCP `inventory_statistics` | `GET /ha/summary` | `{...totals, warrantiesExpiring30d, maintenanceOverdue}` |
-| MCP `warranties_expiring` | `GET /ha/summary` | `warrantiesExpiring.items[]` |
+| MCP `warranties_expiring` | `GET /ha/summary` | `warrantiesExpiring.items[]` as `{id, name, expires}` |
 | MCP `maintenance_due` | `GET /ha/summary` | `maintenance.entries[]` |
-| MCP `list_checkouts` | `GET /checkouts` | `[{name, to, overdue}]` |
-| MCP `whats_running_low` | `GET /restock` | restock rows |
+| MCP `list_checkouts` | `GET /checkouts` | `[{id, name, to, since, due, overdue, dueSoon}]` |
+| MCP `whats_running_low` | `GET /restock` | restock rows without `reason` |
 | MCP `get_item` / agent `get_item` / `where_is` | item serializers / `_item_brief` | `{id, name, description, quantity, manufacturer, modelNumber, labels, placements[]}` |
 | MCP `get_bin_contents` / `get_location_contents` | `/bins` `/locations` | contents rows |
 | MCP `list_hidden` / agent `list_hidden` | `/items?onlyHidden=true` | `[{id, name}]` |

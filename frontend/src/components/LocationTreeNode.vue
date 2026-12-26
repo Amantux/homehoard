@@ -25,7 +25,8 @@ const hasChildren = () => props.node.children && props.node.children.length > 0
       <button class="tree-label" @click="router.push('/locations/' + node.id)">
         <span class="tree-name">📍 {{ node.name }}</span>
         <span class="tree-counts">
-          <span v-if="node.itemCount" class="badge">{{ node.itemCount }} item{{ node.itemCount === 1 ? '' : 's' }}</span>
+          <!-- An empty location says so. Without a badge it reads as "not loaded". -->
+          <span v-if="node.itemCount || (!node.bins?.length && !hasChildren())" class="badge">{{ node.itemCount }} item{{ node.itemCount === 1 ? '' : 's' }}{{ hasChildren() ? ' here' : '' }}</span>
           <span v-if="node.bins?.length" class="badge">{{ node.bins.length }} bin{{ node.bins.length === 1 ? '' : 's' }}</span>
           <span v-if="hasChildren()" class="badge">{{ node.children.length }} sub</span>
         </span>

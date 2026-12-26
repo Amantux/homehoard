@@ -67,7 +67,7 @@ def test_inventory_report_attention_expired_warranty(app, auth_client, gid, froz
     assert row["name"] == "Drill"
     assert row["severity"] == "expired"
     assert row["reasons"] == ["warranty_expired"]
-    assert row["gap"] == "warranty expired on 2026-02-19"
+    assert row["gap"] == "Warranty expired on 2026-02-19"
     assert row["due"] == "2026-02-19T13:00:00+00:00"
 
 
@@ -82,7 +82,7 @@ def test_inventory_report_attention_expiring_warranty(app, auth_client, gid, fro
     row = _attention(auth_client)[0]
     assert row["severity"] == "expiring"
     assert row["reasons"] == ["warranty_expiring"]
-    assert row["gap"] == "warranty expires on 2026-03-31"
+    assert row["gap"] == "Warranty expires on 2026-03-31"
     assert row["due"] == "2026-03-31T13:00:00+00:00"
 
 
@@ -96,9 +96,9 @@ def test_inventory_report_attention_overdue_checkout(app, auth_client, gid, froz
         db.session.commit()
 
     row = _attention(auth_client)[0]
-    assert row["severity"] == "stale"
+    assert row["severity"] == "overdue"
     assert row["reasons"] == ["checkout_overdue"]
-    assert row["gap"] == "still out (to Sam) past due 2026-02-27"
+    assert row["gap"] == "Lent out to Sam. Due back on 2026-02-27"
     assert row["due"] == "2026-02-27T13:00:00+00:00"
 
 
@@ -111,7 +111,7 @@ def test_inventory_report_attention_incomplete_key_facts(app, auth_client, gid, 
     row = _attention(auth_client)[0]
     assert row["severity"] == "incomplete"
     assert row["reasons"] == ["incomplete_key_facts"]
-    assert row["gap"] == "missing no purchase price, no purchase date, no warranty"
+    assert row["gap"] == "No purchase price, no purchase date, no warranty"
     assert row["due"] is None
 
 
@@ -131,7 +131,7 @@ def test_inventory_report_attention_merges_reasons_into_one_row(app, auth_client
     assert row["name"] == "Drill"
     assert row["severity"] == "expired"  # the worst reason leads the row
     assert row["reasons"] == ["warranty_expired", "checkout_overdue"]
-    assert row["gap"] == "warranty expired on 2026-02-19"
+    assert row["gap"] == "Warranty expired on 2026-02-19"
     assert row["due"] == "2026-02-19T13:00:00+00:00"
 
 
@@ -163,7 +163,7 @@ def test_inventory_report_attention_sorted_by_severity_then_due(app, auth_client
         "Old Drill", "Soon Drill", "Later Drill", "Overdue Saw", "Bare Saw",
     ]
     assert [r["severity"] for r in attention] == [
-        "expired", "expiring", "expiring", "stale", "incomplete",
+        "expired", "expiring", "expiring", "overdue", "incomplete",
     ]
     # Within the expiring level the soonest warranty comes first.
     assert [r["due"] for r in attention[1:3]] == [
@@ -415,8 +415,9 @@ def test_reports_index_lists_registered_reports(auth_client):
     assert r.status_code == 200
     data = r.get_json()
     assert isinstance(data, list)
-    # The index mirrors the registry exactly: id + title per registered report.
-    assert data == [{"id": s.id, "title": s.title} for s in REPORTS]
+    # The index mirrors the registry exactly, and says what each report shows.
+    assert data == [{"id": s.id, "title": s.title, "description": s.description} for s in REPORTS]
+    assert all(e["description"].endswith(".") for e in data)
 
 
 def test_reports_index_requires_auth(client):
@@ -502,14 +503,12 @@ def test_registry_every_report_builds_and_exports(auth_client):
         assert payload.get("generatedAt")
         assert payload.get("currency")
 
-        if spec.csv_columns is None:
-            # No export declared yet for this report — nothing to export.
-            continue
+        assert (payload["title"], payload["description"]) == (spec.title, spec.description)
         assert spec.csv_columns, f"report {spec.id!r} declares no CSV columns"
         cr = auth_client.get(f"/api/v1/reports/{spec.id}.csv")
         assert cr.status_code == 200
         assert "text/csv" in cr.content_type
-        rows = list(csv.reader([cr.get_data(as_text=True)]))
+        rows = list(csv.reader(cr.get_data(as_text=True).splitlines()))
         assert rows and list(rows[0]) == list(spec.csv_columns)
 
 
@@ -577,19 +576,19 @@ def test_inventory_report_expiring_buckets(app, auth_client, gid):
 
     by_name = {e["name"]: e for e in exp["items"]}
     assert by_name["Expired warranty"] == {
-        "id": ids["Expired warranty"], "name": "Expired warranty",
+        "id": ids["Expired warranty"], "name": "Expired warranty", "hidden": False,
         "kind": "warranty", "due": (today - timedelta(days=1)).isoformat(),
         "bucket": "expired"}
     assert by_name["Week warranty"] == {
-        "id": ids["Week warranty"], "name": "Week warranty",
+        "id": ids["Week warranty"], "name": "Week warranty", "hidden": False,
         "kind": "warranty", "due": (today + timedelta(days=3)).isoformat(),
         "bucket": "thisWeek"}
     assert by_name["Month warranty"] == {
-        "id": ids["Month warranty"], "name": "Month warranty",
+        "id": ids["Month warranty"], "name": "Month warranty", "hidden": False,
         "kind": "warranty", "due": (today + timedelta(days=20)).isoformat(),
         "bucket": "thisMonth"}
     assert by_name["Overdue loan"] == {
-        "id": ids["Overdue loan"], "name": "Overdue loan",
+        "id": ids["Overdue loan"], "name": "Overdue loan", "hidden": False,
         "kind": "checkoutDue", "due": (today - timedelta(days=1)).isoformat(),
         "bucket": "expired"}
 
@@ -599,3 +598,174 @@ def test_inventory_report_expiring_buckets(app, auth_client, gid):
                             "Month warranty", "Overdue loan"}
     dues = [e["due"] for e in exp["items"]]
     assert dues == sorted(dues)
+
+
+# --- every report as a table (page + CSV) -------------------------------------
+
+def _post(c, path, **body):
+    r = c.post(f"/api/v1{path}", json=body)
+    assert r.status_code in (200, 201), r.get_data(as_text=True)
+    return r.get_json()
+
+
+def _day(n):
+    return (to_local(utcnow()).date() + timedelta(days=n)).isoformat()
+
+
+def _csv_rows(c, url):
+    r = c.get(url)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    return list(csv.reader(r.get_data(as_text=True).splitlines()))
+
+
+def test_the_attention_report_lists_every_row_its_counts_name(auth_client):
+    saw = _post(auth_client, "/items", name="Saw")["id"]
+    _post(auth_client, f"/items/{saw}/checkout", person="Sam", due=_day(-3))
+    tent = _post(auth_client, "/items", name="Tent")["id"]
+    _post(auth_client, f"/items/{tent}/checkout", person="Priya", due=_day(1))
+    mower = _post(auth_client, "/items", name="Mower")["id"]
+    _post(auth_client, f"/items/{mower}/maintenance", name="Change the oil", scheduledDate=_day(-10))
+    _post(auth_client, "/items", name="Milk", expiresOn=_day(-1))
+    _post(auth_client, "/items", name="Laptop", warrantyExpires=_day(5))
+    _post(auth_client, "/items", name="Batteries", quantity=1, minQuantity=4, targetQuantity=12)
+
+    r = auth_client.get("/api/v1/reports/attention").get_json()
+
+    rows = [[row[c["key"]] for c in r["columns"]] for row in r["rows"]]
+    assert rows == [
+        ["Saw", "Overdue", "Lent out to Sam", _day(-3)],
+        ["Mower", "Overdue", "Maintenance: Change the oil", _day(-10)],
+        ["Milk", "Expired", "Expiry date", _day(-1)],
+        ["Laptop", "Expiring soon", "Warranty", _day(5)],
+        ["Batteries", "Running low", "1 in stock. Buy 11", ""],
+        ["Tent", "Due soon", "Lent out to Priya", _day(1)],
+    ]
+    assert len(rows) == sum(r["counts"].values())
+    # The maintenance row opens the item, not the job.
+    assert r["rows"][1]["itemId"] == mower
+    assert _csv_rows(auth_client, "/api/v1/reports/attention.csv") == [
+        ["Item", "State", "Details", "Date"], *rows]
+
+
+def test_the_completeness_and_warranty_reports_are_tables_too(auth_client):
+    garage = _post(auth_client, "/locations", name="Garage")["id"]
+    _post(auth_client, "/items", name="=Drill", locationId=garage, purchasePrice="40",
+          purchaseDate="2025-01-01", warrantyExpires=_day(-2), serialNumber="S1")
+
+    r = auth_client.get("/api/v1/reports/completeness").get_json()
+    assert [(x["name"], x["location"], x["missing"]) for x in r["rows"]] == [
+        ("=Drill", "Garage", ["Photo", "Label"])]
+    assert _csv_rows(auth_client, "/api/v1/reports/completeness.csv")[1] == [
+        "'=Drill", "Garage", "Photo; Label"]  # formula-safe
+    assert _csv_rows(auth_client, "/api/v1/reports/stale.csv")[1] == [
+        "'=Drill", "Expired", _day(-2), "Garage", "S1", "40.0"]
+
+
+# --- location and label filters -----------------------------------------------
+
+@pytest.fixture()
+def rooms(auth_client):
+    garage = _post(auth_client, "/locations", name="Garage")["id"]
+    bench = _post(auth_client, "/locations", name="Workbench", parentId=garage)["id"]
+    office = _post(auth_client, "/locations", name="Office")["id"]
+    tools = _post(auth_client, "/labels", name="Tools")["id"]
+    _post(auth_client, "/items", name="Ladder", locationId=garage, purchasePrice="100", labelIds=[tools])
+    _post(auth_client, "/items", name="Drill", locationId=bench, purchasePrice="30")
+    _post(auth_client, "/items", name="Laptop", locationId=office, purchasePrice="900", labelIds=[tools])
+    cable = _post(auth_client, "/items", name="Cable", locationId=office, quantity=5, purchasePrice="2")["id"]
+    _post(auth_client, f"/items/{cable}/holdings", locationId=bench, quantity=3)
+    return {"garage": garage, "bench": bench, "office": office, "tools": tools}
+
+
+def test_a_location_filter_covers_sub_locations_and_only_what_is_there(auth_client, rooms):
+    url = f"/api/v1/reports/inventory?location={rooms['garage']}"
+    r = auth_client.get(url).get_json()
+
+    # The cable is mostly in the office: only the 3 on the workbench count here.
+    assert {i["name"]: (i["location"], i["quantity"], i["lineValue"]) for i in r["items"]} == {
+        "Ladder": ("Garage", 1, 100.0), "Drill": ("Workbench", 1, 30.0),
+        "Cable": ("Workbench", 3, 6.0)}
+    assert (r["summary"]["totalItems"], r["summary"]["totalValue"]) == (3, 136.0)
+    assert {b["name"]: b["value"] for b in r["byLocation"]} == {
+        "Garage": 100.0, "Garage › Workbench": 36.0}
+    assert {i["locationPath"] for i in r["items"]} == {"Garage", "Garage › Workbench"}
+    assert r["filters"] == {"location": {"id": rooms["garage"], "name": "Garage"}}
+    rows = _csv_rows(auth_client, url.replace("inventory", "inventory.csv"))
+    assert sorted(row[0] for row in rows[1:]) == ["Cable", "Drill", "Ladder"]
+    assert sum(float(row[8]) for row in rows[1:]) == 136.0
+
+
+def test_the_rooms_add_up_to_the_whole_report(auth_client, rooms):
+    r = auth_client.get("/api/v1/reports/inventory").get_json()
+    assert r["filters"] == {}
+    assert sum(b["value"] for b in r["byLocation"]) == r["summary"]["totalValue"] == 1046.0
+    office = auth_client.get(f"/api/v1/reports/inventory?location={rooms['office']}").get_json()
+    assert office["summary"]["totalValue"] == next(
+        b["value"] for b in r["byLocation"] if b["name"] == "Office") == 910.0
+
+
+def test_label_and_location_filters_combine(auth_client, rooms):
+    r = auth_client.get(f"/api/v1/reports/inventory?label={rooms['tools']}").get_json()
+    assert {i["name"] for i in r["items"]} == {"Ladder", "Laptop"}
+    r = auth_client.get("/api/v1/reports/completeness"
+                        f"?label={rooms['tools']}&location={rooms['garage']}").get_json()
+    assert [i["name"] for i in r["rows"]] == ["Ladder"]
+    assert r["summary"]["totalItems"] == 1
+
+
+def test_a_filter_that_does_not_exist_is_never_ignored(auth_client, rooms, app):
+    with app.app_context():
+        other = Group(name="Other", currency="usd")
+        db.session.add(other)
+        db.session.flush()
+        foreign = Location(name="Their attic", group_id=other.id)
+        foreign_label = Label(name="Theirs", group_id=other.id)
+        db.session.add_all([foreign, foreign_label])
+        db.session.commit()
+        ids = foreign.id, foreign_label.id
+    for path in ("inventory", "inventory.csv", "stale"):
+        for query in (f"location={ids[0]}", f"label={ids[1]}", "location=nope"):
+            r = auth_client.get(f"/api/v1/reports/{path}?{query}")
+            assert r.status_code == 404, (path, query)
+            assert "Clear the" in r.get_json()["error"]
+            assert "Their" not in r.get_data(as_text=True)
+    assert auth_client.get(
+        f"/api/v1/reports/attention?location={rooms['garage']}").status_code == 422
+
+
+def test_a_filtered_report_leaves_out_hidden_items(auth_client, rooms, app):
+    secret = _post(auth_client, "/items", name="Secret safe", locationId=rooms["bench"],
+                   purchasePrice="5000", labelIds=[rooms["tools"]])["id"]
+    with app.app_context():
+        db.session.get(Item, secret).hidden = True
+        db.session.commit()
+    for query, total in ((f"location={rooms['garage']}", 136.0), (f"label={rooms['tools']}", 1000.0)):
+        r = auth_client.get(f"/api/v1/reports/inventory?{query}")
+        assert "Secret safe" not in r.get_data(as_text=True)
+        assert r.get_json()["summary"]["totalValue"] == total
+        assert "Secret safe" not in auth_client.get(
+            f"/api/v1/reports/inventory.csv?{query}").get_data(as_text=True)
+
+
+def test_missing_information_can_be_one_gap(auth_client, rooms):
+    """The gap that makes the total wrong comes first, and each gap can be shown alone."""
+    _post(auth_client, "/items", name="Zither", labelIds=[rooms["tools"]])
+    _post(auth_client, "/items", name="Anvil", locationId=rooms["garage"])
+
+    def names(query=""):
+        r = auth_client.get(f"/api/v1/reports/completeness{query}")
+        assert r.status_code == 200, r.get_json()
+        return [x["name"] for x in r.get_json()["rows"]], r.get_json()
+
+    everything, body = names()
+    assert everything[:2] == ["Anvil", "Zither"]
+    assert everything[2:] == sorted(everything[2:]) and len(everything) == 6
+    assert names("?missing=value")[0] == ["Anvil", "Zither"]
+    only, one = names("?missing=location")
+    assert only == ["Zither"] and one["filters"] == {"missing": {"id": "location"}}
+    assert one["summary"]["missing"] == body["summary"]["missing"]  # what the others would show
+    assert names(f"?missing=value&location={rooms['garage']}")[0] == ["Anvil"]
+    csv_rows = _csv_rows(auth_client, "/api/v1/reports/completeness.csv?missing=value")
+    assert [row[0] for row in csv_rows[1:]] == ["Anvil", "Zither"]
+    for path in ("completeness?missing=nonsense", "inventory?missing=value", "stale?missing=value"):
+        assert auth_client.get(f"/api/v1/reports/{path}").status_code == 422, path

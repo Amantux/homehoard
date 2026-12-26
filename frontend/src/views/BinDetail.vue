@@ -1,22 +1,28 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
+import TabBar from '../components/TabBar.vue'
+import HeadMenu from '../components/HeadMenu.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
+import { locationOptions } from '../locationTree'
+import { binTwin, twinText } from '../utils/binTwin'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const showCapture = ref(false)
 // The camera serves two things on this page — the BIN's own photo and a photo
@@ -28,7 +34,11 @@ const newItemPreview = ref('')      // object URL for the thumbnail
 const creating = ref(false)
 const bin = ref(null)
 const locations = ref([])
+const places = computed(() => locationOptions(locations.value))
+const placePath = computed(() => places.value.find((l) => l.id === bin.value?.location?.id)?.path || bin.value?.location?.name)
 const addItemId = ref('')
+const addItemText = ref('') // typed, not selected yet
+const addItemBox = ref(null)
 const itemMatches = ref([])         // server search results for the "add existing" picker
 let searchTimer = null
 let searchSeq = 0
@@ -37,7 +47,7 @@ const addItemOptions = computed(() => {
   const inBin = new Set((bin.value?.items || []).map((i) => i.id))
   return itemMatches.value
     .filter((i) => !inBin.has(i.id))
-    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' }))
+    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt }))
 })
 function searchItems(term) {
   clearTimeout(searchTimer)
@@ -109,7 +119,11 @@ async function removeAttachment(a) {
   }
 }
 const notFound = ref(false)
+// The delete itself signals "data changed", which refreshes every open view. This
+// one is about to close, and its bin is gone: a refresh would only get a 404.
+let deleting = false
 const { loading, error, reload } = useLoader(async () => {
+  if (deleting) return
   notFound.value = false
   try {
     await loadCurrency()
@@ -122,20 +136,59 @@ const { loading, error, reload } = useLoader(async () => {
   }
 })
 
+// Edit goes to the first field; Save and Cancel go back to Edit.
+const nameInput = ref(null)
+const editButton = ref(null)
+const otherBins = ref([])
+let was = '' // the name and place before the edit: a twin from before is no news
+let binsLoaded = Promise.resolve()
+const twin = computed(() => (editing.value && was !== nameAndPlace()
+  ? binTwin(otherBins.value, bin.value.name, bin.value.locationId, id) : null))
+const nameAndPlace = () => [bin.value.name, bin.value.locationId || ''].join('\n')
+function startEdit() {
+  was = nameAndPlace()
+  binsLoaded = api.get('/bins').then((list) => { otherBins.value = list }, () => {})
+  editing.value = true
+  nextTick(() => nameInput.value?.focus())
+}
+function endEdit() {
+  editing.value = false
+  nextTick(() => editButton.value?.focus())
+}
+async function cancelEdit() {
+  endEdit()
+  await load()
+}
+
+const saveButton = ref(null)
+// Enter must not go past a warning that has just come up. It goes to the button.
+function onEnter(e) {
+  if (!twin.value) return
+  e.preventDefault()
+  saveButton.value?.focus()
+}
+const saving = ref(false)
 async function save() {
+  if (saving.value) return
+  const shown = !!twin.value
+  saving.value = true
   try {
+    await binsLoaded
+    if (twin.value && !shown) return // it says so now; the next Save goes on
     bin.value = await api.put('/bins/' + id, {
       name: bin.value.name, description: bin.value.description,
       locationId: bin.value.locationId || null,
     })
-    editing.value = false
+    endEdit()
     ui.toast('Saved')
   } catch (e) {
     ui.error(e.message)
+  } finally {
+    saving.value = false
   }
 }
 async function addItem() {
-  if (!addItemId.value) return
+  if (!addItemBox.value.resolve() || !addItemId.value) return
   try {
     await api.put(`/bins/${id}/items/${addItemId.value}`)
     addItemId.value = ''
@@ -219,14 +272,21 @@ async function countHere() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'This also deletes the photos of the bin. It does not delete the items in it.', confirmLabel: 'Delete bin', danger: true }))) return
+  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`,
+    // The same text for every bin. A bin with only vault items looks empty while the
+    // vault is locked, and a text that changed for it would tell that they are there.
+    body: 'The bin moves to the Trash for 30 days, with its photos. HomeHoard does not delete items. Items in this bin stay, but lose their bin.',
+    confirmLabel: 'Delete bin', danger: true }))) return
+  let gone
+  deleting = true
   try {
-    await api.del('/bins/' + id)
+    gone = await api.del('/bins/' + id)
   } catch (e) {
+    deleting = false
     ui.error(e.message)
     return
   }
-  ui.toast('Bin deleted')
+  ui.toast('Bin moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/bins')
 }
 </script>
@@ -242,41 +302,44 @@ async function remove() {
     <div class="breadcrumb" style="margin-bottom:10px">
       <router-link to="/bins">Bins</router-link>
       <template v-if="bin.location"><span class="sep">/</span>
-        <router-link :to="'/locations/'+bin.location.id">{{ bin.location.name }}</router-link></template>
+        <router-link :to="'/locations/'+bin.location.id">{{ placePath }}</router-link></template>
       <span class="sep">/</span><span>{{ bin.name }}</span>
     </div>
 
-    <div class="page-head">
+    <div class="page-head detail-head">
       <img v-if="primaryImg" :src="primaryImg" alt=""
            style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border)" />
       <h1>🗃️ {{ bin.name }}</h1>
       <span class="badge">{{ money(bin.totalPrice) }}</span>
       <div class="grow"></div>
       <template v-if="editing">
-        <button class="secondary" @click="editing=false;load()">Cancel</button>
-        <button @click="save">Save</button>
+        <button class="secondary" @click="cancelEdit">Cancel</button>
+        <button ref="saveButton" type="submit" form="bin-edit" :disabled="saving">{{ twin ? 'Save anyway' : 'Save' }}</button>
       </template>
-      <template v-else>
+      <div v-else class="head-actions">
+        <button ref="editButton" @click="startEdit">Edit</button>
         <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
-        <button class="danger secondary" @click="remove">Delete</button>
-        <button @click="editing=true">Edit</button>
-      </template>
+        <HeadMenu><button class="danger secondary" @click="remove">Delete</button></HeadMenu>
+      </div>
     </div>
 
-    <div v-if="editing" class="card">
-      <label class="field"><span>Name</span><input v-model="bin.name" /></label>
+    <form v-if="editing" id="bin-edit" class="card" style="margin-bottom:16px" @submit.prevent="save">
+      <label class="field"><span>Name</span><input ref="nameInput" v-model="bin.name" @keydown.enter="onEnter" /></label>
+      <div role="status">
+        <p v-if="twin" class="warn-note">{{ twinText(twin, places.find((l) => l.id === twin.locationId)?.path, 'Save anyway') }}</p>
+      </div>
       <label class="field"><span>Description</span><textarea v-model="bin.description" rows="2"></textarea></label>
       <label class="field"><span>Location</span>
         <select v-model="bin.locationId"><option value="">None</option>
-          <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
-    </div>
+          <option v-for="l in places" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
+    </form>
     <p v-else-if="bin.description" class="muted">{{ bin.description }}</p>
 
-    <div class="tabs">
+    <TabBar>
       <button class="tab" :class="tab==='items'&&'active'" @click="tab='items'">Items <span class="badge">{{ bin.itemCount }}</span></button>
       <button class="tab" :class="tab==='photos'&&'active'" @click="tab='photos'">Photos <span class="badge">{{ bin.attachments.length }}</span></button>
       <button class="tab" :class="tab==='qr'&&'active'" @click="tab='qr'">QR codes</button>
-    </div>
+    </TabBar>
 
     <div v-show="tab==='items'">
       <div class="toolbar" style="flex-wrap:wrap;gap:8px">
@@ -318,22 +381,24 @@ async function remove() {
         </button>
         <span class="muted" style="align-self:center">or</span>
         <div style="max-width:240px;flex:1 1 180px">
-          <Combobox v-model="addItemId" :options="addItemOptions" remote
-                    placeholder="Add an existing item…" aria-label="Add an existing item"
+          <Combobox ref="addItemBox" v-model="addItemId" v-model:text="addItemText" :options="addItemOptions" remote
+                    placeholder="Item to add…" aria-label="Add an existing item"
                     @search="searchItems" />
         </div>
-        <button class="secondary" :disabled="!addItemId" @click="addItem">Add to bin</button>
+        <button class="secondary" :disabled="!addItemId && !addItemText.trim()" @click="addItem">Add to bin</button>
       </div>
       <div v-if="bin.items.length" class="card-grid">
         <div v-for="i in bin.items" :key="i.id" class="item-card">
           <div class="body">
             <router-link class="title" :to="'/items/'+i.id">{{ i.name }}</router-link>
-            <div class="sub">Qty: {{ i.quantity }}</div>
-            <div class="labels"><button class="secondary sm" @click.stop="removeItem(i)">Remove</button></div>
+            <div class="sub">{{ i.placementCount > 1 ? `Qty here: ${i.quantityHere} of ${i.quantity}` : `Qty: ${i.quantity}` }}</div>
+            <div class="labels"><span v-if="i.archived" class="badge warn">Archived</span>
+              <span v-if="i.hidden" class="badge">🔒 Hidden</span>
+              <button class="secondary sm" @click.stop="removeItem(i)">Remove</button></div>
           </div>
         </div>
       </div>
-      <div v-else class="card muted">There are no items in this bin.</div>
+      <div v-else class="card muted">There are no items to show in this bin.</div>
     </div>
 
     <div v-show="tab==='photos'" class="card">
@@ -345,7 +410,7 @@ async function remove() {
           </div>
           <div class="body">
             <div class="title" style="font-size:0.9rem">{{ a.document.title }}</div>
-            <div class="sub">{{ a.type }}<span v-if="a.primary"> · primary</span></div>
+            <div class="sub">Photo <span v-if="a.primary" class="badge ok">Main photo</span></div>
             <div class="labels">
               <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
               <button class="secondary sm" @click="removeAttachment(a)">Remove</button>

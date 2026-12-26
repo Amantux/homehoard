@@ -44,8 +44,7 @@ def resync_item(item) -> None:
         item.quantity = 0
     else:
         item.quantity = round(sum(h.quantity or 0 for h in holdings), 4)
-        # Primary = the largest holding; tie-broken by id so it's deterministic.
-        primary = min(holdings, key=lambda h: (-(h.quantity or 0), h.id or ""))
+        primary = primary_holding(item)
         item.location_id = primary.location_id
         item.bin_id = primary.bin_id
     _end_restock_snooze_when_not_low(item)
@@ -82,10 +81,13 @@ def ensure_holding(item) -> None:
 
 
 def primary_holding(item):
-    """The holding whose bin/location the item currently mirrors (largest)."""
+    """The holding whose bin/location the item mirrors: the largest. On a tie, one
+    with a place wins over one with none (else a merged item can show no location
+    while half of it is on a shelf), then the id, so it's deterministic."""
     if not item.holdings:
         return None
-    return min(item.holdings, key=lambda h: (-(h.quantity or 0), h.id or ""))
+    return min(item.holdings, key=lambda h: (
+        -(h.quantity or 0), h.location_id is None and h.bin_id is None, h.id or ""))
 
 
 def resync_bin_holdings(bin_) -> None:

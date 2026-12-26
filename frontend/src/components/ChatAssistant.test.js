@@ -23,6 +23,7 @@ vi.mock('../api', () => {
         return {}
       }),
       post: vi.fn(),
+      patch: vi.fn(),
     },
     streamPost: vi.fn(async (path, body, onEvent) => {
       for (const ev of streamEvents) onEvent(ev)
@@ -185,4 +186,45 @@ describe('ChatAssistant', () => {
       w.unmount()
     })
   })
+
+  it('sets the first vault passphrase as a step of a hide that the assistant proposed', async () => {
+    let configured = false
+    api.get.mockImplementation(async (url) => (url === '/settings/chat' ? { stream: true }
+      : url === '/diagnostics' ? diagnostics : url === '/vault/status' ? { configured }
+        : url === '/me' ? { isOwner: true } : {}))
+    api.post.mockImplementation(async () => { configured = true; return {} })
+    streamEvents = [{ type: 'done', sessionId: 's1', reply: 'There is no vault passphrase.', actions: [
+      { tool: 'hide_item', pending: true, label: 'Hide “Laptop” in the vault', confirm: { op: 'hide_item', itemId: 'i1' } },
+      { tool: 'hide_item', pending: true, label: 'Hide “Ring” in the vault', confirm: { op: 'hide_item', itemId: 'i2' } }] }]
+    const w = await mountOpen()
+    await say(w, 'Hide my laptop')
+    for (const b of w.findAll('.hide-btn')) b.trigger('click') // both, before the first answer
+    await flushPromises()
+    expect(api.patch).not.toHaveBeenCalled()
+    const fields = w.findAll('[aria-modal="true"] input[type="password"]')
+    expect(fields).toHaveLength(2)
+    for (const f of fields) await f.setValue('open sesame')
+    await w.find('[aria-modal="true"] form').trigger('submit')
+    await flushPromises()
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+    expect(api.patch).toHaveBeenCalledWith('/items/i2', { hidden: true })
+    expect(w.text()).toContain('✓ Hidden in the vault')
+    w.unmount()
+  })
+})
+
+it('opens from the button in the top bar of a phone, and gives the focus back to it', async () => {
+  setActivePinia(createPinia())
+  document.body.innerHTML = '<button id="top">chat</button>'
+  const w = mount(ChatAssistant, { global: { stubs: { 'router-link': true, transition: false } }, attachTo: document.body })
+  await flushPromises()
+  const top = document.getElementById('top')
+  top.focus()
+  w.vm.toggle()
+  await flushPromises()
+  expect(w.find('.panel').exists()).toBe(true)
+  await w.find('.phone-close').trigger('click')
+  await flushPromises()
+  expect(document.activeElement).toBe(top)
+  w.unmount()
 })

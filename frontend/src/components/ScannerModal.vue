@@ -5,6 +5,8 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { LOAD_ERROR, useCameraScanner } from '../composables/useCameraScanner'
 import BaseModal from './BaseModal.vue'
+import { binLabel, locationOptions } from '../locationTree'
+import { binTwin } from '../utils/binTwin'
 
 const props = defineProps({ initialMode: { type: String, default: '' } })
 const emit = defineEmits(['close'])
@@ -76,8 +78,11 @@ async function handle(code, format) {
   // resolves to this code, then drops into onboard mode so you can fill it.
   if (mode.value === 'newbin') {
     try {
+      // Codes of one series can end the same; two bins must not get one name.
+      const short = `Bin ${code.slice(-5)}`
       const bin = await api.post('/bins',
-        { name: `Bin ${code.slice(-5)}`, code, codeFormat: format || 'barcode' })
+        { name: binTwin(bins.value, short, '') ? `Bin ${code}` : short, code, codeFormat: format || 'barcode' })
+      bins.value.push(bin)
       setTarget('bin', bin.id, bin.name)
       mode.value = 'onboard'
       flash(true, `🗃️ Created ${bin.name}. Scan the items to put in it.`)
@@ -199,10 +204,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <BaseModal width="460px" @close="close" v-slot="{ titleId }">
+  <BaseModal width="460px" :dirty="!!(nextName.trim() || manual.trim())" discard-title="Discard what you typed?"
+             @close="close" v-slot="{ titleId, close: askClose }">
       <div class="modal-head">
         <h2 :id="titleId" style="flex:1">📷 Scan</h2>
-        <button aria-label="Close scanner" class="ghost icon-btn" @click="close">✕</button>
+        <button aria-label="Close scanner" class="ghost icon-btn" @click="askClose">✕</button>
       </div>
 
       <div class="row wrap" style="gap:6px;margin-bottom:10px">
@@ -212,15 +218,15 @@ onMounted(async () => {
 
       <!-- Onboard target -->
       <div v-if="mode === 'onboard'" class="card" style="padding:10px;margin-bottom:10px;background:var(--surface-2)">
-        <p v-if="linkError" role="alert" style="color:var(--danger);font-size:0.85rem;margin:0 0 8px">{{ linkError }}</p>
+        <p v-if="linkError" role="alert" style="color:var(--danger-text);font-size:0.85rem;margin:0 0 8px">{{ linkError }}</p>
         <label class="field" style="margin:0"><span>Add items to</span>
           <select v-model="targetSel">
             <option value="">Scan or select a bin or location…</option>
             <optgroup label="Bins">
-              <option v-for="b in bins" :key="b.id" :value="'bin:'+b.id">🗃️ {{ b.name }}</option>
+              <option v-for="b in bins" :key="b.id" :value="'bin:'+b.id">🗃️ {{ binLabel(b) }}</option>
             </optgroup>
             <optgroup label="Locations">
-              <option v-for="l in locations" :key="l.id" :value="'loc:'+l.id">📍 {{ l.name }}</option>
+              <option v-for="l in locationOptions(locations)" :key="l.id" :value="'loc:'+l.id">📍 {{ l.path }}</option>
             </optgroup>
           </select>
         </label>

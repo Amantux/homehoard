@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import BaseModal from './BaseModal.vue'
@@ -44,6 +44,51 @@ async function settle() {
 describe('BaseModal stack', () => {
   let wrapper
   afterEach(() => wrapper?.unmount())
+
+  it('asks before a reload while there is typed data, and only then', async () => {
+    wrapper = mount(BaseModal, { props: { dirty: false } })
+    const reload = () => {
+      const e = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    expect(reload()).toBe(false)
+    await wrapper.setProps({ dirty: true })
+    expect(reload()).toBe(true)
+    wrapper.unmount()
+    expect(reload()).toBe(false)
+  })
+
+  it('fits the part of the screen that the phone keyboard leaves', async () => {
+    const v = Object.assign(new EventTarget(), { scale: 1, height: window.innerHeight, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', v)
+    window.visualViewport = v
+    wrapper = mount(BaseModal)
+    const style = () => wrapper.get('.modal-backdrop').attributes('style') || ''
+    Object.assign(v, { height: 400, offsetTop: 30 })
+    v.dispatchEvent(new Event('resize'))
+    await settle()
+    expect(style()).toContain('height: 400px')
+    expect(style()).toContain('--sheet-h: 376px')
+    v.height = window.innerHeight
+    v.dispatchEvent(new Event('resize'))
+    await settle()
+    expect(style()).not.toContain('--sheet-h')
+    delete window.visualViewport
+    vi.unstubAllGlobals()
+  })
+
+  it('goes to the page title when what opened it is gone', async () => {
+    document.body.innerHTML = '<main><h1>Item</h1><button id="gone"></button></main>'
+    const gone = document.getElementById('gone')
+    gone.focus()
+    wrapper = mount(BaseModal, { attachTo: document.body })
+    await settle()
+    gone.remove()
+    wrapper.unmount()
+    expect(document.activeElement.tagName).toBe('H1')
+    document.body.innerHTML = ''
+  })
 
   it('Esc closes only the top modal, Tab wraps inside it, focus returns to the opener', async () => {
     wrapper = mount(Host, { attachTo: document.body })

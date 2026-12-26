@@ -1,4 +1,5 @@
-"""HH-19: deleting an item or bin removes its uploaded files; orphans can be swept."""
+"""HH-19: deleting an item or bin for good removes its uploaded files; orphans can be swept.
+A delete moves them to the Trash first (test_trash.py), where the files stay."""
 import io
 import os
 import time
@@ -29,11 +30,17 @@ def _files(app):
     return sorted(os.listdir(d))
 
 
+def _delete_for_good(c, path):
+    r = c.delete(f"{H}{path}")
+    assert r.status_code == 204
+    return c.delete(f"{H}/trash/{r.headers['X-HomeHoard-Trash-Id']}").status_code
+
+
 def test_deleting_an_item_removes_its_files_and_documents(app, auth_client):
     item = auth_client.post(f"{H}/items", json={"name": "Drill"}).get_json()
     _upload(auth_client, f"/items/{item['id']}")
     assert _files(app), "upload left nothing on disk?"
-    assert auth_client.delete(f"{H}/items/{item['id']}").status_code == 204
+    assert _delete_for_good(auth_client, f"/items/{item['id']}") == 204
     assert _files(app) == []  # original and thumbnail both gone
     assert _paths(app) == []
 
@@ -42,7 +49,7 @@ def test_deleting_a_bin_removes_its_files(app, auth_client):
     b = auth_client.post(f"{H}/bins", json={"name": "B"}).get_json()
     _upload(auth_client, f"/bins/{b['id']}")
     assert _files(app)
-    assert auth_client.delete(f"{H}/bins/{b['id']}").status_code == 204
+    assert _delete_for_good(auth_client, f"/bins/{b['id']}") == 204
     assert _files(app) == []
 
 

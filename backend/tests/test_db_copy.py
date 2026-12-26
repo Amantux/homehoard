@@ -266,7 +266,7 @@ def test_rebuild_target_url_drops_libpq_file_and_host_parameters():
 def test_migrate_hands_the_rebuilt_url_to_the_copy(app, monkeypatch):
     seen = {}
     monkeypatch.setattr("app.services.db_copy.copy_database",
-                        lambda s, t: seen.setdefault("t", t) and {"ok": True})
+                        lambda s, t, **_: seen.setdefault("t", t) and {"ok": True})
     migrate_sqlite_to_postgres("sqlite:///x.db", "postgresql://u:p@h/db?passfile=/etc/passwd")
     assert "passfile" not in seen["t"]
 

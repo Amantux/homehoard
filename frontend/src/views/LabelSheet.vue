@@ -21,8 +21,8 @@ import { useLoader } from '../components/useLoader'
 // by the browser and nothing comes out at the size it claims.
 const LAYOUTS = {
   'address-3up': {
-    name: 'Address labels, 3-up',
-    description: 'for standard address labels',
+    name: 'Standard, 3 in each row (default)',
+    description: 'for most items, bins and address label sheets',
     printCols: 3,
     cellWidth: 63.5,
     cellHeight: 38.1,
@@ -31,7 +31,7 @@ const LAYOUTS = {
     showExtraText: false,
   },
   'small-4up': {
-    name: 'Small labels, 4-up',
+    name: 'Small, 4 in each row',
     description: 'for small bins and jars',
     printCols: 4,
     cellWidth: 50.8,
@@ -42,7 +42,7 @@ const LAYOUTS = {
     showExtraText: false,
   },
   'large-2up': {
-    name: 'Large labels, 2-up',
+    name: 'Large, 2 in each row',
     description: 'for large bins; items also show their asset ID',
     printCols: 2,
     cellWidth: 101.6,
@@ -225,11 +225,11 @@ function printSheet() {
 
 <template>
   <div class="page-head no-print">
-    <h1>Print QR labels</h1>
+    <h1>Print QR stickers</h1>
     <span class="badge">{{ selectedCount }} selected</span>
     <div class="grow"></div>
     <button :disabled="!canPrint" @click="printSheet">
-      {{ preparing ? 'Preparing images…' : '🖨️ Print sheet' }}
+      {{ preparing ? 'Preparing images…' : '🖨️ Print' }}
     </button>
   </div>
 
@@ -405,7 +405,7 @@ function printSheet() {
   padding: 1mm;
   box-sizing: border-box;
   border: 1px dashed var(--danger);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 7pt;
   line-height: 1.2;
   text-align: center;

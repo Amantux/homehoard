@@ -46,3 +46,17 @@ def test_unstorable_holding_quantity_is_rejected(auth_client):
     r = auth_client.post(f"/api/v1/items/{it['id']}/holdings",
                          json={"locationId": b["id"], "quantity": 0.0001})
     assert r.status_code == 422
+
+
+def test_zero_is_a_real_quantity_on_create_and_edit(auth_client):
+    """"None left" was saved as 1: `quantity or 1` treats 0 as not given."""
+    H = "/api/v1/items"
+    made = auth_client.post(H, json={"name": "Flour", "quantity": 0}).get_json()
+    assert made["quantity"] == 0
+    assert auth_client.post(H, json={"name": "Salt"}).get_json()["quantity"] == 1
+    assert auth_client.post(H, json={"name": "Rice", "quantity": None}).get_json()["quantity"] == 1
+    url = f"{H}/{made['id']}"
+    auth_client.put(url, json={"name": "Flour", "quantity": 0})
+    assert auth_client.get(url).get_json()["quantity"] == 0
+    auth_client.put(url, json={"name": "Plain flour"})  # not given: unchanged
+    assert auth_client.get(url).get_json()["quantity"] == 0

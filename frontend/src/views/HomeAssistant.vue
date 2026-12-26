@@ -95,6 +95,7 @@ async function revoke(t) {
     return
   try {
     await api.del('/tokens/' + t.id)
+    if (revealed.value?.id === t.id) revealed.value = null // a dead key: nothing to copy
     ui.toast('API key revoked')
     await load()
   } catch (e) {
@@ -111,69 +112,82 @@ async function copy(text) {
   }
 }
 
-// Best-effort MCP SSE URL for the Home Assistant "MCP Client" integration.
-// The MCP server listens on 7766 regardless of how the app itself is reached.
+// The MCP server listens on 7766 regardless of how the app itself is reached. The
+// add-on does not publish that port, so only its internal hostname works, and that is
+// not in this page's address: the add-on tab shows a placeholder to replace.
+const setup = ref(isIngress() ? 'addon' : 'standalone')
+const TABS = [{ id: 'addon', label: 'Add-on' }, { id: 'standalone', label: 'Standalone' }]
 const mcpUrl = computed(() => {
+  if (setup.value === 'addon') return 'http://ADD-ON-HOSTNAME:7766/sse'
   const proto = window.location.protocol === 'https:' ? 'https' : 'http'
   const host = window.location.hostname || 'your-homehoard-host'
   return `${proto}://${host}:7766/sse`
 })
+function moveTab(e) {
+  setup.value = setup.value === 'addon' ? 'standalone' : 'addon'
+  e.currentTarget.parentElement.querySelector(`#ha-tab-${setup.value}`)?.focus()
+}
 </script>
 
 <template>
   <div class="page-head">
     <h1>🔌 Home Assistant</h1>
   </div>
-  <p class="muted" style="margin:-8px 0 20px;max-width:640px">
-    HomeHoard gives Home Assistant inventory sensors and a calendar of warranties and
-    maintenance. You can also find items and check them in and out by voice or AI chat.
-  </p>
-
   <div v-if="openExposure" class="card info-card warn" role="alert" style="margin-bottom:16px">
-    <strong>Sign-in is off, and this page is not behind Home Assistant ingress.</strong>
-    Anyone who can reach this port acts as the household owner. Turn off <code>disable_auth</code>,
-    or do not publish the port.
+    <strong>Sign-in is off.</strong> Anyone who can open this address can see and change everything.
+    Turn sign-in on, or close this port.
+    <details>
+      <summary>How to do this</summary>
+      <ul class="steps">
+        <li>Home Assistant add-on: in the add-on configuration, clear the port under
+          <strong>Network</strong>. HomeHoard then opens only from the Home Assistant sidebar. To keep the
+          port and turn sign-in on, turn <code>disable_auth</code> off.</li>
+        <li>Standalone: set <code>HBOX_DISABLE_AUTH=false</code>.</li>
+        <li>Then restart HomeHoard.</li>
+      </ul>
+    </details>
   </div>
 
-  <!-- Owner-only: is the MCP sidecar serving, and if not, why and the fix -->
-  <McpStatusCard v-if="isOwner" />
-
-  <!-- Add-on users: zero-config reassurance -->
-  <div class="card info-card" style="margin-bottom:16px">
-    <strong>Do you use the HomeHoard add-on?</strong>
-    <p class="muted" style="margin:6px 0 0">
-      Home Assistant finds the add-on itself, and the integration does not need an API key from
-      you. You need an API key only to connect a <em>standalone</em> HomeHoard, or an MCP client
-      that must have one.
-    </p>
+  <div class="tabs" role="tablist" aria-label="How you run HomeHoard">
+    <button v-for="t in TABS" :id="'ha-tab-' + t.id" :key="t.id" role="tab" class="tab"
+            :class="setup === t.id && 'active'" :aria-selected="setup === t.id" aria-controls="ha-setup"
+            :tabindex="setup === t.id ? 0 : -1" @click="setup = t.id"
+            @keydown.left.prevent="moveTab" @keydown.right.prevent="moveTab">{{ t.label }}</button>
   </div>
 
-  <!-- Chat & voice via MCP (the recommended path) -->
-  <div class="card" style="margin-bottom:16px">
-    <h2>Voice &amp; AI chat assistant</h2>
-    <p class="muted" style="margin-top:0">
-      Ask <em>“Where is my drill?”</em> or say <em>“Check out the projector to Sam.”</em> To do
-      this, use the Home Assistant <strong>MCP Client</strong> with an Assist pipeline that has
-      an LLM. You do not need to install voice sentences.
-    </p>
-    <ol class="steps">
-      <li>In Home Assistant: <strong>Settings → Devices &amp; Services → Add
-        Integration → Model Context Protocol</strong>.</li>
-      <li>Enter the address of the HomeHoard MCP server:</li>
-    </ol>
+  <div id="ha-setup" role="tabpanel" :aria-labelledby="'ha-tab-' + setup" class="card" style="margin-bottom:16px">
+    <h2>MCP server address</h2>
     <div class="code-row">
       <code>{{ mcpUrl }}</code>
       <button class="secondary sm" @click="copy(mcpUrl)">Copy</button>
     </div>
-    <p class="muted" style="font-size:0.82rem;margin-bottom:0">
-      With the add-on, replace the host in this address with the hostname on the add-on’s info
-      page. Home Assistant 2026.11 or later can find the add-on’s server itself. The add-on is
-      not offered while MCP needs an API key, because the Home Assistant MCP client has no
-      field for a key.
-      For a standalone HomeHoard, run <code>mcp_server.py</code> (port 7766). If sign-in is on, set
-      <code>HBOX_MCP_API_TOKEN</code> to an API key that you create below.
-    </p>
+    <p class="muted" style="margin-top:0">Use this address for voice and AI chat, for example <em>“Where is my drill?”</em></p>
+
+    <ol v-if="setup === 'addon'" class="steps">
+      <li>Open <strong>Settings → Devices &amp; Services</strong> in Home Assistant. Home Assistant finds HomeHoard
+        itself. You do not need an API key.</li>
+      <li>Home Assistant 2026.11 or later also finds the MCP server. Confirm <strong>Model Context Protocol</strong>.</li>
+      <li>If it is not there, select <strong>Add Integration → Model Context Protocol</strong> and enter the
+        address above. Replace <code>ADD-ON-HOSTNAME</code> with the hostname on the add-on’s info page.</li>
+    </ol>
+    <ol v-else class="steps">
+      <li>Run <code>mcp_server.py</code> (port 7766).</li>
+      <li>If sign-in is on, create an API key below and set <code>HBOX_MCP_API_TOKEN</code> to it.</li>
+      <li>In Home Assistant, select <strong>Settings → Devices &amp; Services → Add Integration → Model Context
+        Protocol</strong> and enter the address above.</li>
+    </ol>
+    <details>
+      <summary>More about this connection</summary>
+      <p class="muted">For voice and chat, use an Assist pipeline that has an LLM. You do not need to install voice
+        sentences. The HomeHoard integration also gives Home Assistant inventory sensors, and a calendar of
+        warranties and maintenance.</p>
+      <p v-if="setup === 'addon'" class="muted">Home Assistant does not offer the MCP server while MCP needs an API
+        key, because its MCP client has no field for a key.</p>
+    </details>
   </div>
+
+  <!-- Owner-only: is the MCP sidecar serving, and if not, why and the fix -->
+  <McpStatusCard v-if="isOwner" />
 
   <!-- API tokens -->
   <div v-if="meError" class="card">
@@ -255,7 +269,8 @@ const mcpUrl = computed(() => {
       <button class="secondary sm" @click="load">Retry</button>
     </div>
 
-    <table v-else-if="tokens.length">
+    <div v-else-if="tokens.length" class="table-scroll" role="region" aria-label="API keys" tabindex="0">
+    <table>
       <thead>
         <tr><th>Name</th><th>Scope</th><th>Access</th><th>Key</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
       </thead>
@@ -274,6 +289,7 @@ const mcpUrl = computed(() => {
         </tr>
       </tbody>
     </table>
+    </div>
 
     <EmptyState v-else icon="🔑" title="No API keys yet"
                 hint="Create a key above to connect a standalone HomeHoard to Home Assistant." />
@@ -284,7 +300,9 @@ const mcpUrl = computed(() => {
 .info-card { border-left: 4px solid var(--accent); background: var(--accent-soft); }
 .info-card.warn { border-left-color: var(--danger); background: var(--danger-soft); }
 .steps { margin: 8px 0 12px; padding-left: 20px; }
-.steps li { margin-bottom: 4px; }
+.steps li { margin-bottom: 4px; overflow-wrap: anywhere; }
+summary { cursor: pointer; padding: 11px 0; color: var(--accent); }
+.tabs button { min-height: 44px; }
 .code-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   background: var(--surface-2); border: 1px solid var(--border);
@@ -299,7 +317,7 @@ const mcpUrl = computed(() => {
 .tok { user-select: all; font-weight: 600; }
 .load-error {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  color: var(--danger); font-size: 0.88rem;
+  color: var(--danger-text); font-size: 0.88rem;
   background: var(--danger-soft); border: 1px solid var(--danger);
   border-radius: var(--radius-sm); padding: 10px 12px;
 }

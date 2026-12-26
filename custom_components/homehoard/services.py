@@ -71,6 +71,12 @@ def speak_candidates(status: dict) -> str:
         f"{c.get('name')}{' in ' + c['where'] if c.get('where') else ''}"
         for c in cands[:5]
     ]
+    # Two that sound the same: the number on the label is what a person can check.
+    listed = [
+        f"{text} with asset ID {c['assetId']}"
+        if listed.count(text) > 1 and c.get("assetId") else text
+        for text, c in zip(listed, cands)
+    ]
     if not listed:
         return "I found more than one match. Which one did you mean?"
     if len(listed) == 1:

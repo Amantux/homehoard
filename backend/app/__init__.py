@@ -152,8 +152,9 @@ def create_app(config_object=Config):
 
     _register_request_context(app)
     _register_browser_origin_guards(app)
-    from .auth import enforce_read_only
+    from .auth import enforce_password_change, enforce_read_only
     app.before_request(enforce_read_only)  # after request-id: a 403 still gets an id
+    app.before_request(enforce_password_change)
     from . import backup_guard
     backup_guard.install(app)  # 503 for writes while an HA backup runs
     _register_blueprints(app)
@@ -286,7 +287,7 @@ def _register_browser_origin_guards(app):
         _LOGGER.warning("open mode: refused a request for unknown host %s",
                         scrub(request.host or ""))
         return jsonify({"error": "HomeHoard does not know the address of this request. "
-                                 "Set public_url (HBOX_PUBLIC_URL) to the address where "
+                                 "Set public_url in the HomeHoard configuration to the address where "
                                  "you open HomeHoard, or turn on authentication.",
                         "requestId": request_id_var.get()}), 421
 
@@ -572,6 +573,7 @@ def _register_blueprints(app):
     from .api.stocktakes import bp as stocktakes_bp
     from .api.suggestions import bp as suggestions_bp
     from .api.tokens import bp as tokens_bp
+    from .api.trash import bp as trash_bp
     from .api.users import bp as users_bp
     from .api.vault import bp as vault_bp
 
@@ -593,6 +595,7 @@ def _register_blueprints(app):
         lookup_bp,
         checkout_bp,
         stocktakes_bp,
+        trash_bp,
         tokens_bp,
         reports_bp,
         chat_bp,
@@ -615,13 +618,13 @@ def _register_errors(app):
 
     @app.errorhandler(413)
     def too_large(e):
-        # Names the limit and how to change it: "upload too large" with no
-        # number is a dead end, and video hits this far more often than photos.
+        # Names the limit and what to do: "upload too large" with no number is
+        # a dead end, and video hits this far more often than photos. How to
+        # change the limit is in docs/configuration.md (MAX_UPLOAD_MB).
         limit = app.config.get("MAX_UPLOAD_MB", 50)
         return jsonify({
             "error": f"This file is larger than the {limit} MB upload limit. "
-                     "Use a smaller file, or add a link to a video instead. To "
-                     "change the limit outside the add-on, set HBOX_MAX_UPLOAD_MB."
+                     "Use a smaller file, or add a link to a video instead."
         }), 413
 
     @app.errorhandler(429)

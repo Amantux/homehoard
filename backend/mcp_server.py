@@ -7,6 +7,7 @@ or check items in/out via Assist.
 
 Run:  python mcp_server.py    (serves SSE on HBOX_MCP_HOST:HBOX_MCP_PORT/sse)
 """
+import functools
 import hashlib
 import hmac
 import inspect
@@ -16,7 +17,7 @@ import secrets
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import date
 from typing import Annotated, NamedTuple
 
 import anyio
@@ -114,6 +115,8 @@ TOOL_CATALOG: dict[str, ToolMeta] = {
     "suggest_placement": ToolMeta("Place & stock", "Suggest where it goes"),
     "move_item": ToolMeta("Place & stock", "Move an item", idempotent=True),
     "add_item_placement": ToolMeta("Place & stock", "Stock an item in another place"),
+    "record_purchase": ToolMeta("Place & stock", "Record a purchase"),
+    "create_item": ToolMeta("Place & stock", "Add a new item"),
     "whats_running_low": ToolMeta("Place & stock", "Running low"),
     "list_checkouts": ToolMeta("Checkouts", "Who has what"),
     "check_out_item": ToolMeta("Checkouts", "Check an item out", idempotent=True),
@@ -164,7 +167,7 @@ Confirmation: merge_duplicate_items deletes an item, so its first call only retu
 
 Vault: while the vault is locked, searches, lists and totals leave out hidden items, and a tool answers "no item matching" for one. Only unhide_items with the user's passphrase shows them. Ask for the passphrase; never guess it.
 
-To add or delete items, the user must use the HomeHoard app.
+New stock of an item that exists: record_purchase. A new item: create_item. To delete items, the user must use the HomeHoard app. A deleted item, bin or location is in the Trash there for 30 days, and only the app can restore it: if a tool cannot find a thing that the user knows, tell the user to look in the Trash.
 
 Tool families (each description starts with its family):
 {index}"""
@@ -180,8 +183,16 @@ def _tool(fn):
     meta = TOOL_CATALOG[name]  # KeyError: add the tool to TOOL_CATALOG first
     read_only = tool_is_read_only(name)
     title = f"{meta.group}: {meta.title}"
+
+    @functools.wraps(fn)  # keeps the signature that the argument schema is built from
+    def reply(*args, **kwargs):
+        return _text(fn(*args, **kwargs))
+
     mcp.tool(
         title=title,
+        # Text only. Structured output repeats the whole reply next to the text, and
+        # Home Assistant gives both copies to the model.
+        structured_output=False,
         description=f"[{meta.group}] {inspect.cleandoc(fn.__doc__)}",
         annotations=ToolAnnotations(
             title=title,
@@ -190,8 +201,26 @@ def _tool(fn):
             idempotentHint=meta.idempotent or read_only,
             openWorldHint=meta.open_world,
         ),
-    )(fn)
+    )(reply)
     return fn
+
+
+def _text(result) -> str:
+    """A tool result as ONE compact text block. Left to itself the SDK makes a block
+    for each row, indented, and no block at all for an empty list."""
+    if isinstance(result, str):
+        return result
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+
+def _row(source: dict, *keys: str) -> dict:
+    """The named fields of a REST row, without the empty ones."""
+    return {k: source[k] for k in keys if source.get(k) not in (None, "", [])}
+
+
+def _day(value) -> str | None:
+    """The calendar date of a stored date: 2026-01-31T00:00:00+00:00 is 2026-01-31."""
+    return value[:10] if value else None
 
 
 # Other spellings of the same argument are accepted (and not advertised), so a
@@ -355,11 +384,29 @@ def _resolve(name_or_id: str, kind: str = "item"):
     return None, data.get("candidates") or []
 
 
-def _describe_candidate(c: dict) -> str:
-    """One candidate as a line a user can actually choose between."""
+def _alike(rows: list[dict]) -> list[bool]:
+    """For each row: does another one have the same name and place? Capital letters do not
+    count, because a person cannot hear them."""
+    keys = [(r.get("type"), str(r.get("name")).casefold(), r.get("where")) for r in rows]
+    return [keys.count(key) > 1 for key in keys]
+
+
+def _marks(row: dict) -> list[str]:
+    """What else a person can check on an item: the number on its label, and its age."""
+    return [f"{label} {value}" for label, value in (
+        ("asset ID", row.get("assetId")), ("added", _day(row.get("createdAt")))) if value]
+
+
+def _describe_candidate(c: dict, alike: bool = False) -> str:
+    """One candidate as a line a user can actually choose between. ``alike``: another
+    one has the same name and place, so say what else a person can check."""
     bits = [f"{c.get('name')} (id {c.get('id')})"]
     if c.get("where"):
         bits.append(f"in {c['where']}")
+    if alike:
+        if c.get("quantity") is not None:
+            bits.append(f"quantity {c['quantity']}")
+        bits += _marks(c)
     labels = [lbl for lbl in (c.get("labels") or []) if lbl]
     if labels:
         bits.append(f"labels: {', '.join(labels[:4])}")
@@ -372,7 +419,7 @@ def _describe_candidate(c: dict) -> str:
 
 def _clarify(name_or_id: str, candidates: list[dict], kind: str = "item") -> str:
     """Ask which was meant. Returned INSTEAD of acting, so nothing is changed."""
-    listed = "; ".join(_describe_candidate(c) for c in candidates)
+    listed = "; ".join(map(_describe_candidate, candidates, _alike(candidates)))
     return (f"'{name_or_id}' matches several {kind}s: {listed}. "
             f"Nothing was changed. Show these to the user, ask which one they "
             f"mean, then call again with the id of that {kind}.")
@@ -388,21 +435,54 @@ def _clarify_dict(name_or_id: str, candidates: list[dict], kind: str = "item") -
     }
 
 
-def _no_match(ref: str, kind: str = "item") -> str:
-    return (f"No {kind} matching '{ref}'. Use search_inventory with a shorter "
-            f"or different word.")
-
-
-def _bad_due(due: str) -> str | None:
-    """Why ``due`` cannot be used, or None. REST stores a date it cannot parse as
-    "no due date" without complaint, so the tool would report success having
-    dropped it."""
+def _near(ref: str, types: str = "") -> str:
+    """" Did you mean …?" for a name that is nearly right, or "". REST picks the names
+    and leaves out what the vault hides, so this cannot hint at a hidden item."""
     try:
-        datetime.fromisoformat(due.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return (f"Nothing was changed. '{due}' is not a valid date. Pass due as "
-                f"YYYY-MM-DD (e.g. 2026-01-31).")
-    return None
+        rows = _get("/search", {"q": ref, "near": "true", "limit": 1,
+                                **({"types": types} if types else {})}).get("near")
+    except httpx.HTTPStatusError:
+        return ""  # the answer is still "no match"
+    if not rows:
+        return ""
+    names = [r["name"] + (f" ({r['where']})" if r.get("where") else "") for r in rows]
+    return f" Did you mean {' or '.join(names)}?"
+
+
+def _no_match(ref: str, kind: str = "item") -> str:
+    return (f"No {kind} matching '{ref}'.{_near(ref, kind)} Use search_inventory with a "
+            f"shorter or different word.")
+
+
+def _due_problem(exc: httpx.HTTPStatusError) -> str | None:
+    """What to say when REST refused the due date, or None for any other failure."""
+    if exc.response.status_code != 422:
+        return None
+    return ("Nothing was changed. HomeHoard cannot read this due date. Pass due as "
+            "YYYY-MM-DD, or as today, tomorrow, a weekday (friday) or \"in 5 days\".")
+
+
+def _due_text(item: dict) -> str:
+    """", due Friday 2026-01-30" from the item REST returned, so that a wrong weekday
+    or date shows at once."""
+    day = _day(item.get("checkoutDue"))
+    return f", due {date.fromisoformat(day):%A} {day}" if day else ""
+
+
+def _loan_text(item: dict) -> str | None:
+    """"to Priya, due back 2026-12-31" for a lent item, else None: its place is then not
+    where it is."""
+    if not item.get("checkedOut"):
+        return None
+    due = _day(item.get("checkoutDue"))
+    return f"to {item.get('checkedOutTo') or 'someone'}" + (f", due back {due}" if due else "")
+
+
+def _contents_text(row: dict) -> str:
+    """", 4 items: Tent, Stove, Lamp and 1 more" for a bin or location."""
+    names, count = row.get("contents") or [], row.get("count", 0)
+    more = f" and {count - len(names)} more" if count > len(names) else ""
+    return f"{count} item{'' if count == 1 else 's'}" + (f": {', '.join(names)}{more}" if names else "")
 
 
 def _capped(rows: list, limit: int) -> list:
@@ -420,45 +500,68 @@ def _capped(rows: list, limit: int) -> list:
 # --------------------------------------------------------------------------- #
 @_tool
 def where_is(query: Query) -> str:
-    """Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location.
+    """Answer "where is my drill?" with the best 5 matches, one short line each, with bin and location, and who has it if it is lent out.
     Use for a quick or spoken answer. For ids or a longer list, use search_inventory. For the details of one item, use get_item.
-    query: words from the name, label, brand or notes, e.g. "cordless drill".
+    query: words from the name, label, brand or notes, e.g. "cordless drill". A question such as "where are my batteries" also works.
     """
+    if not query.strip(" ?!.,"):
+        return "What do you want to find? Give a name."
     results = _get("/search", {"q": query}).get("results", [])
     if not results:
-        return (f"I could not find '{query}' in the inventory. Try a shorter or "
-                f"different word.")
+        return (f"I could not find '{query}' in the inventory.{_near(query)} Try a "
+                f"shorter or different word.")
     lines = []
-    for r in results[:5]:
+    for r, alike in zip(results[:5], _alike(results)):
         if r["type"] == "item":
-            lines.append(f"{r['name']} — {r['where'] or 'unassigned'}")
+            place = r["where"] or "unassigned"
+            if loan := _loan_text(r):
+                place = f"lent out {loan}. Its usual place: {place}"
+            quantity = r.get("quantity")
+            facts = (["none left"] if quantity == 0 else
+                     [f"quantity {quantity}"] if alike or quantity != 1 else [])
+            facts += _marks(r) if alike else []
+            lines.append(f"{r['name']} — {place}" + (f" ({', '.join(facts)})" if facts else ""))
         elif r["type"] == "bin":
             loc = f" in {r['where']}" if r.get("where") else ""
-            lines.append(f"{r['name']} (bin{loc}, {r.get('count', 0)} items)")
+            lines.append(f"{r['name']} (bin{loc}, {_contents_text(r)})")
         else:
-            lines.append(f"{r['name']} (location, {r.get('count', 0)} items)")
+            lines.append(f"{r['name']} (location, {_contents_text(r)})")
     if len(results) > 5:
         lines.append(f"(+{len(results) - 5} more matches; use search_inventory "
                      f"to see them)")
+    if any(r["type"] != "item" and r.get("count", 0) > len(r.get("contents") or [])
+           for r in results[:5]):
+        lines.append("(For all the items in a place, use get_location_contents or get_bin_contents)")
     return "\n".join(lines)
 
 
 @_tool
-def search_inventory(query: Query, types: str = "", limit: int = 25) -> list[dict]:
+def search_inventory(query: Query, types: str = "", limit: int = 25) -> list[dict] | str:
     """Search items, bins and locations. Returns rows with ids that the other tools accept.
     Finds items that contain every word, in any order, in the name, labels, description, brand, model or notes. Bins and locations: name and description only.
     query: e.g. "aa batteries". types: optional comma list, e.g. "item" or "bin,location". limit: most rows for each type (default 25, max 100).
-    Each row: type (item|bin|location), id, name, where. Items add quantity, labels, description. Bins and locations add count.
+    Each row: type (item|bin|location), id, name, where. An item that is lent out has lentOut (to whom, until when): it is not in its place. Items add quantity, labels, description. Bins and locations add count and contents (the first names). Empty fields are left out.
     """
     params: dict = {"q": query, "limit": limit}
     if types.strip():
         params["types"] = types.replace(" ", "").lower()
-    return _get("/search", params).get("results", [])
+    rows = _get("/search", params).get("results", [])
+    if not rows:
+        if not query.strip():
+            return "There is nothing to list."
+        return (f"Nothing matches '{query}'.{_near(query, params.get('types', ''))} Try a "
+                f"shorter or different word.")
+    return [_row({**r, "lentOut": _loan_text(r), "description": (r.get("description") or "")[:140],
+                  # Says why a row is here when its name does not.
+                  "matchedOn": None if r.get("matchedOn") == "name" else r.get("matchedOn")},
+                 "type", "id", "name", "lentOut", "where", "quantity", "count", "contents", "labels",
+                 "description", "matchedOn")
+            for r in rows]
 
 
 @_tool
 def get_item(name_or_id: ItemRef) -> dict:
-    """Show the details of ONE item: quantity, each place it is stocked, labels, notes, checkout state, warranty.
+    """Show the details of ONE item: who has it if it is lent out, quantity, each place it is stocked, labels, notes, warranty.
     Use when you know which item the user means. To look for items, use where_is or search_inventory.
     name_or_id: the item's name or id, e.g. "Cordless drill".
     Ambiguous name: returns {needsClarification, candidates}. Ask the user, then call again with the id.
@@ -468,7 +571,9 @@ def get_item(name_or_id: ItemRef) -> dict:
         return _clarify_dict(name_or_id, candidates)
     if not item:
         return {"error": _no_match(name_or_id)}
+    loan = _loan_text(item)
     return {
+        **({"lentOut": loan} if loan else {}),
         "id": item["id"],
         "name": item["name"],
         "description": item.get("description"),
@@ -541,7 +646,7 @@ def get_location_contents(name: PlaceName, limit: int = 0) -> dict:
 @_tool
 def add_item_placement(name_or_id: ItemRef, to_bin: str = "", to_location: str = "",
                        quantity: float = 1) -> str:
-    """Stock MORE of an item in another bin or location. Stock in other places stays, and the total goes up.
+    """Stock MORE of an item in another bin or location. Stock in other places stays, and the total goes up. For more in its usual place, use record_purchase.
     Example: add 12 AA batteries to the garage bin when a drawer already has 8. To move an item (same total), use move_item.
     name_or_id: the item's name or id. to_bin or to_location: name or id of the place (give one; to_bin wins). quantity: how many to add there, default 1.
     Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
@@ -569,32 +674,157 @@ def add_item_placement(name_or_id: ItemRef, to_bin: str = "", to_location: str =
     else:
         return "Nothing was changed. Pass to_bin or to_location."
     res = _post(f"/items/{item['id']}/holdings", payload)
-    return (f"Stocked {quantity} {item['name']} in {to_bin or to_location} "
+    return (f"Stocked {quantity:g} {item['name']} in {to_bin or to_location} "
             f"(total now {res.get('quantity')}).")
 
 
 @_tool
-def list_checkouts(limit: int = 0) -> list[dict]:
+def record_purchase(name: ItemName, quantity: float, place: str = "") -> str:
+    """Record that the user bought MORE of an item: adds the quantity to the place where the item is kept.
+    Use for "I bought 3 olive oil". For an item that is not in the inventory, use create_item. For stock in a new place, use add_item_placement.
+    name: the item's name or id. quantity: how many they bought, e.g. 3. place: only if the item is kept in several places: which one, as the reply lists it.
+    Ambiguous name, or several places and no place: changes nothing and returns the choices. Ask the user, then call again.
+    """
+    item, candidates = _resolve(name)
+    if candidates:
+        return _clarify(name, candidates)
+    if not item:
+        return f"{_no_match(name)} If it is a new item, use create_item."
+    if quantity <= 0:
+        return "Nothing was changed. quantity must be more than 0."
+    holdings = item.get("holdings") or []
+    if place.strip() and len(holdings) < 2:
+        kept = [p for h in holdings for p in (h.get("bin"), h.get("location")) if p]
+        if not any(place.strip().casefold() in (p["name"].casefold(), p["id"], h["id"])
+                   for h in holdings for p in kept):
+            return (f"Nothing was changed. {item['name']} is not kept in '{place}'. To stock "
+                    f"it there, use add_item_placement. For its usual place, leave place empty.")
+    body = {"quantity": quantity}
+    try:
+        try:
+            done = _post(f"/items/{item['id']}/purchase", body)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 409:
+                raise
+            places = exc.response.json().get("places") or []
+            wanted = place.strip().casefold()
+            hits = [p for p in places if wanted and
+                    (p["holdingId"] == place.strip() or p["where"].casefold() == wanted)]
+            # "Kitchen" for "Kitchen shelf · House", if only one place fits.
+            hits = hits or [p for p in places if wanted and wanted in p["where"].casefold()]
+            if len(hits) != 1:
+                listed = "; ".join(f"{p['where']} (id {p['holdingId']}, has {p['quantity']})"
+                                   for p in places)
+                return (f"Nothing was changed. {item['name']} is kept in several places: "
+                        f"{listed}. Ask the user which one, then call again with place.")
+            done = _post(f"/items/{item['id']}/purchase",
+                         {**body, "holdingId": hits[0]["holdingId"]})
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 422:
+            return ("Nothing was changed. The quantity can have at most 3 decimal places, "
+                    "and the total must not be too large.")
+        raise
+    where = "" if done["where"] == "Unassigned" else f" in {done['where']}"
+    return f"Added {done['bought']} {done['name']}{where} (total now {done['quantity']})."
+
+
+def _resolve_place(ref: str):
+    """``(payload, name, problem)`` for a place that can be a bin or a location."""
+    found, unsure = [], []
+    for kind, key in (("bin", "binId"), ("location", "locationId")):
+        match, candidates = _resolve(ref, kind)
+        if match:
+            found.append((kind, key, match))
+        unsure += [{**c, "name": f"{kind} {c.get('name')}"} for c in candidates]
+    exact = [f for f in found if ref.strip().casefold() in
+             (f[2]["id"].casefold(), f[2]["name"].strip().casefold())]
+    # An exact name wins over a likely one of the other kind; anything else is a guess.
+    if len(exact) == 1 or (len(found) == 1 and not unsure):
+        _kind, key, match = (exact or found)[0]
+        return {key: match["id"]}, match["name"], None
+    if not found and not unsure:
+        return None, None, {"error": f"Nothing was created. No bin or location matches "
+                                     f"'{ref}'.{_near(ref, 'bin,location')} Ask the user for "
+                                     f"the place, or leave place empty."}
+    unsure += [{"id": m["id"], "name": f"{kind} {m['name']}"} for kind, _key, m in found]
+    return None, None, _clarify_dict(ref, unsure, "place")
+
+
+@_tool
+def create_item(name: str, quantity: float = 1, place: str = "", labels: str = "",
+                price: float = 0, allow_duplicate: bool = False) -> dict:
+    """Add a NEW item to the inventory. For more of an item that exists, use record_purchase.
+    name: e.g. "Bike pump". place: optional name or id of the bin or location, e.g. "Garage". labels: optional comma list of labels that exist. price: optional, for one.
+    If an item with this name exists, creates nothing and returns {needsConfirmation, existing}. Ask the user: more of the same item (record_purchase), or a separate one (call again with allow_duplicate=true).
+    Unknown or ambiguous place or label: creates nothing and says so. Do not invent details that the user did not give.
+    """
+    name = name.strip()
+    if not name:
+        return {"error": "Nothing was created. Pass a name."}
+    if not allow_duplicate:
+        rows = _get("/search", {"q": name, "types": "item", "limit": 100}).get("results", [])
+        existing = [_row(r, "id", "name", "where", "quantity") for r in rows
+                    if r["name"].strip().casefold() == name.casefold()]
+        if existing:
+            return {"needsConfirmation": True, "existing": existing[:5],
+                    "note": "Nothing was created, because an item with this name exists. Ask "
+                            "the user. For more of it, call record_purchase. For a separate "
+                            "item, call again with allow_duplicate=true."}
+    payload: dict = {"name": name, "quantity": quantity}
+    where = ""
+    if place.strip():
+        ids, where, problem = _resolve_place(place)
+        if problem:
+            return problem
+        payload |= ids
+    wanted = [x.strip() for x in labels.split(",") if x.strip()]
+    if wanted:
+        known = {lbl["name"].strip().casefold(): lbl["id"] for lbl in _get("/labels")}
+        unknown = [x for x in wanted if x.casefold() not in known]
+        if unknown:
+            return {"error": f"Nothing was created. There is no label "
+                             f"{' or '.join(repr(x) for x in unknown)}. Leave it out, or ask "
+                             f"the user to make it in HomeHoard.",
+                    "labels": sorted(known)[:30]}
+        payload["labelIds"] = [known[x.casefold()] for x in wanted]
+    if price:
+        payload["purchasePrice"] = price
+    try:
+        made = _post("/items", payload)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 422:
+            return {"error": "Nothing was created. quantity and price must be 0 or more. "
+                             "quantity can have at most 3 decimal places."}
+        raise
+    return {"ok": True, "created": made["name"], "id": made["id"],
+            "quantity": made["quantity"], "place": where or "no place yet"}
+
+
+@_tool
+def list_checkouts(limit: int = 0) -> list[dict] | str:
     """List every item that is checked out: who has it, since when, when it is due and whether it is overdue.
     Use for "who has the ladder?" or "what is lent out?". limit: most rows, oldest checkout first (0 = all).
     Each row: id, name, to, since, due, overdue, dueSoon.
     """
     data = _get("/checkouts", {"limit": limit} if limit and limit > 0 else None)
     return [
-        {"id": i.get("id"), "name": i["name"], "to": i.get("checkedOutTo"),
-         "since": i.get("checkedOutAt"), "due": i.get("checkoutDue"),
-         "overdue": i.get("overdue"), "dueSoon": i.get("dueSoon")}
+        _row({**i, "to": i.get("checkedOutTo"), "since": i.get("checkedOutAt"),
+              "due": _day(i.get("checkoutDue"))},
+             "id", "name", "to", "since", "due", "overdue", "dueSoon")
         for i in data.get("items", [])
-    ]
+    ] or "No items are checked out."
 
 
 @_tool
-def whats_running_low(limit: int = 0) -> list[dict]:
+def whats_running_low(limit: int = 0) -> list[dict] | str:
     """List the items at or below their minimum quantity, lowest first: a shopping list.
     Only items with a minimum quantity can be on this list. limit: most rows (0 = all).
-    Each row: id, name, onHand, threshold, target, suggestedQuantity (how many to buy).
+    Each row: id, name, where, onHand, threshold, target, suggestedQuantity (how many to buy). When the user bought it, use record_purchase.
     """
-    return _capped(_get("/restock").get("items", []), limit)
+    return [_row(r, "id", "name", "where", "onHand", "threshold", "target",
+                 "suggestedQuantity", "expiresOn", "snoozedUntil")
+            for r in _capped(_get("/restock").get("items", []), limit)
+            ] or "Nothing is running low. Only items with a minimum quantity can be on this list."
 
 
 # Two-step merge (HH-04). A merge deletes a row, and anything the model reads
@@ -702,7 +932,12 @@ def merge_duplicate_items(keep_name_or_id: str, source_name_or_id: str,
         if confirm is True:
             note = ("confirm=true needs the confirmToken from a preview of the same "
                     "two items. A token works once and expires after 5 minutes. " + note)
-        return _merge_preview(keep, source, caller, note)
+        preview = _merge_preview(keep, source, caller, note)
+        if confirm is True:
+            preview = {"error": "Nothing was merged. The confirmToken is missing, not valid or "
+                                "expired. Show this new preview to the user.",
+                       "tokenInvalid": True, **preview}
+        return preview
     merged = _post(f"/items/{keep['id']}/merge", {"sourceId": source["id"]})
     return {
         "ok": True,
@@ -710,7 +945,7 @@ def merge_duplicate_items(keep_name_or_id: str, source_name_or_id: str,
         "merged": source["name"],
         "quantity": merged.get("quantity"),
         "undo": merged.get("undo"),
-        "note": "The duplicate was deleted. To reverse this, call undo_merge "
+        "note": "The duplicate was deleted, and it is not in the Trash. To reverse this, call undo_merge "
                 "with the undo object above.",
     }
 
@@ -726,8 +961,7 @@ def undo_merge(undo: dict) -> dict:
         restored = _post("/items/undo-merge", undo)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 409:
-            return {"error": "Nothing was undone. This merge is already undone, or the "
-                             "kept item was deleted or changed after the merge."}
+            return {"error": exc.response.json()["error"]}  # curated, says what to do
         raise
     return {"ok": True, "restored": restored.get("name"), "id": restored.get("id")}
 
@@ -735,22 +969,27 @@ def undo_merge(undo: dict) -> dict:
 @_tool
 def check_out_item(name: ItemName, person: str = "", due: str = "") -> str:
     """Check an item out: record that it is lent or taken away. Optional: who has it and when it is due back.
-    name: the item's name or id, e.g. "Ladder". person: who has it, e.g. "Sam". due: return date as YYYY-MM-DD, e.g. "2026-01-31".
+    name: the item's name or id, e.g. "Ladder". person: who has it, e.g. "Sam". due: return date as YYYY-MM-DD, or today, tomorrow, a weekday ("friday") or "in 5 days".
     If the item is already out, use set_checkout_details to change the person or date. Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
     """
-    if due and (problem := _bad_due(due)):
-        return problem
     item, candidates = _resolve(name)
     if candidates:
         return _clarify(name, candidates)
     if not item:
         return _no_match(name)
     if item.get("checkedOut"):
-        return f"{item['name']} is already checked out to {item.get('checkedOutTo') or 'someone'}."
-    _post(f"/items/{item['id']}/checkout", {"person": person, "due": due.strip() or None})
+        return (f"{item['name']} is already checked out {_loan_text(item)}. Nothing was changed. "
+                f"To change the person or due date, use set_checkout_details. When it is back, "
+                f"use check_in_item.")
+    try:
+        out = _post(f"/items/{item['id']}/checkout",
+                    {"person": person, "due": due.strip() or None})
+    except httpx.HTTPStatusError as exc:
+        if problem := _due_problem(exc):
+            return problem
+        raise
     who = f" to {person}" if person else ""
-    when = f", due {due.strip()}" if due.strip() else ""
-    return f"Checked out {item['name']}{who}{when}."
+    return f"Checked out {item['name']}{who}{_due_text(out)}."
 
 
 @_tool
@@ -774,13 +1013,13 @@ def update_item(
     name_or_id: str,
     name: str = "",
     description: str = "",
-    quantity: float = 0,
+    quantity: float | None = None,  # None = not passed; 0 is a value
     notes: str = "",
     manufacturer: str = "",
 ) -> str:
     """Change an item's text fields or quantity. Only the arguments you pass change, and each one REPLACES the old value.
-    name_or_id: which item (name or id). name: a NEW name, only to rename the item. description, notes, manufacturer: new text. quantity: the new total, e.g. 6.
-    quantity has no effect on an item stocked in several places (use add_item_placement), and you cannot set it to 0 here. To change where an item is, use move_item. You cannot create or delete items here.
+    name_or_id: which item (name or id). name: a NEW name, only to rename the item. description, notes, manufacturer: new text. quantity: the new total, e.g. 6. Leave it out if it does not change.
+    quantity 0 means that none are left; the item stays. Send 0 alone, with no other change. If an item is stocked in several places, you cannot set its quantity here. For a purchase, use record_purchase. To change where an item is, use move_item.
     Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
     """
     item, candidates = _resolve(name_or_id)
@@ -793,7 +1032,19 @@ def update_item(
         payload["name"] = name
     if description:
         payload["description"] = description
-    if quantity:
+    if quantity is not None:
+        if quantity < 0:
+            return "Nothing was changed. quantity must be 0 or more."
+        # Many clients fill an unused number with 0: with another change it is
+        # more likely that than "none left", and it would empty the stock.
+        if quantity == 0 and (payload or notes or manufacturer):
+            return ("Nothing was changed. To change the other fields, call again without "
+                    "quantity. If none are left, send quantity 0 in a call of its own.")
+        # REST ignores a total for several placements, so do not report it as changed.
+        if len(item.get("holdings") or []) > 1:
+            return (f"Nothing was changed. {item['name']} is stocked in several places, so "
+                    f"you cannot set one total. To add stock, use record_purchase. To "
+                    f"lower it, the user must edit the placements in the HomeHoard app.")
         payload["quantity"] = quantity
     if notes:
         payload["notes"] = notes
@@ -802,6 +1053,8 @@ def update_item(
     if not payload:
         return "Nothing was changed. Pass at least one field to change."
     _patch(f"/items/{item['id']}", payload)
+    if payload == {"quantity": 0}:
+        return f"{item['name']}: none left (quantity is now 0). The item stays in the inventory."
     return f"Changed {item['name']} ({', '.join(payload)})."
 
 
@@ -839,11 +1092,9 @@ def move_item(name_or_id: ItemRef, to_bin: str = "", to_location: str = "") -> s
 @_tool
 def set_checkout_details(name_or_id: ItemRef, person: str = "", due: str = "") -> str:
     """Change who has an item that is ALREADY checked out, or when it is due back.
-    To check an item out, use check_out_item. name_or_id: the item's name or id. person: who has it. due: return date as YYYY-MM-DD, e.g. "2026-01-31". Pass at least one.
+    To check an item out, use check_out_item. name_or_id: the item's name or id. person: who has it. due: return date as YYYY-MM-DD, or today, tomorrow, a weekday ("friday") or "in 5 days". Pass at least one.
     Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
     """
-    if due and (problem := _bad_due(due)):
-        return problem
     item, candidates = _resolve(name_or_id)
     if candidates:
         return _clarify(name_or_id, candidates)
@@ -854,20 +1105,28 @@ def set_checkout_details(name_or_id: ItemRef, person: str = "", due: str = "") -
     payload: dict = {}
     if person:
         payload["person"] = person
-    if due:
+    if due.strip():
         payload["due"] = due.strip()
     if not payload:
         return "Nothing was changed. Pass a person, a due date, or both."
-    _patch(f"/items/{item['id']}/checkout", payload)
+    try:
+        out = _patch(f"/items/{item['id']}/checkout", payload)
+    except httpx.HTTPStatusError as exc:
+        if problem := _due_problem(exc):
+            return problem
+        raise
     who = f" to {person}" if person else ""
-    when = f", due {due.strip()}" if due else ""
-    return f"Changed the checkout details for {item['name']}{who}{when}."
+    return f"Changed the checkout details for {item['name']}{who}{_due_text(out)}."
+
+
+_NO_PASSPHRASE = ("There is no vault passphrase. A household owner must first set one in "
+                  "HomeHoard: on the Items page, select Set vault passphrase.")
 
 
 @_tool
 def hide_item(name_or_id: ItemRef) -> str:
     """Put ONE item into the vault. Searches, lists and totals do not show it until the household passphrase unlocks the vault.
-    Use for "hide my passport". To hide everything again after unhide_items, use lock_items. name_or_id: the item's name or id.
+    Use for "hide my passport". Needs a vault passphrase, which an owner sets in the app. To hide everything again after unhide_items, use lock_items. name_or_id: the item's name or id.
     Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
     """
     item, candidates = _resolve(name_or_id)
@@ -875,7 +1134,12 @@ def hide_item(name_or_id: ItemRef) -> str:
         return _clarify(name_or_id, candidates)
     if not item:
         return _no_match(name_or_id)
-    _patch(f"/items/{item['id']}", {"hidden": True})
+    try:
+        _patch(f"/items/{item['id']}", {"hidden": True})
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            return f"Nothing was hidden. {_NO_PASSPHRASE} Then hide the item."
+        raise
     return (f"Hidden {item['name']}. It stays hidden until you unlock the vault "
             f"with the passphrase.")
 
@@ -887,16 +1151,15 @@ def unhide_items(phrase: str = "") -> str:
     The unlock applies to the API key of this call. Callers without a key share one unlock. The items stay in the vault, and lock_items hides them again.
     """
     if not phrase.strip():
-        return ("What is the passphrase? The items stay hidden until you give "
+        return ("What is the passphrase? The vault stays locked until you give "
                 "it.")
     try:
         state = _post("/vault/unlock", {"phrase": phrase})
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 403:
-            return "The passphrase is not correct. The items stay hidden."
+            return "The passphrase is not correct. The vault stays locked."
         if exc.response.status_code == 409:
-            return ("There is no vault passphrase. Set one in HomeHoard "
-                    "first.")
+            return f"The vault cannot be unlocked. {_NO_PASSPHRASE} Then unlock the vault."
         if exc.response.status_code == 429:
             return "Too many attempts. Try again later."
         raise
@@ -909,17 +1172,26 @@ def lock_items() -> str:
     """Lock the vault: all vault items are hidden again. The opposite of unhide_items. Needs no passphrase.
     Use when the user is done with the hidden items. To put one more item into the vault, use hide_item.
     """
-    state = _post("/vault/lock", {})
-    return f"Locked. {state.get('hiddenCount', 0)} item(s) hidden again."
+    _post("/vault/lock", {})
+    return "The vault is locked. Hidden items do not show."
 
 
 @_tool
-def list_hidden() -> list[dict]:
+def list_hidden() -> list[dict] | str:
     """List the items in the vault (id and name).
-    If the vault is locked, the list is empty. Call unhide_items with the user's passphrase first.
+    If the vault is locked, it lists nothing and says so. Call unhide_items with the user's passphrase first.
     """
     data = _get("/items", {"onlyHidden": "true", "pageSize": 200})
-    return [{"id": i["id"], "name": i["name"]} for i in data.get("items", [])]
+    rows = [{"id": i["id"], "name": i["name"]} for i in data.get("items", [])]
+    if rows:
+        return rows
+    state = _get("/vault/status")
+    if not state.get("configured"):
+        return f"There is nothing to list. {_NO_PASSPHRASE}"
+    if state.get("locked"):
+        return ("The vault is locked, so nothing is listed. Call unhide_items with the "
+                "user's passphrase first.")
+    return "The vault is unlocked. There are no items in it."
 
 
 @_tool
@@ -977,41 +1249,51 @@ def inventory_statistics() -> dict:
 @_tool
 def inventory_value() -> dict:
     """Show what the inventory is worth: total, insured and uninsured value, and value by location and by label.
+    This is the value of items owned now, NOT money spent. For "what did I spend?", read the purchasesByMonth field of this result, and tell the user what its purchasesNote field says.
     Use for insurance or "what is in the garage worth?". For counts, use inventory_statistics.
     """
     r = _get("/reports/inventory")
     s = r.get("summary", {})
+    bought = _get("/groups/statistics/purchase-price")
     return {"currency": r.get("currency"), "totalValue": s.get("totalValue"),
             "insuredValue": s.get("insuredValue"), "uninsuredValue": s.get("uninsuredValue"),
             "itemCount": s.get("totalItems"), "byLocation": r.get("byLocation", []),
-            "byLabel": r.get("byLabel", []), "warranty": s.get("warranty", {})}
+            "byLabel": r.get("byLabel", []), "warranty": s.get("warranty", {}),
+            "purchasesByMonth": {e["date"]: e["value"] for e in bought.get("entries", [])},
+            "purchasesNote": "Price times present quantity, by month of purchase date. This is "
+                             "not all money spent: it leaves out items that were deleted or "
+                             "used up, and items with no purchase date or price."}
 
 
 @_tool
-def warranties_expiring(limit: int = 0) -> list:
+def warranties_expiring(limit: int = 0) -> list[dict] | str:
     """List the items with a warranty that expires within the next 90 days, soonest first.
     limit: most rows (0 = all). Each row: id, name, expires (YYYY-MM-DD).
     """
-    return _capped(_get("/ha/summary").get("warrantiesExpiring", {}).get("items", []),
-                   limit)
+    rows = _get("/ha/summary").get("warrantiesExpiring", {}).get("items", [])
+    return [_row(r, "id", "name", "expires")
+            for r in _capped(rows, limit)] or "No warranty expires within the next 90 days."
 
 
 @_tool
-def items_expiring(limit: int = 0) -> list:
+def items_expiring(limit: int = 0) -> list[dict] | str:
     """List items that expired or will expire within 30 days (food, medicine, anything with an expiry date), soonest first.
-    limit: most rows (0 = no limit, but never more than 20). Each row: id, name, the expiry date and whether the item has expired.
+    limit: most rows (0 = no limit, but never more than 20). Each row: id, name, where, expires (YYYY-MM-DD), expired.
     """
-    return _capped(_get("/ha/summary").get("expiringSoon", {}).get("items", []),
-                   limit)
+    rows = _get("/ha/summary").get("expiringSoon", {}).get("items", [])
+    return [_row(r, "id", "name", "where", "expires", "expired")
+            for r in _capped(rows, limit)] or "No item is expired or expires within 30 days."
 
 
 @_tool
-def maintenance_due(limit: int = 0) -> list:
+def maintenance_due(limit: int = 0) -> list[dict] | str:
     """List the open maintenance jobs, overdue and planned, earliest first.
     limit: most rows (0 = all). Each row: id, name (the job), itemId, itemName, scheduled (YYYY-MM-DD), overdue.
     """
-    return _capped(_get("/ha/summary").get("maintenance", {}).get("entries", []),
-                   limit)
+    rows = _get("/ha/summary").get("maintenance", {}).get("entries", [])
+    return [_row(r, "id", "name", "itemId", "itemName", "scheduled", "overdue",
+                 "snoozedUntil")
+            for r in _capped(rows, limit)] or "There are no open maintenance jobs."
 
 
 @_tool

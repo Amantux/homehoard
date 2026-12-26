@@ -66,6 +66,41 @@ describe('the Household page', () => {
     await flushPromises()
   }
 
+  it('links to who has what, also for a member who is not an owner', async () => {
+    membersError = Object.assign(new Error('no'), { status: 403 })
+    await mountPage()
+    expect(wrapper.find('a[href="/checkouts"]').text()).toBe('Checked out')
+  })
+
+  it('resets the password of a member after a yes, and shows it until Done', async () => {
+    await mountPage()
+    api.post.mockResolvedValueOnce({ temporaryPassword: 'ABCD-EFGH' })
+    await btn(row('Sam'), 'Reset password').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest.body).toContain('signed out')
+    await answer(false)
+    expect(api.post).not.toHaveBeenCalled()
+    await btn(row('Sam'), 'Reset password').trigger('click')
+    await answer(true)
+    expect(api.post).toHaveBeenCalledWith('/groups/members/u2/reset-password', {})
+    expect(wrapper.text()).toContain('ABCD-EFGH')
+    expect(wrapper.text()).toContain('sam@example.com')
+    expect(document.activeElement).toBe(wrapper.get('.hh-temporary').element)
+    await btn(wrapper, 'Done').trigger('click')
+    expect(wrapper.text()).not.toContain('ABCD-EFGH')
+  })
+
+  it('offers no reset for yourself, another owner, a Home Assistant user or with auth off', async () => {
+    members = [ME, member({ id: 'u3', name: 'Olga', isOwner: true }), member({ id: 'u4', name: 'Hal', ha: true }),
+      member({ id: 'u5', name: 'Local', builtIn: true })]
+    await mountPage()
+    expect(btn(wrapper, 'Reset password')).toBeUndefined()
+    wrapper.unmount()
+    members = [ME, member()]
+    await mountPage({ authDisabled: true })
+    expect(btn(wrapper, 'Reset password')).toBeUndefined()
+  })
+
   it('lists members with their role and marks you', async () => {
     await mountPage()
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
@@ -185,6 +220,38 @@ describe('the Household page', () => {
     await btn(wrapper, 'Revoke').trigger('click')
     await answer(true)
     expect(api.del).toHaveBeenCalledWith('/groups/invitations/i9')
+  })
+
+  it('offers Delete, not Revoke, for a code that nobody can use, and says why', async () => {
+    const base = { expiresAt: '2999-01-01T00:00:00+00:00', createdAt: '2026-12-01T00:00:00+00:00' }
+    invitations = [{ ...base, id: 'used', uses: 0 }, { ...base, id: 'old', uses: 1, expiresAt: '2020-01-01T00:00:00+00:00' }]
+    await mountPage()
+    const cells = wrapper.findAll('.hh-invites tbody tr').map((r) => r.findAll('td').map((c) => c.text()))
+    expect(cells[0][1]).not.toContain('Used up')
+    expect(cells[0][2]).toBe('Used up')
+    expect(cells[1][1]).toContain('Expired')
+    expect(btn(wrapper, 'Revoke')).toBeUndefined()
+    await btn(wrapper, 'Delete').trigger('click')
+    await flushPromises()
+    expect(api.del).toHaveBeenCalledWith('/groups/invitations/used')
+  })
+
+  it('Delete also removes the code of that invitation from the page', async () => {
+    const made = { id: 'new', uses: 1, expiresAt: '2999-01-01T00:00:00+00:00', createdAt: '2026-12-01T00:00:00+00:00' }
+    const other = { ...made, id: 'other', uses: 0 }
+    invitations = [other]
+    api.post.mockResolvedValue({ ...made, token: 'SECRETCODE' })
+    await mountPage()
+    invitations = [other, { ...made, uses: 0 }] // somebody used it before the list came
+    await btn(wrapper, 'Create invitation').trigger('click')
+    await flushPromises()
+    const rowDelete = (n) => wrapper.findAll('.hh-invites tbody tr button')[n]
+    await rowDelete(0).trigger('click') // another one: the code stays
+    await flushPromises()
+    expect(wrapper.text()).toContain('SECRETCODE')
+    await rowDelete(1).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('SECRETCODE')
   })
 
   it('teaches what an invitation is when there are none', async () => {

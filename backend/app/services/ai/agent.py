@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import datetime
 
 from werkzeug.exceptions import HTTPException
 
@@ -138,7 +137,8 @@ TOOLS = [
     {
         "name": "check_out_item",
         "description": "Check an item out (mark it as not here). Optionally note "
-        "who has it and an ISO due date.",
+        "who has it and a due date: YYYY-MM-DD, today, tomorrow, a weekday "
+        "or \"in 5 days\".",
         "parameters": {"type": "object",
                        "properties": {"name_or_id": {"type": "string"},
                                       "person": {"type": "string"},
@@ -221,8 +221,11 @@ def _resolve_item_strict(gid, name_or_id):
     rows = vault.visible(
         db.session.query(Item)
         .filter(Item.group_id == gid, Item.name.ilike(f"%{key}%"))).all()
+    from ...api.lookup import item_where  # local: api imports services
+    from ...schemas.serializers import _fmt_asset, iso, num
     decision = resolve_policy.decide(
-        [{"id": r.id, "name": r.name,
+        [{"id": r.id, "name": r.name, "where": item_where(r), "quantity": num(r.quantity),
+          "assetId": _fmt_asset(r.asset_id) if r.asset_id else None, "createdAt": iso(r.created_at),
           "labels": [lb.name for lb in r.labels],
           "description": r.description or "", "notes": r.notes or ""}
          for r in rows],
@@ -254,7 +257,16 @@ def _item_brief(gid, it) -> dict:
                         "location": (h.location.name if h.location else None),
                         "bin": (h.bin.name if h.bin else None)} for h in it.holdings]
         or [{"quantity": num(it.quantity), "where": item_where(it)}],
+        **_loan(it),
     }
+
+
+def _loan(it) -> dict:
+    """Who has a lent item: its place is then not where it is."""
+    if not it.checked_out:
+        return {}
+    due = iso_utc(it.checkout_due)
+    return {"lentOut": True, "lentTo": it.checked_out_to or "", "dueBack": due[:10] if due else None}
 
 
 def execute_tool(gid: str, name: str, args: dict):
@@ -269,9 +281,13 @@ def execute_tool(gid: str, name: str, args: dict):
         return _search_items(gid, (args.get("query") or "").strip(), 15)
 
     if name == "hide_item":
+        from .. import vault  # local: the sibling branches shadow the module name
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
+        if not it.hidden and not vault.can_hide(vault.group_for(gid)):
+            return {"id": it.id, "name": it.name, "needsVaultPassphrase": True,
+                    "error": vault.NO_PASSPHRASE}
         it.hidden = True
         db.session.flush()  # stage only — the request owns the single commit
         return {"id": it.id, "hidden": it.name,
@@ -301,7 +317,7 @@ def execute_tool(gid: str, name: str, args: dict):
     if name == "lock_items":
         from .. import vault
         vault.lock(vault.group_for(gid))
-        return {"locked": True, "hiddenCount": vault.hidden_count(gid)}
+        return {"locked": True}  # no count: the vault is locked now
 
     if name == "list_hidden":
         from .. import vault
@@ -319,7 +335,8 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
-        return {"id": it.id, "name": it.name, "placements": _item_brief(gid, it)["placements"]}
+        return {"id": it.id, "name": it.name, **_loan(it),
+                "placements": _item_brief(gid, it)["placements"]}
 
     if name == "list_locations":
         rows = (db.session.query(Location).filter_by(group_id=gid)
@@ -365,6 +382,11 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
+        from ..report_dates import DUE_HELP, parse_due, today_local  # local: one due-date rule
+        try:
+            due = parse_due(args.get("due"), today_local(gid))
+        except ValueError:
+            return {"id": it.id, "error": DUE_HELP}
         # The REST routes' lock: a simultaneous checkout must see this one. It
         # expires what was loaded, so the check below reads the committed state.
         lock_item(it)
@@ -383,7 +405,7 @@ def execute_tool(gid: str, name: str, args: dict):
         it.checked_out = True
         it.checked_out_to = person
         it.checked_out_at = utcnow()
-        it.checkout_due = _parse_dt(args.get("due"))
+        it.checkout_due = due
         # A new lend is a new round, as in POST /items/<id>/checkout: an old
         # checkout snooze must never mask this one going overdue.
         it.checkout_snoozed_until = None
@@ -456,20 +478,11 @@ def execute_tool(gid: str, name: str, args: dict):
     return {"error": f"unknown tool {name}"}
 
 
-def _parse_dt(value):
-    """ISO-8601 (Z tolerated) → datetime, or None — same policy as api/checkout."""
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
 def actions_from_trace(trace: list[dict]) -> list[dict]:
     """The data-changing tool calls in a turn, for the UI to show what was done —
     plus each merge the model proposed, as a PENDING action carrying the ids the
-    panel's Merge button posts to REST (the model itself can't merge, HH-04)."""
+    panel's Merge button posts to REST (the model itself can't merge, HH-04), and each
+    hide that waits for the first vault passphrase, which only a person can set."""
     out = []
     for t in trace:
         res = t.get("result")
@@ -483,6 +496,10 @@ def actions_from_trace(trace: list[dict]) -> list[dict]:
                         "label": f"Merge “{res['source']['name']}” into “{res['keep']['name']}”",
                         "confirm": {"op": "merge_items", "keepId": res["keep"]["id"],
                                     "sourceId": res["source"]["id"]}})
+        elif t["tool"] == "hide_item" and res.get("needsVaultPassphrase"):
+            out.append({"tool": t["tool"], "pending": True, "result": res,
+                        "label": f"Hide “{res['name']}” in the vault",
+                        "confirm": {"op": "hide_item", "itemId": res["id"]}})
     return out
 
 

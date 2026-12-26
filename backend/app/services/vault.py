@@ -29,8 +29,9 @@ the in-app backup — not the box.
 import json
 import logging
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import groupby
+from types import SimpleNamespace
 
 from flask import g, has_request_context, request
 from passlib.hash import bcrypt
@@ -39,7 +40,8 @@ from ..auth import bcrypt_secret
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
 from ..models import (
-    AiSuggestion, ChatSession, Document, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
+    AiSuggestion, ChatSession, Document, Group, Item, QrTag, TrashEntry, VaultUnlock, hash_token,
+    utcnow,
 )
 from . import thumbnails
 
@@ -92,6 +94,18 @@ def _fingerprint():
 def configured(group) -> bool:
     """True when this household has a vault passphrase set."""
     return bool((group.vault_passphrase_hash or "").strip())
+
+
+# What every surface that hides an item answers when there is no passphrase.
+NO_PASSPHRASE = ("There is no vault passphrase, so HomeHoard did not hide the item. A "
+                 "household owner must first set one: on the Items page, select "
+                 "Set vault passphrase.")
+
+
+def can_hide(group) -> bool:
+    """May an item go into the vault? Only with a passphrase: without one nothing can
+    unlock the vault, so the item would vanish from every list with no way back."""
+    return group is not None and configured(group)
 
 
 def set_passphrase(group, phrase: str) -> None:
@@ -177,25 +191,29 @@ def lock_all_for_user(user_id) -> int:
     return n
 
 
-def is_unlocked(group=None) -> bool:
-    """Is THIS request's credential currently unlocked? Cached per request: it is
-    consulted by nearly every query and must not cost a round-trip each time."""
-    if has_request_context() and "_vault_unlocked" in g.__dict__:
-        return g.__dict__["_vault_unlocked"]
-    result = False
+def _open_unlock(group):
+    """This credential's live VaultUnlock, or None."""
     fp = _fingerprint()
     # Always household-scoped: an unlock made in one group never opens another,
     # even for the same credential. The request's group wins; the explicit arg
     # is the fallback outside a login_required request.
     if has_request_context():
         group = getattr(g, "current_group", None) or group
-    if fp and group is not None:
-        q = db.session.query(VaultUnlock).filter_by(
-            credential_fingerprint=fp, group_id=group.id)
-        row = q.first()
-        # An expired row reads as locked, and the next unlock or lock removes it. Removing
-        # it here would commit whatever the request had staged, halfway through.
-        result = row is not None and not (row.expires_at and row.expires_at < _now())
+    if not fp or group is None:
+        return None
+    row = db.session.query(VaultUnlock).filter_by(
+        credential_fingerprint=fp, group_id=group.id).first()
+    # An expired row reads as locked, and the next unlock or lock removes it. Removing
+    # it here would commit whatever the request had staged, halfway through.
+    return None if row is None or (row.expires_at and row.expires_at < _now()) else row
+
+
+def is_unlocked(group=None) -> bool:
+    """Is THIS request's credential currently unlocked? Cached per request: it is
+    consulted by nearly every query and must not cost a round-trip each time."""
+    if has_request_context() and "_vault_unlocked" in g.__dict__:
+        return g.__dict__["_vault_unlocked"]
+    result = _open_unlock(group) is not None
     if has_request_context():
         g.__dict__["_vault_unlocked"] = result
     return result
@@ -212,6 +230,12 @@ def visible(query, *, include_hidden=None):
     if include_hidden is not False and is_unlocked():
         return query
     return query.filter(Item.hidden.is_(False))
+
+
+def visible_trash(query):
+    """`visible` for the Trash. An entry of a hidden item is as absent as the item was:
+    from the list, the count, and a restore or delete by its id."""
+    return query if is_unlocked() else query.filter(TrashEntry.hidden.is_(False))
 
 
 def readable(item) -> bool:
@@ -309,8 +333,9 @@ def about_hidden(suggestion, hidden) -> bool:
 # back as the placeholder would confirm the guess, whether the ring was hidden by then or
 # is added next week, so what a locked session wrote comes back as written.
 #
-# A turn with no stamp is from before them. It can't say what it ran with, so while
-# anything is hidden it is withheld whole.
+# A turn with no stamp is from before them. It can't say what it ran with, so while the
+# vault is locked it is withheld whole, with something in the vault or not: the difference
+# would tell. (With no passphrase there is no vault to lock, and only hidden items do it.)
 
 # What a locked session reads in place of a line about a hidden item.
 WITHHELD = "[Hidden while the vault is locked]"
@@ -350,10 +375,22 @@ def served_trace(trace) -> list:
 
 def hidden_terms(gid) -> dict:
     """Every hidden item, as {id: (its name case-folded, when it was made)}. A blank name
-    is allowed, and matches nothing."""
+    is allowed, and matches nothing. Those in the Trash too: what a chat said about one
+    must not become readable when it goes there, as it can come back."""
     rows = (db.session.query(Item.id, Item.name, Item.created_at)
             .filter(Item.group_id == gid, Item.hidden.is_(True)).all())
+    rows += [(i.id, i.name, i.created_at) for i in _trashed_hidden(_hidden_trash(gid))]
     return {i: (name.strip().casefold(), made) for i, name, made in rows}
+
+
+def _hidden_trash(gid) -> list:
+    return db.session.query(TrashEntry).filter_by(group_id=gid, hidden=True).all()
+
+
+def _trashed_hidden(entries) -> list:
+    """The hidden items in the Trash, as far as the chat history needs to know them."""
+    return [SimpleNamespace(id=e.target_id, name=e.name, created_at=datetime.fromisoformat(
+                json.loads(e.payload)["item"]["created_at"])) for e in entries]
 
 
 def locked_terms(gid):
@@ -428,7 +465,20 @@ def withheld_lines(session, items) -> set:
     if items is None:
         return set()
     turns, _ = _vault_turns(session.messages, items, _any_item, _WITHHELD_MARKS)
-    return {m.id for lines in turns for m in lines}
+    return {m.id for lines in turns for m in lines} | _unstamped(session, session.messages)
+
+
+def _unstamped(session, messages) -> set:
+    """Ids of the lines of turns with no stamp, when the household has a passphrase."""
+    if not configured(group_for(session.group_id)):
+        return set()
+    out = set()
+    for _, group in groupby(messages, key=lambda m: m.position // 2):
+        lines = list(group)
+        if not any(t.get("tool") in _STAMPS for m in lines if m.tool_trace
+                   for t in json.loads(m.tool_trace)):
+            out |= {m.id for m in lines}
+    return out
 
 
 def _first_turn(session) -> list:
@@ -447,7 +497,7 @@ def chat_title(session, items) -> str:
     if items is None:
         return session.title
     first = _first_turn(session)
-    if (_titled_after(first, session.title)
+    if (_titled_after(first, session.title) and not _unstamped(session, first)
             and not _vault_turns(first, items, _any_item, _WITHHELD_MARKS)[0]):
         return session.title
     return WITHHELD
@@ -514,7 +564,10 @@ def destroy_hidden(group, expected=None):
     if expected is not None and len(hidden) != expected:
         db.session.rollback()
         return None
-    seal_chat(group.id, hidden)          # before the rows that key it are gone
+    # Read after the rows above are locked: one that moved to the Trash just before is here.
+    in_trash = _hidden_trash(group.id)
+    # Before the rows that key it are gone.
+    seal_chat(group.id, [*hidden, *_trashed_hidden(in_trash)])
     # A file outlives its attachment row, and a maintenance video hangs off its entry.
     docs = [a.document for i in hidden
             for a in (*i.attachments, *(a for e in i.maintenance_entries for a in e.attachments))
@@ -523,7 +576,9 @@ def destroy_hidden(group, expected=None):
     # can read it any more.
     docs += (db.session.query(Document)
              .filter(Document.group_id == group.id, ~Document.attachment.has()).all())
-    paths = [d.path for d in docs]
+    from . import trash  # local: it imports this module
+    # The Trash's are not in the count: a locked owner can't be told of them.
+    paths = [d.path for d in docs] + trash.destroy(in_trash)[1]
     ids = {i.id for i in hidden}
     # A categorize suggestion goes with its item (the FK cascades); a cluster holds its
     # members in JSON.
@@ -555,17 +610,30 @@ def destroy_hidden(group, expected=None):
 
 
 def hidden_count(gid) -> int:
-    """How many items are hidden — safe to report while locked (a count, not
-    the contents), so the UI can show that a vault exists at all."""
+    """How many items are hidden. NOT for an answer to a locked session: see `shown_count`."""
     return (db.session.query(Item)
             .filter(Item.group_id == gid, Item.hidden.is_(True)).count())
 
 
+def shown_count(group):
+    """The number of hidden items as this session may know it. While a vault with a
+    passphrase is locked that is None, with something hidden or not: a number, a 0 too,
+    says whether there is anything to find. With no passphrase (items hidden before one
+    was necessary) the count is the only sign that there is something to get back."""
+    if configured(group) and not is_unlocked(group):
+        return None
+    return hidden_count(group.id)
+
+
 def status(group) -> dict:
+    from ..timeutil import iso_utc
+    row = _open_unlock(group)
     return {
         "configured": configured(group),
-        "locked": not is_unlocked(group),
-        "hiddenCount": hidden_count(group.id),
+        "locked": row is None,
+        "hiddenCount": shown_count(group),
+        # When this session's unlock ends by itself; None while locked.
+        "unlockedUntil": iso_utc(row.expires_at) if row and row.expires_at else None,
     }
 
 

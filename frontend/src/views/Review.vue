@@ -59,7 +59,7 @@ onMounted(load)
       <h2>Item labels ({{ categorize.length }})</h2>
       <div v-for="s in categorize" :key="s.id" class="review-row">
         <div class="rr-main">
-          <strong>{{ s.item?.name || '—' }}</strong>
+          <strong>{{ s.item?.name || '—' }}</strong> <span v-if="s.item?.hidden" class="badge">🔒 Hidden</span>
           <span style="opacity:.6"> → </span><span class="pill">{{ s.label }}</span>
           <span class="muted rr-meta"> · {{ pct(s.confidence) }}%<span v-if="s.rationale"> · {{ s.rationale }}</span></span>
         </div>
@@ -80,7 +80,7 @@ onMounted(load)
             <button class="ghost sm" :disabled="isActing(s.id)" @click="reject(s, clusters)">Reject</button>
           </div>
         </div>
-        <div class="muted rr-members">{{ (s.members || []).map(m => m.name).join(', ') }}</div>
+        <div class="muted rr-members"><template v-for="(m, n) in s.members || []" :key="m.id">{{ n ? ', ' : '' }}{{ m.name }}{{ m.hidden ? ' ' : '' }}<span v-if="m.hidden" class="badge">🔒 Hidden</span></template></div>
       </div>
     </div>
   </template>

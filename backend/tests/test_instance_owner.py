@@ -114,8 +114,9 @@ def test_a_strangers_hidden_item_does_not_turn_off_the_operators_backup(auth_cli
     copied = _no_copying(monkeypatch)
     stranger = _register(app, "s@s.com")
     item = stranger.post("/api/v1/items", json={"name": "Stranger's Secret"}).get_json()
+    assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine only"}).status_code == 200
     assert stranger.patch(f"/api/v1/items/{item['id']}", json={"hidden": True}).status_code == 200
-    assert stranger.get("/api/v1/vault/status").get_json()["hiddenCount"] == 1
+    assert stranger.get(f"/api/v1/items/{item['id']}").status_code == 404
 
     r = auth_client.get("/api/v1/backup")
 
@@ -219,7 +220,7 @@ def test_the_other_owner_routes_stay_in_the_callers_household(auth_client, app):
     assert users["j@j.com"] == users["s@s.com"] != users["t@t.com"]
 
     assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine only"}).status_code == 200
-    assert stranger.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 0}).get_json()["destroyed"] == 0
+    assert stranger.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": None}).status_code == 200
     with app.app_context():
         assert db.session.get(Item, item["id"]) is not None, "a reset destroyed another household's"
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "theirs too"}).status_code == 200

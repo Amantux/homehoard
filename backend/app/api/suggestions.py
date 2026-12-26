@@ -18,7 +18,7 @@ bp = Blueprint("suggestions", __name__)
 
 
 def _out(s, names=None) -> dict:
-    """Serialize a suggestion. ``names`` is an id→name map used to resolve cluster
+    """Serialize a suggestion. ``names`` is an id→member map used to resolve cluster
     members without a per-row query (see list_suggestions)."""
     d = {
         "id": s.id, "kind": s.kind, "status": s.status, "label": s.label,
@@ -26,20 +26,21 @@ def _out(s, names=None) -> dict:
         "createdAt": iso_utc(s.created_at),
     }
     if s.kind == "categorize":
-        d["item"] = {"id": s.item.id, "name": s.item.name} if s.item else None
+        d["item"] = {"id": s.item.id, "name": s.item.name,
+                     "hidden": bool(s.item.hidden)} if s.item else None
     else:
         ids = (json.loads(s.payload) if s.payload else {}).get("itemIds", [])
         names = names if names is not None else _member_names(ids, s.group_id)
-        d["members"] = [{"id": i, "name": names[i]} for i in ids if i in names]
+        d["members"] = [names[i] for i in ids if i in names]
     return d
 
 
 def _member_names(ids, gid) -> dict:
     if not ids:
         return {}
-    rows = (db.session.query(Item.id, Item.name)
+    rows = (db.session.query(Item.id, Item.name, Item.hidden)
             .filter(Item.group_id == gid, Item.id.in_(ids)).all())
-    return {r[0]: r[1] for r in rows}
+    return {id_: {"id": id_, "name": name, "hidden": bool(hidden)} for id_, name, hidden in rows}
 
 
 def _get(sugg_id) -> AiSuggestion:

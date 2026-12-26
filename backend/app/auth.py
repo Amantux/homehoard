@@ -607,6 +607,28 @@ def enforce_read_only():
     return _read_only_blocked()
 
 
+# What a session with a temporary password may reach: see who it is, choose a new
+# password, leave, or sign in as someone else.
+_BEFORE_PASSWORD_CHANGE = frozenset({
+    "users.get_self", "users.change_password", "users.logout", "users.login"})
+
+
+def enforce_password_change():
+    """App-level before_request, like enforce_read_only, so a new route can't forget it.
+    Somebody else has seen a temporary password, so a session that began with one gets
+    nothing until it is replaced. Sessions only: an API key is a credential of its own,
+    and an automation must not stop because a person forgot a password."""
+    if not request.path.startswith("/api/v1/") or request.endpoint in _BEFORE_PASSWORD_CHANGE \
+            or not request.headers.get("Authorization", "").strip():
+        return None
+    user = load_current_user()
+    if user is None or not user.must_change_password or not g.get("jwt_payload"):
+        return None
+    return jsonify({"error": "Choose a new password before you continue.",
+                    "code": "password_change_required",
+                    "requestId": request_id_var.get()}), 403
+
+
 def login_required(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):

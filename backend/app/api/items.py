@@ -8,17 +8,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
-from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
+from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
                       Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
-from ..auth import login_required, current_group
+from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
-from ._validation import json_body, snooze_until
+from ._validation import abort_fields, json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
-from ..services.holdings import ensure_holding, resync_item, primary_holding
-from .lookup import location_path_str
-from ..services import money, thumbnails
+from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
+from .lookup import item_where, item_word_match, location_path_str
+from .trash import trashed
+from ..services import money, resolve, trash
 from ..services import vault
+from ..timeutil import as_utc
 
 bp = Blueprint("items", __name__)
 
@@ -143,16 +145,24 @@ def _validate_quantity(data: dict) -> None:
     produced negative inventory valuations in money.total and a non-numeric
     value 500'd in resync_item's sum() (and errored the Float column on
     Postgres). Called on every item write path."""
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
+    # Junk in these two means "not tracked" (positive_or_none), but a real number that is
+    # too large would then vanish without a word.
+    for key, label in (("minQuantity", "Restock at"), ("targetQuantity", "Restock to")):
+        if quantity_too_large(data.get(key)):
+            text = f"“{label}” is too large. Enter 999,999,999 or less."
+            abort_fields({key: text}, text)
     if "quantity" not in data or data["quantity"] is None:
         return
-    from ..utils_validation import to_quantity
     # to_quantity refuses NaN/Infinity (they slip past `< 0` and then 500 or
     # serialize as the invalid-JSON token Infinity), more than 3 decimal places
     # and > 999999999.999 — the Numeric(12, 3) column would otherwise round.
     q = to_quantity(data["quantity"])
+    if quantity_too_large(data["quantity"]):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if q is None or q < 0:
-        abort(422, description="quantity must be a non-negative number with at "
-                               "most 3 decimal places")
+        abort_fields({"quantity": "Enter 0 or more, with at most 3 decimal places."},
+                     "quantity must be a non-negative number with at most 3 decimal places")
     data["quantity"] = q
 
 
@@ -182,7 +192,16 @@ def _cascade_child_locations(parent, seen):
             _cascade_child_locations(child, seen)
 
 
+def _refuse_hide_without_passphrase(data: dict, gid) -> None:
+    """409 before anything is written, with what to do about it (see vault.can_hide)."""
+    if data.get("hidden") and not vault.can_hide(vault.group_for(gid)):
+        abort(409, description=vault.NO_PASSPHRASE)
+
+
 def _apply(item: Item, data: dict):
+    # Only the step INTO the vault: an item that is already hidden stays editable.
+    if not item.hidden:
+        _refuse_hide_without_passphrase(data, item.group_id)
     _validate_money(data)
     _validate_quantity(data)  # normalises in place; _sync sees the clean value
     # Remember where the item was, so a synced move can pull its children along.
@@ -307,15 +326,19 @@ def list_items():
     else:
         q = vault.visible(q)
 
-    search = args.get("q")
-    if search:
-        like = f"%{search}%"
-        q = q.filter(db.or_(Item.name.ilike(like), Item.description.ilike(like),
-                            Item.search_text.ilike(like), Item.barcode.ilike(like)))
-
     location_ids = args.getlist("locations")
     if location_ids:
-        q = q.filter(Item.location_id.in_(location_ids))
+        if args.get("includeSubLocations", "false").lower() == "true":
+            # As a location page shows them: what is anywhere in the place, also an
+            # item whose main place is somewhere else.
+            from .locations import sub_locations  # local: avoids an import cycle
+            inside = set()
+            for loc in db.session.query(Location).filter(
+                    Location.group_id == current_group().id, Location.id.in_(location_ids)):
+                inside |= {loc.id, *(row[0] for row in sub_locations(loc))}
+            q = q.filter(Item.holdings.any(ItemHolding.location_id.in_(inside)))
+        else:
+            q = q.filter(Item.location_id.in_(location_ids))
 
     bin_ids = args.getlist("bins")
     if bin_ids:
@@ -341,6 +364,15 @@ def list_items():
         if clause is not None:
             q = q.filter(clause)
 
+    # ?createdFrom=&createdTo= (both included): what one import added.
+    for name, keeps in (("createdFrom", Item.created_at.__ge__), ("createdTo", Item.created_at.__le__)):
+        if args.get(name):
+            try:
+                when = as_utc(datetime.fromisoformat(args[name].replace("Z", "+00:00")))
+            except ValueError:
+                abort_fields({name: "must be an ISO-8601 date-time"})
+            q = q.filter(keeps(when.replace(tzinfo=None)))
+
     # ?expiring=true: the dashboard's "expired or expiring" row lands here —
     # the same clause the digest and HA summary use, soonest first.
     expiring = args.get("expiring", "false").lower() == "true"
@@ -349,7 +381,29 @@ def list_items():
         from ..services.report_dates import today_local
         q = q.filter(expiring_clause(today_local(current_group())))
 
+    # The text search comes last: ?similar=true (the Items page) runs the same query
+    # again when the exact text finds nothing: with the palette's word matcher, then with
+    # the typo matcher that the palette and MCP use for "did you mean". All look only at
+    # rows this session can see, so a hidden item that matches exactly gives the same
+    # answer as no item at all.
+    search = (args.get("q") or "")
+    similar = False
+    if search:
+        like = f"%{search}%"
+        every = q
+        q = every.filter(db.or_(Item.name.ilike(like), Item.description.ilike(like),
+                                Item.search_text.ilike(like), Item.barcode.ilike(like)))
     total = q.count()
+    if (search.strip() and not total
+            and args.get("similar", "false").lower() == "true"):
+        q = every.filter(item_word_match(search))
+        total = q.count()
+        if not total:
+            names = [{"id": i, "name": name}
+                     for i, name in every.with_entities(Item.id, Item.name)]
+            q = every.filter(Item.id.in_([row["id"] for row in resolve.near(search, names)]))
+            total = q.count()
+        similar = total > 0
 
     order_col = {
         "name": Item.name,
@@ -391,6 +445,7 @@ def list_items():
             "page": page,
             "pageSize": per_page,
             "total": total,
+            "similar": similar,  # these are near matches: nothing matched the text itself
         }
     )
 
@@ -578,6 +633,13 @@ def undo_merge():
             rows.append(row)
         collected[key] = rows
 
+    # Reached only if the vault was reset after the merge. The restored item would be
+    # hidden with nothing to show it again, so the owner sets a passphrase first.
+    if src.get("hidden") and not vault.can_hide(vault.group_for(keep.group_id)):
+        abort(409, description="Nothing was restored. The merged item was hidden, and there "
+                               "is no vault passphrase now. A household owner must first set "
+                               "one: on the Items page, select Set vault passphrase. Then "
+                               "undo the merge again.")
     item = Item(name=src.get("name", ""), group_id=keep.group_id)
     _allocate_asset_id(item, keep.group_id)    # adds + flushes inside a savepoint
     # The snapshot is in the exact shape _apply accepts, so restore IS apply.
@@ -630,7 +692,7 @@ def restock_restocked(item_id):
     from floats on the client.
     """
     from ..services.restock import restock_state
-    from ..utils_validation import to_quantity
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 
     # One purchase at a time per item, each judged on what the last one left, so
     # simultaneous taps can't each write "the count I read + N" and lose all but
@@ -660,12 +722,25 @@ def restock_restocked(item_id):
     # to_quantity too, because restock_state hands it back as a JSON int/float.
     raw = json_body().get("quantity")
     bought = to_quantity(state["suggestedQuantity"] if raw is None else raw)
+    if quantity_too_large(raw):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if bought is None or bought <= 0:
         abort(422, description="quantity must be a positive number with at most "
                                "3 decimal places")
 
     ensure_holding(item)
-    holding = item.holdings[0]
+    previous = _add_purchase(item, item.holdings[0], bought)
+    db.session.commit()
+
+    return jsonify({**restock_state(item), "bought": num(bought),
+                    "previousOnHand": num(previous)})
+
+
+def _add_purchase(item, holding, bought):
+    """Add what was bought to one placement; returns what it held before. The caller
+    holds the item's lock and commits."""
+    from ..utils_validation import to_quantity
+
     previous = holding.quantity
     total = to_quantity(previous + bought)
     if total is None:
@@ -676,10 +751,45 @@ def restock_restocked(item_id):
     # Bought: the snooze ends with the purchase, in the same commit — a stale
     # snooze must never mask the NEXT low-stock round.
     item.snoozed_until = None
-    db.session.commit()
+    return previous
 
-    return jsonify({**restock_state(item), "bought": num(bought),
-                    "previousOnHand": num(previous)})
+
+@bp.post("/items/<item_id>/purchase")
+@login_required
+def purchase_item(item_id):
+    """Record "I bought N" for ANY item, on the restock list or not: N is added to the
+    place where the item is kept. Body: {"quantity": N, "holdingId"?: a placement}.
+
+    An item kept in several places needs holdingId. Without it this is a 409 that
+    changes nothing and lists the ``places``, so the caller can ask which one."""
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
+
+    lock_item(_get(item_id))
+    item = _get(item_id)  # as the last writer left it
+    data = json_body()
+    bought = to_quantity(data.get("quantity"))
+    if quantity_too_large(data.get("quantity")):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
+    if bought is None or bought <= 0:
+        abort(422, description="quantity must be a positive number with at most "
+                               "3 decimal places")
+    ensure_holding(item)
+    if data.get("holdingId"):
+        holding = next((h for h in item.holdings if h.id == data["holdingId"]), None)
+        if holding is None:
+            abort(404)
+    elif len(item.holdings) > 1:
+        places = [{"holdingId": h.id, "where": item_where(h), "quantity": num(h.quantity)}
+                  for h in sorted(item.holdings, key=lambda h: (-(h.quantity or 0), h.id))]
+        db.session.rollback()
+        return jsonify({"error": "This item is stocked in several places. Select one.",
+                        "places": places}), 409
+    else:
+        holding = item.holdings[0]
+    _add_purchase(item, holding, bought)
+    db.session.commit()
+    return jsonify({"id": item.id, "name": item.name, "bought": num(bought),
+                    "quantity": num(item.quantity), "where": item_where(holding)})
 
 
 @bp.get("/restock")
@@ -730,6 +840,9 @@ def create_item():
     _validate_money(data)
     _validate_quantity(data)
     gid = current_group().id
+    # Here as well as in _apply: on SQLite the asset-id savepoint below commits the new
+    # row when it is released, so a refusal after it would leave the item behind.
+    _refuse_hide_without_passphrase(data, gid)
     bin_id = _require_owned(Bin, data.get("binId"), gid)
     location_id = _require_owned(Location, data.get("locationId"), gid)
     if bin_id:
@@ -738,7 +851,7 @@ def create_item():
     item = Item(
         name=data.get("name", ""),
         description=data.get("description", ""),
-        quantity=data.get("quantity") or 1,
+        quantity=1 if data.get("quantity") in (None, "") else data["quantity"],  # 0 is real
         barcode=(data.get("barcode") or "")[:64],
         group_id=gid,
         location_id=location_id,
@@ -789,24 +902,8 @@ def patch_item(item_id):
 @bp.delete("/items/<item_id>")
 @login_required
 def delete_item(item_id):
-    item = _get(item_id)
-    if item.hidden:
-        # A cluster's label and rationale were written about all its members. With this
-        # one gone nothing would mark them as about a hidden item.
-        for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
-            if vault.about_hidden(s, {item.id}):
-                db.session.delete(s)
-    # The files go with the item, but only once the delete has held (as in
-    # vault.destroy_hidden); a Document outlives its attachment, so it goes too.
-    docs = thumbnails.documents_of(item)
-    paths = [d.path for d in docs]
-    with db.session.no_autoflush:
-        for d in docs:
-            db.session.delete(d)
-        db.session.delete(item)
-    db.session.commit()
-    thumbnails.unlink_files(paths)
-    return "", 204
+    """Moves it to the Trash for 30 days (services/trash.py). The trash id is in a header."""
+    return trashed(trash.trash_item(_get(item_id), current_user()))
 
 
 @bp.get("/items/<item_id>/path")
@@ -994,8 +1091,8 @@ def describe_item(item_id):
 
     item = _get(item_id)
     if not enrich.enabled():
-        return jsonify({"error": "Web search is off. To turn it on, set an Ollama "
-                                 "search key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
+        return jsonify({"error": "Web search is not set up. Open Tools → AI provider, "
+                                 "then enter an “Ollama web search key”."}), 409
     result = enrich.describe(_describe_fields(item))
     if not result:
         return jsonify({"error": "The web search found no description for this item."}), 422
@@ -1022,7 +1119,9 @@ def identify_item(code):
         return jsonify({"error": "This barcode is not valid."}), 400
     if not current_app.config.get("BARCODE_LOOKUP"):
         return jsonify({"status": "disabled",
-                        "error": "Barcode lookup is off. To turn it on, set HBOX_BARCODE_LOOKUP."}), 409
+                        "error": "Barcode lookup is off. To turn it on, open the "
+                                 "HomeHoard configuration in Home Assistant and turn on "
+                                 "“Online barcode lookup”."}), 409
     hit = identify_barcode(code)
     if not hit:
         return jsonify({"status": "not_found", "code": code})

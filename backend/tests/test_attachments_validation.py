@@ -141,3 +141,22 @@ def test_bin_download_of_a_linked_attachment_is_404_not_500(app, auth_client):
         db.session.commit()
         aid = att.id
     assert auth_client.get(f"/api/v1/bins/{b['id']}/attachments/{aid}").status_code == 404
+
+
+def test_a_photo_that_becomes_a_receipt_is_no_longer_the_main_photo(auth_client):
+    item = _item(auth_client)
+    url = f"/api/v1/items/{item['id']}/attachments"
+    first = _upload(auth_client, item, type="photo").get_json()["attachments"][0]
+    assert first["primary"] is True
+    second = next(a for a in _upload(auth_client, item, type="photo").get_json()["attachments"]
+                  if a["id"] != first["id"])
+
+    def main_photo(att_id, kind):
+        r = auth_client.put(f"{url}/{att_id}", json={"type": kind})
+        assert r.status_code == 200, r.get_json()
+        return [a["id"] for a in r.get_json()["attachments"] if a["primary"]]
+
+    assert main_photo(first["id"], "receipt") == [second["id"]]
+    assert main_photo(second["id"], "manual") == []
+    assert main_photo(second["id"], "photo") == [second["id"]]
+    assert main_photo(first["id"], "photo") == [second["id"]]   # and it keeps the place

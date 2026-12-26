@@ -7,7 +7,8 @@ household's *local* today — the day that rolls over at local midnight, never
 UTC's. The instant comes from the shared timeutil (``utcnow`` -> ``as_utc`` ->
 ``to_local``, in the configured zone); the stored value is never shifted.
 """
-from datetime import date, datetime, timedelta
+import re
+from datetime import date, datetime, time, timedelta
 
 from ..timeutil import as_utc, to_local, utcnow
 
@@ -22,6 +23,33 @@ def today_local(group, now=None) -> date:
     """
     instant = as_utc(now) if now is not None else as_utc(utcnow())
     return to_local(instant).date()
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_IN_DAYS = re.compile(r"in (\d{1,3}) days?")
+
+
+def parse_due(value, today) -> datetime | None:
+    """A due date as people say it, as the stored datetime: an ISO date or timestamp,
+    "today", "tomorrow", "in 5 days", or a weekday, which is the next one AFTER
+    ``today`` (on a Friday, "friday" is a week away). Empty is None. ValueError for
+    anything else, "next friday" included: people mean two different days by it."""
+    text = " ".join(str(value or "").split()).casefold()
+    if not text:
+        return None
+    if text in ("today", "tomorrow"):
+        days = int(text == "tomorrow")
+    elif text in _WEEKDAYS:
+        days = (_WEEKDAYS.index(text) - today.weekday() - 1) % 7 + 1
+    elif match := _IN_DAYS.fullmatch(text):
+        days = int(match.group(1))
+    else:
+        return datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
+    return datetime.combine(today + timedelta(days=days), time())
+
+
+DUE_HELP = ("Send the due date as YYYY-MM-DD, or as today, tomorrow, a weekday (friday) "
+            "or \"in 5 days\".")
 
 
 def is_expiring(date, window_days: int, today) -> bool:

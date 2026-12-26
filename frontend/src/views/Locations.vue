@@ -7,7 +7,7 @@ import EmptyState from '../components/EmptyState.vue'
 import LocationTreeNode from '../components/LocationTreeNode.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
-import { buildTree, indexById, pathString } from '../locationTree'
+import { buildTree, indexById, locationOptions, pathString } from '../locationTree'
 import BaseModal from '../components/BaseModal.vue'
 
 const router = useRouter()
@@ -17,17 +17,18 @@ const q = ref('')
 const showCreate = ref(false)
 const form = ref({ name: '', description: '', parentId: '' })
 const busy = ref(false)
+const dirty = computed(() => !!(form.value.name.trim() || form.value.description.trim()))
+function closeCreate() {
+  showCreate.value = false
+  form.value = { name: '', description: '', parentId: '' }
+}
 
 const byId = computed(() => indexById(locations.value))
 const tree = computed(() => buildTree(locations.value))
 
 // Parent options, each labelled with its full path so nested sites are
 // unambiguous ("Lake House › Garage" vs. "City Flat › Garage").
-const parentOptions = computed(() =>
-  locations.value
-    .map((l) => ({ id: l.id, path: pathString(l, byId.value) }))
-    .sort((a, b) => a.path.localeCompare(b.path)),
-)
+const parentOptions = computed(() => locationOptions(locations.value))
 
 // When searching, a flat list of matches (with path) beats hunting the tree.
 const matches = computed(() => {
@@ -54,8 +55,7 @@ async function create() {
       parentId: form.value.parentId || null,
     })
     ui.toast('Location created')
-    showCreate.value = false
-    form.value = { name: '', description: '', parentId: '' }
+    closeCreate()
     await load()
   } catch (e) {
     ui.error(e.message)
@@ -91,7 +91,8 @@ async function create() {
               @click="router.push('/locations/' + m.id)">
         <span class="tree-name">📍 {{ m.path }}</span>
         <span class="tree-counts">
-          <span v-if="m.itemCount" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}</span>
+          <!-- An empty location says so. Without a badge it reads as "not loaded". -->
+          <span v-if="m.itemCount || (!m.bins?.length && !m.childCount)" class="badge">{{ m.itemCount }} item{{ m.itemCount === 1 ? '' : 's' }}{{ m.childCount ? ' here' : '' }}</span>
           <span v-if="m.bins?.length" class="badge">{{ m.bins.length }} bin{{ m.bins.length === 1 ? '' : 's' }}</span>
         </span>
       </button>
@@ -106,14 +107,14 @@ async function create() {
 
   <div v-else class="card">
     <EmptyState icon="📍" title="No locations yet"
-                hint="Add a location, for example a home. Then add rooms, shelves and bins in it.">
+                hint="A location is a room or a shelf. Add a home first, then add its rooms, shelves and bins.">
       <button @click="showCreate = true">Add your first location</button>
     </EmptyState>
   </div>
 
-  <BaseModal v-if="showCreate" @close="showCreate = false" v-slot="{ titleId }">
+  <BaseModal v-if="showCreate" :dirty="dirty" discard-title="Discard this location?" @close="closeCreate" v-slot="{ titleId, close }">
       <div class="modal-head"><h2 :id="titleId">New location</h2>
-        <button aria-label="Close" class="ghost icon-btn" @click="showCreate = false">✕</button></div>
+        <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button></div>
       <label class="field"><span>Name</span>
         <input v-model="form.name" autofocus placeholder="e.g. Lake House, or Garage"
                @keyup.enter="create" /></label>
@@ -125,7 +126,7 @@ async function create() {
           <option v-for="o in parentOptions" :key="o.id" :value="o.id">{{ o.path }}</option>
         </select></label>
       <div class="row" style="justify-content:flex-end">
-        <button class="secondary" @click="showCreate = false">Cancel</button>
+        <button class="secondary" @click="close">Cancel</button>
         <button :disabled="!form.name.trim() || busy" @click="create">Create</button>
       </div>
   </BaseModal>

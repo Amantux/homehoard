@@ -8,6 +8,7 @@ import { buildPrintHtml } from '../utils/html'
 const props = defineProps({
   kind: { type: String, required: true },
   targetId: { type: String, required: true },
+  barcode: { type: String, default: '' }, // the item's own Barcode field: a scan finds it too
 })
 const ui = useUI()
 const confirm = useConfirm()
@@ -78,9 +79,8 @@ async function addOwn() {
     await load()
   } catch (e) {
     // The value is kept so a rejected code can be corrected, not retyped.
-    ui.error(e.message.includes('already')
-      ? 'That code is already in use.'
-      : (e.message || 'Cannot link the code.'))
+    // When the code is taken, the message names the record that has it.
+    ui.error(e.message || 'Cannot link the code.')
   } finally {
     linking.value = false
   }
@@ -108,10 +108,15 @@ onMounted(load)
   <div class="card">
     <div class="row" style="gap:8px">
       <h2 style="margin-bottom:6px">Codes <span class="badge">{{ tags.length }}</span></h2>
-      <router-link to="/labels/print" style="margin-left:auto"><button class="ghost sm" title="Print a sheet of QR labels">🖨️ Print sheet…</button></router-link>
+      <router-link to="/labels/print" style="margin-left:auto"><button class="ghost sm" title="Select and print QR codes">🖨️ Print QR stickers</button></router-link>
     </div>
     <p class="muted" style="font-size:0.85rem;margin-top:0">
       Print a HomeHoard QR code, or link your <strong>own</strong> QR codes and barcodes to this {{ kind }}.
+    </p>
+
+    <p v-if="barcode" style="font-size:0.85rem">
+      <strong>Product barcode:</strong> <code>{{ barcode }}</code>
+      <span class="muted"> · A scan of it finds this item. To change it, select Edit, then Barcode.</span>
     </p>
 
     <div v-if="loading" class="skeleton" style="height:120px"></div>
@@ -138,7 +143,7 @@ onMounted(load)
         </div>
       </div>
     </div>
-    <p v-else class="muted" style="font-size:0.85rem">No codes yet.</p>
+    <p v-else class="muted" style="font-size:0.85rem">{{ barcode ? 'No other codes yet.' : 'No codes yet.' }}</p>
 
     <div class="divider"></div>
 
