@@ -248,7 +248,7 @@ async function remove() {
       <span class="sep">/</span><span>{{ bin.name }}</span>
     </div>
 
-    <div class="page-head">
+    <div class="page-head detail-head">
       <img v-if="primaryImg" :src="primaryImg" alt=""
            style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border)" />
       <h1>🗃️ {{ bin.name }}</h1>

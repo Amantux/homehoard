@@ -15,6 +15,7 @@ import CheckoutHistory from '../components/CheckoutHistory.vue'
 import ItemPlacements from '../components/ItemPlacements.vue'
 import MaintenanceDone from '../components/MaintenanceDone.vue'
 import { useLoader } from '../components/useLoader'
+import { useCheckIn } from '../composables/useCheckIn'
 
 const route = useRoute()
 const router = useRouter()
@@ -55,8 +56,10 @@ const primaryImg = computed(() => {
   return a ? apiUrl('/documents/' + a.document.id) : null
 })
 
-async function loadAll() {
-  item.value = await api.get('/items/' + id)
+async function loadAll({ live = false } = {}) {
+  const fresh = await api.get('/items/' + id)
+  if (live && editing.value) return // Edit opened while this was on its way
+  item.value = fresh
   binId.value = item.value.bin?.id || ''
   locationId.value = item.value.location?.id || ''
   ;[path.value, maint.value] = await Promise.all([
@@ -71,7 +74,7 @@ const { loading, error, reload } = useLoader(async () => {
     await loadCurrency()
     // A live refresh mid-edit would overwrite the form; the save reloads.
     if (editing.value) return
-    await loadAll()
+    await loadAll({ live: true })
     ;[locations.value, bins.value, allLabels.value] = await Promise.all([
       api.get('/locations'), api.get('/bins'), api.get('/labels'),
     ])
@@ -110,8 +113,13 @@ async function save() {
   }
 }
 
+const acting = ref(false) // a check out or an archive is on its way: no second tap
+// Its jobs cannot be marked done: that would plan the next one for an item that is gone.
+const jobsClosed = computed(() => !!(item.value?.archived || item.value?.soldDate))
+
 // ── Archive: the item leaves the lists, its history stays ────────────────────
 async function setArchived(archived, message) {
+  acting.value = true
   try {
     const saved = await api.patch('/items/' + id, { archived })
     // An Undo can arrive while the edit form is open: keep what was typed.
@@ -121,6 +129,8 @@ async function setArchived(archived, message) {
       run: () => setArchived(!archived, archived ? 'Item restored' : 'Item archived') } })
   } catch (e) {
     ui.error(e.message || 'Cannot change this item.')
+  } finally {
+    acting.value = false
   }
 }
 const expiry = computed(() => {
@@ -164,6 +174,8 @@ async function describe() {
 
 // One tap checks the item out; the card then asks for the details, with Skip.
 async function checkOut() {
+  if (acting.value) return
+  acting.value = true
   try {
     item.value = await api.post(`/items/${id}/checkout`, {})
     tab.value = 'details'
@@ -171,12 +183,18 @@ async function checkOut() {
     ui.toast('Checked out')
   } catch (e) {
     ui.error(e.message || 'Cannot check out this item.')
+  } finally {
+    acting.value = false
   }
 }
 function onCheckout(updated) {
-  // An Undo can arrive while the edit form is open; its save reloads the item.
-  if (!editing.value) item.value = updated
+  if (!editing.value) { item.value = updated; return }
+  // The edit form is open: show the new checkout state, and keep what was typed.
+  for (const key of ['checkedOut', 'checkedOutTo', 'checkedOutAt', 'checkoutDue', 'checkoutHistory']) {
+    item.value[key] = updated[key]
+  }
 }
+const checkIn = useCheckIn(onCheckout)
 
 
 // --- How-to videos -------------------------------------------------------
@@ -316,7 +334,7 @@ async function addMaint() {
       </template>
     </div>
 
-    <div class="page-head">
+    <div class="page-head detail-head">
       <h1>{{ item.name }}</h1>
       <span class="badge">{{ item.assetId }}</span>
       <span v-if="item.archived" class="badge warn">Archived</span>
@@ -330,12 +348,12 @@ async function addMaint() {
       </template>
       <div v-else class="head-actions">
         <button @click="editing = true">Edit</button>
-        <button v-if="!item.checkedOut && !item.archived" class="secondary" @click="checkOut">Check out</button>
+        <button v-if="!item.checkedOut && !item.archived" class="secondary" :disabled="acting" @click="checkOut">Check out</button>
         <HeadMenu>
           <button class="secondary" :disabled="describing" @click="describe"
             title="Find this item online and save a description for search">
             {{ describing ? 'Searching…' : '✨ Describe' }}</button>
-          <button v-if="!item.archived" class="secondary" @click="setArchived(true, 'Item archived')">Archive</button>
+          <button v-if="!item.archived" class="secondary" :disabled="acting" @click="setArchived(true, 'Item archived')">Archive</button>
           <button class="danger secondary" @click="remove">Delete</button>
         </HeadMenu>
       </div>
@@ -343,12 +361,12 @@ async function addMaint() {
 
     <div v-if="item.archived && !editing" class="card notice">
       <p><strong>This item is archived.</strong> It is not in your lists, but its history stays.</p>
-      <button @click="setArchived(false, 'Item restored')">Restore</button>
+      <button :disabled="acting" @click="setArchived(false, 'Item restored')">Restore</button>
     </div>
     <div v-else-if="expiry?.tone === 'danger' && !editing" class="card notice">
       <p><strong>This item expired on {{ shortDate(item.expiresOn) }}.</strong>
         If you no longer have it, archive it. Its history stays.</p>
-      <button class="secondary" @click="setArchived(true, 'Item archived')">Used up / thrown away</button>
+      <button class="secondary" :disabled="acting" @click="setArchived(true, 'Item archived')">Used up / thrown away</button>
     </div>
 
     <div v-if="described" class="card" style="margin-bottom:12px">
@@ -371,7 +389,7 @@ async function addMaint() {
 
     <!-- DETAILS -->
     <div v-show="tab==='details'">
-      <ItemCheckout v-if="item.checkedOut" :item="item" :ask="askCheckout"
+      <ItemCheckout v-if="item.checkedOut" :item="item" :ask="askCheckout" :check-in="checkIn"
                     @updated="onCheckout" @asked="askCheckout = false" />
 
       <div class="row top" style="gap:16px;align-items:stretch">
@@ -525,7 +543,7 @@ async function addMaint() {
                  target="_blank" rel="noopener noreferrer" class="badge">▶ {{ v.title }}</a>
             </div>
             <div class="row" style="gap:8px">
-            <button v-if="!m.completedDate && !item.archived" class="secondary sm mt-6" :aria-label="`Mark ${m.name} done`"
+            <button v-if="!m.completedDate && !jobsClosed" class="secondary sm mt-6" :aria-label="`Mark ${m.name} done`"
                     @click="doneFor = m">Mark done</button>
             <button class="secondary sm mt-6"
                     @click="videoFor = (videoFor === m.id ? null : m.id)">

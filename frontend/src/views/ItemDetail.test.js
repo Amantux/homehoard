@@ -76,6 +76,75 @@ describe('Item page', () => {
     expect(name.element.value).toBe('New name')
   })
 
+  const out = { checkedOut: true, checkedOutTo: 'Sam', checkedOutAt: '2026-11-01', checkoutDue: null, checkoutHistory: [{ id: 'h1', action: 'out' }] }
+  const inAgain = { ...base, checkoutHistory: [{ id: 'h2', action: 'in' }] }
+
+  it('a check in from the edit form shows, and keeps what is typed', async () => {
+    await item(out)
+    await button('Edit').trigger('click')
+    const name = w.findAll('label.field').find((l) => l.text().startsWith('Name')).find('input')
+    await name.setValue('New name')
+    api.post.mockResolvedValueOnce(inAgain)
+    await button('Check in').trigger('click')
+    await flushPromises()
+    expect(w.find('.checkout').exists()).toBe(false)
+    expect(name.element.value).toBe('New name')
+  })
+
+  it('a live refresh that was on its way when Edit opened does not overwrite the form', async () => {
+    await item(out)
+    let answer
+    api.get.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    useUI().dataVersion += 1
+    await flushPromises()
+    expect(answer).toBeTruthy()
+    await button('Edit').trigger('click')
+    const name = w.findAll('label.field').find((l) => l.text().startsWith('Name')).find('input')
+    await name.setValue('New name')
+    api.post.mockResolvedValueOnce(inAgain)
+    await button('Check in').trigger('click')
+    await flushPromises()
+    answer({ ...base, ...out })
+    await flushPromises()
+    expect(name.element.value).toBe('New name')
+    expect(w.find('.checkout').exists()).toBe(false)
+  })
+
+  it('Undo of a check in shows the item as checked out again', async () => {
+    await item(out)
+    api.post.mockResolvedValueOnce(inAgain)
+    await button('Check in').trigger('click')
+    await flushPromises()
+    expect(w.find('.checkout').exists()).toBe(false)
+    api.post.mockResolvedValueOnce({ ...base, ...out })
+    await useUI().toasts.at(-1).action.run()
+    await flushPromises()
+    expect(api.post).toHaveBeenLastCalledWith('/items/i1/checkin/undo', { entryId: 'h2' })
+    expect(w.find('.checkout').text()).toContain('Checked out to Sam')
+  })
+
+  it('a double tap on Check out or Archive sends one request', async () => {
+    for (const [text, call] of [['Check out', api.post], ['Archive', api.patch]]) {
+      await item()
+      let answer
+      call.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+      await button(text).trigger('click')
+      expect(button(text).element.disabled).toBe(true)
+      await button(text).trigger('click')
+      expect(call).toHaveBeenCalledTimes(1)
+      answer({ ...base })
+      await flushPromises()
+      expect(button(text).element.disabled).toBe(false)
+      w.unmount()
+    }
+  })
+
+  it.each([{ archived: true }, { soldDate: '2026-01-01' }])('offers no Mark done when the item is gone: %o', async (gone) => {
+    await item(gone, [{ id: 'a', name: 'Oil', cost: 0, completedDate: null }])
+    expect(w.text()).toContain('Oil')
+    expect(button('Mark done')).toBeUndefined()
+  })
+
   it('separates money spent from money planned, and marks only open jobs done', async () => {
     await item({}, [{ id: 'a', name: 'Oil', cost: 20, completedDate: null }, { id: 'b', name: 'Belt', cost: 5, completedDate: '2026-01-01' }])
     expect(w.text()).toContain('Spent (completed): $5.00')
@@ -94,6 +163,16 @@ describe('Item page', () => {
 })
 
 describe('Maintenance page', () => {
+  it('says why a job of an archived or sold item cannot be marked done', async () => {
+    const job = (id, over) => ({ id, name: 'Job ' + id, itemId: 'i1', itemName: 'X', status: 'scheduled', scheduledDate: null, ...over })
+    await open(Maintenance, { '/maintenance': { costTotal: 0, entries: [
+      job('a', { itemArchived: true }), job('b', { itemSold: true }), job('c')] } })
+    const rows = w.findAll('.jobs li')
+    expect(rows.map((r) => r.text().includes('Mark done'))).toEqual([false, false, true])
+    expect(rows[0].text()).toContain('Item archived')
+    expect(rows[1].text()).toContain('Item sold')
+  })
+
   it('shows each job once, the soonest open job first', async () => {
     const job = (id, status, scheduledDate) => ({ id, name: 'Job ' + id, itemId: 'i1', itemName: 'X', status, scheduledDate,
       completedDate: status === 'completed' ? '2026-01-01' : null })

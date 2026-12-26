@@ -6,10 +6,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { api } from '../api'
 import { shortDate } from '../format'
 import { useUI } from '../stores/ui'
-import { useCheckIn } from '../composables/useCheckIn'
 
 const props = defineProps({
   item: { type: Object, required: true },
+  // useCheckIn of the page: its Undo runs when this card is already gone.
+  checkIn: { type: Function, required: true },
   ask: { type: Boolean, default: false }, // just checked out: ask for the details
 })
 const emit = defineEmits(['updated', 'asked'])
@@ -52,10 +53,9 @@ async function save() {
   }
 }
 
-const doCheckIn = useCheckIn((item) => emit('updated', item))
-async function checkIn() {
+async function takeBack() {
   busy.value = true
-  await doCheckIn(props.item)
+  await props.checkIn(props.item)
   busy.value = false
 }
 </script>
@@ -71,7 +71,7 @@ async function checkIn() {
         <div v-if="lastOut?.notes" class="muted txt-sm">{{ lastOut.notes }}</div>
       </div>
       <button v-if="!open" type="button" class="secondary" @click="edit">Change details</button>
-      <button type="button" :disabled="busy" @click="checkIn">Check in</button>
+      <button type="button" :disabled="busy" @click="takeBack">Check in</button>
     </div>
 
     <form v-if="open" class="details" @submit.prevent="save">

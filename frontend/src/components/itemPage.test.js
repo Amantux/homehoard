@@ -37,7 +37,7 @@ const lent = {
 
 describe('ItemCheckout', () => {
   it('changes person, due date and notes of a lent item at any time, from the present values', async () => {
-    show(ItemCheckout, { item: lent })
+    show(ItemCheckout, { checkIn: vi.fn(), item: lent })
     expect(w.find('form').exists()).toBe(false)
     await button('Change details').trigger('click')
     expect(w.findAll('input').map((i) => i.element.value)).toEqual(['Sam', '2026-12-01', 'deck'])
@@ -51,25 +51,12 @@ describe('ItemCheckout', () => {
   })
 
   it('asks for the details after a check out, and Skip writes nothing', async () => {
-    show(ItemCheckout, { item: { ...lent, checkedOutTo: '', checkoutDue: null, checkoutHistory: [] }, ask: true })
+    show(ItemCheckout, { checkIn: vi.fn(), item: { ...lent, checkedOutTo: '', checkoutDue: null, checkoutHistory: [] }, ask: true })
     expect(w.find('form').exists()).toBe(true)
     await button('Skip').trigger('click')
     expect(w.find('form').exists()).toBe(false)
     expect(w.emitted('asked')).toHaveLength(1)
     expect(api.patch).not.toHaveBeenCalled()
-  })
-
-  it('offers Undo after check in, for that check in only', async () => {
-    show(ItemCheckout, { item: lent })
-    api.post.mockResolvedValueOnce({ id: 'i1', name: 'Drill', checkedOut: false, checkoutHistory: [{ id: 'h2', action: 'in' }] })
-    await button('Check in').trigger('click')
-    await flushPromises()
-    const toast = ui.toasts.at(-1)
-    expect(toast.action.label).toBe('Undo')
-    api.post.mockResolvedValueOnce(lent)
-    await toast.action.run()
-    expect(api.post).toHaveBeenLastCalledWith('/items/i1/checkin/undo', { entryId: 'h2' })
-    expect(w.emitted('updated').at(-1)[0]).toEqual(lent)
   })
 })
 

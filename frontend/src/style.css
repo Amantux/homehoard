@@ -118,6 +118,11 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
 /* A long name without spaces wraps; it must not widen the page or a dialog. */
 .page-head h1, .breadcrumb > *, .modal-head h2, .toast > span { min-width: 0; overflow-wrap: anywhere; }
 
+/* The header of a detail page. What does not fit beside the name goes to the next
+   line; without the wrap the name shrinks to one letter per line. */
+.detail-head { flex-wrap: wrap; row-gap: 10px; }
+.detail-head .head-actions { margin-left: auto; }
+
 /* The buttons of a detail page header, with HeadMenu last. */
 .head-actions { display: flex; align-items: center; gap: 14px; }
 

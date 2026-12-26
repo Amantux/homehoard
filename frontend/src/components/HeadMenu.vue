@@ -1,6 +1,7 @@
 <script setup>
 // The less common actions of a page header. On a wide screen they sit in the row;
-// on a phone they go behind one "⋯" button, so Delete is never next to Edit.
+// on a phone or a tablet, where they do not fit beside the title, they go behind one
+// "⋯" button. Delete is never next to Edit.
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 const open = ref(false)
@@ -36,7 +37,7 @@ onBeforeUnmount(() => {
 .head-menu-toggle { display: none; }
 .head-menu-items { display: flex; gap: 14px; align-items: center; }
 .head-menu-items > :slotted(.danger) { margin-left: 18px; }
-@media (max-width: 720px) {
+@media (max-width: 1100px) {
   .head-menu-toggle { display: inline-flex; width: 44px; height: 44px; }
   .head-menu-items { display: none; }
   .head-menu-items.open {

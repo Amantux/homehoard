@@ -185,7 +185,7 @@ async function remove() {
       </template>
     </div>
 
-    <div class="page-head">
+    <div class="page-head detail-head">
       <h1>📍 {{ loc.name }}</h1>
       <span class="badge">{{ money(loc.totalPrice) }}</span>
       <div class="grow"></div>
