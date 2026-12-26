@@ -36,7 +36,14 @@ class OllamaProvider(AIProvider):
             r.raise_for_status()
         except httpx.HTTPError as exc:
             raise ProviderError(f"ollama request failed: {safe_upstream_detail(exc)}") from exc
-        return r.json()
+        try:
+            data = r.json()
+        except ValueError as exc:  # a proxy's HTML error page, a truncated body
+            raise ProviderError(f"ollama returned an unreadable reply: "
+                                f"{safe_upstream_detail(exc)}") from exc
+        if not isinstance(data, dict):
+            raise ProviderError("ollama returned an unexpected reply")
+        return data
 
     def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
         data = self._post({

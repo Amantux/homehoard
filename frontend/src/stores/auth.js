@@ -42,9 +42,21 @@ export const useAuth = defineStore('auth', {
         // leave `ha` unknown; the server still enforces everything
       }
     },
+    // The server answers "registered" whether or not the email already had an
+    // account, so it can't be used to find out who has one here. Then signing in
+    // fails only when it did, with a different password: say that, without
+    // claiming the account exists, instead of a bare "invalid credentials".
     async register(payload) {
       await api.post('/users/register', payload)
-      await this.login(payload.email, payload.password)
+      try {
+        await this.login(payload.email, payload.password)
+      } catch (e) {
+        if (e?.status !== 401) throw e
+        const err = new Error('HomeHoard cannot sign you in with that email and password. '
+          + 'If you registered with this email before, sign in with the password that you used then.')
+        err.signInInstead = true
+        throw err
+      }
     },
     // The server rejected our token (a 401; api.js has already cleared it).
     // Unlike logout() this does not navigate: the open view stays mounted and
@@ -59,6 +71,9 @@ export const useAuth = defineStore('auth', {
       return true
     },
     logout() {
+      // Sent with the token, before it goes: the server closes this user's vault
+      // unlocks, and can't otherwise tell they left. Signing out must work regardless.
+      api.post('/users/logout', {}).catch(() => {})
       setToken(null)
       this.user = null
       location.hash = '#/login'

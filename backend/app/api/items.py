@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, request, jsonify, abort, current_app
 from sqlalchemy import update
@@ -7,15 +8,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
-from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
-                      Attachment, MaintenanceEntry, CheckoutEntry)
+from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
+                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body
+from ._validation import json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
+from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
 from .lookup import location_path_str
-from ..services import money
+from ..services import money, thumbnails
 from ..services import vault
 
 bp = Blueprint("items", __name__)
@@ -84,7 +86,7 @@ def _allocate_asset_id(item, gid):
             return
         except IntegrityError:
             continue
-    abort(409, description="could not allocate an asset id — please retry")
+    abort(409, description="HomeHoard could not assign an asset ID. Try again.")
 
 
 def _require_owned(model, obj_id, gid):
@@ -96,7 +98,42 @@ def _require_owned(model, obj_id, gid):
     row = db.session.get(model, obj_id)
     if row is None or row.group_id != gid:
         abort(404)
+    # parentId: binding to a hidden item would confirm it exists, and the response
+    # would then name it.
+    if model is Item and not vault.readable(row):
+        abort(404)
     return obj_id
+
+
+def _refuse_parent_cycle(item) -> None:
+    """422 if the parent just set leads back to this item. Only as far up as this session
+    can read: stopping at a hidden item says nothing about it."""
+    seen, node_id = {item.id}, item.parent_id
+    while node_id:
+        if node_id in seen:
+            abort(422, description="An item cannot be inside itself.")
+        seen.add(node_id)
+        node = db.session.get(Item, node_id)
+        node_id = node.parent_id if vault.readable(node) else None
+
+
+def _validate_money(data: dict) -> None:
+    """422 on a NaN/Infinity price. money.to_money would quietly store it as 0,
+    which turns a client bug into silently wrong valuations; like quantity, a
+    non-finite number is refused outright. Other junk keeps to_money's lenient
+    default (unchanged behaviour)."""
+    for key in ("purchasePrice", "soldPrice"):
+        value = data.get(key)
+        if value is None or value == "" or isinstance(value, bool):
+            continue
+        try:
+            finite = Decimal(str(value)).is_finite()
+        except InvalidOperation:
+            continue
+        if not finite:
+            abort(422, description=f"{key} must be a finite number")
+        if money.is_negative(value):
+            abort(422, description=f"{key} must not be negative")
 
 
 def _validate_quantity(data: dict) -> None:
@@ -146,6 +183,7 @@ def _cascade_child_locations(parent, seen):
 
 
 def _apply(item: Item, data: dict):
+    _validate_money(data)
     _validate_quantity(data)  # normalises in place; _sync sees the clean value
     # Remember where the item was, so a synced move can pull its children along.
     _old_place = (item.location_id, item.bin_id)
@@ -194,6 +232,7 @@ def _apply(item: Item, data: dict):
         "purchaseDate": "purchase_date",
         "soldDate": "sold_date",
         "warrantyExpires": "warranty_expires",
+        "expiresOn": "expires_on",
     }.items():
         if key in data:
             setattr(item, attr, _parse_dt(data[key]))
@@ -215,6 +254,7 @@ def _apply(item: Item, data: dict):
         _cascade_child_locations(item, set())
     if "parentId" in data:
         item.parent_id = _require_owned(Item, data["parentId"], gid)
+        _refuse_parent_cycle(item)
 
     if "labelIds" in data:
         labels = (
@@ -258,11 +298,12 @@ def list_items():
     per_page = min(max(1, _int("pageSize", 50)), 1000)
     q = db.session.query(Item).filter_by(group_id=current_group().id)
     # Vault: hidden items are absent unless this session is unlocked.
-    # ?onlyHidden=true is how anything (agent or UI) lists what is in the vault,
-    # and it must work while locked — a hidden item you cannot list is one you
-    # can never get back.
+    # ?onlyHidden=true lists what is in the vault — and goes through the vault
+    # too, so while locked it is an empty list. Getting items back means
+    # unlocking first (the passphrase is the whole point); a locked vault that
+    # still lists its contents is not locked.
     if args.get("onlyHidden", "false").lower() == "true":
-        q = q.filter(Item.hidden.is_(True))
+        q = vault.visible(q.filter(Item.hidden.is_(True)))
     else:
         q = vault.visible(q)
 
@@ -291,6 +332,23 @@ def list_items():
     if args.get("includeArchived", "false").lower() != "true":
         q = q.filter(Item.archived.is_(False))
 
+    # Data-completeness: ?missing=<gap> narrows the list to the items lacking
+    # that key fact — the read-side counterpart of the report's per-field missing
+    # counts. The report links each gap here; an unrecognized gap filters nothing.
+    missing = normalize_gap(args.get("missing") or "")
+    if missing:
+        clause = missing_clause(missing)
+        if clause is not None:
+            q = q.filter(clause)
+
+    # ?expiring=true: the dashboard's "expired or expiring" row lands here —
+    # the same clause the digest and HA summary use, soonest first.
+    expiring = args.get("expiring", "false").lower() == "true"
+    if expiring:
+        from ..services.alerts import expiring_clause
+        from ..services.report_dates import today_local
+        q = q.filter(expiring_clause(today_local(current_group())))
+
     total = q.count()
 
     order_col = {
@@ -299,6 +357,7 @@ def list_items():
         "updatedAt": Item.updated_at,
         "purchasePrice": Item.purchase_price,
         "assetId": Item.asset_id,
+        "expiresOn": Item.expires_on,
     }.get(args.get("orderBy", "name"), Item.name)
     descending = args.get("order", "asc").lower() == "desc" or (
         args.get("orderBy") in ("createdAt", "updatedAt")
@@ -307,7 +366,12 @@ def list_items():
     # Item.id (unique) as a tie-breaker: order_col alone (e.g. non-unique name) makes
     # paginated OFFSET/LIMIT results non-deterministic — rows can repeat or vanish
     # across pages when sort keys collide.
-    q = q.order_by(order_col.desc() if descending else order_col.asc(), Item.id.asc())
+    if expiring and "orderBy" not in args:
+        order_col, descending = Item.expires_on, False
+    order = order_col.desc() if descending else order_col.asc()
+    if order_col is Item.expires_on:
+        order = order.nulls_last()  # an item with no date sorts after every dated one
+    q = q.order_by(order, Item.id.asc())
     # Eager-load everything item_summary touches, so the list is a constant number of
     # queries instead of N+1 across attachments/holdings/labels/location/bin per row.
     q = q.options(
@@ -331,6 +395,17 @@ def list_items():
     )
 
 
+# The calendar-date fields a merge fills on the keeper from the source, as
+# (payload key, column). Shared by merge_items and undo_merge.
+_MERGE_FILL_DATES = (("warrantyExpires", "warranty_expires"),
+                     ("expiresOn", "expires_on"))
+
+
+def _day(value):
+    """A stored calendar date (UTC midnight) as the YYYY-MM-DD _apply accepts."""
+    return value.date().isoformat() if value else None
+
+
 @bp.post("/items/<item_id>/merge")
 @login_required
 def merge_items(item_id):
@@ -352,6 +427,17 @@ def merge_items(item_id):
         abort(404)                             # absent and hidden look identical
     if source.id == keep.id:
         return jsonify({"error": "cannot merge an item into itself"}), 422
+    if source.hidden and not keep.hidden:
+        # The keeper would carry the hidden item's quantity, notes, photos and
+        # history into plain view (HH-09); the chat merge preview refuses the same.
+        # Only reachable while the vault is unlocked.
+        return jsonify({"error": "The duplicate is a hidden item, and the item to keep is "
+                                 "not. A merge shows the hidden details to everyone. "
+                                 "To merge them, hide the item to keep first."}), 409
+
+    # Its QR codes: a code printed for the duplicate should open the item it went into,
+    # and the row cascades with the source otherwise.
+    tags = db.session.query(QrTag).filter_by(item_id=source.id).all()
 
     # Snapshot the source BEFORE anything moves: the merge deletes its row, so
     # this payload is the only road back. Same shape POST /items accepts (the
@@ -362,6 +448,8 @@ def merge_items(item_id):
         "keepId": keep.id,
         "source": {
             "name": source.name,
+            # Or undoing the merge of a hidden item would bring it back in plain view.
+            "hidden": source.hidden,
             "description": source.description,
             "notes": source.notes,
             "serialNumber": source.serial_number,
@@ -373,12 +461,16 @@ def merge_items(item_id):
             "labelIds": [lbl.id for lbl in source.labels],
             "locationId": source.location_id,
             "binId": source.bin_id,
+            # Calendar dates, in the YYYY-MM-DD form the date inputs send.
+            "warrantyExpires": _day(source.warranty_expires),
+            "expiresOn": _day(source.expires_on),
         },
         "moved": {
             "holdingIds": [h.id for h in source.holdings],
             "attachmentIds": [a.id for a in source.attachments],
             "maintenanceIds": [m.id for m in source.maintenance_entries],
             "checkoutIds": [ce.id for ce in source.checkout_entries],
+            "qrTagIds": [t.id for t in tags],
         },
     }
 
@@ -402,6 +494,12 @@ def merge_items(item_id):
         keep.maintenance_entries.append(m_entry)
     for ce in list(source.checkout_entries):
         keep.checkout_entries.append(ce)
+    for tag in tags:
+        tag.item = keep
+    # And its stocktake lines: they are about placements that just moved, and would
+    # go with the source row, losing what was counted without a word.
+    for line in db.session.query(StocktakeLine).filter_by(item_id=source.id):
+        line.item = keep
     # Notes/details: keep's win; fill blanks from the source so data isn't lost.
     for attr in ("description", "notes", "manufacturer", "model_number",
                  "serial_number", "barcode"):
@@ -410,6 +508,18 @@ def merge_items(item_id):
     if keep.min_quantity is None and source.min_quantity is not None:
         keep.min_quantity = source.min_quantity
         keep.target_quantity = source.target_quantity
+    # Dates the same way: keep's win, a blank is filled from the source — its
+    # stock and its warranty paperwork now live on the keeper, so dropping the
+    # date would silence an expiry alert. A lifetime warranty has no end date to
+    # fill. Each fill is recorded so undo can take it back off the keeper, or
+    # the keeper would go on alerting for a date that left with the source.
+    undo["filled"] = {}
+    for key, attr in _MERGE_FILL_DATES:
+        if attr == "warranty_expires" and keep.lifetime_warranty:
+            continue
+        if getattr(keep, attr) is None and getattr(source, attr) is not None:
+            setattr(keep, attr, getattr(source, attr))
+            undo["filled"][key] = _day(getattr(source, attr))
 
     db.session.flush()
     db.session.delete(source)
@@ -438,27 +548,28 @@ def undo_merge():
     src = data.get("source") or {}
     moved = data.get("moved") or {}
     if not data.get("keepId") or not isinstance(src, dict) or not src.get("name"):
-        abort(422, description="not an undo-merge payload")
+        abort(422, description="This is not a valid undo-merge payload.")
 
     keep = db.session.get(Item, str(data["keepId"]))
-    if keep is None:
+    if (keep is None or keep.group_id != current_group().id
+            or not vault.readable(keep)):
         # The keeper itself is gone — the moved rows went with it (delete-orphan),
-        # so there is nothing left to move back. Distinct from cross-group below.
-        return jsonify({"error": "the item this was merged into no longer "
-                                 "exists — nothing to undo"}), 409
-    if keep.group_id != current_group().id or not vault.readable(keep):
-        abort(404)                             # foreign and hidden look identical
+        # so there is nothing left to move back. Another household's id, a hidden
+        # keeper and a missing one all answer identically: a different status would
+        # say which ids exist.
+        return jsonify({"error": "There is nothing to undo. The item that you "
+                                 "kept no longer exists."}), 404
 
     # Verify EVERY moved row still belongs to the keeper before mutating
     # anything: a replayed undo (rows already back on the recreated source) or
     # a keeper edited since the merge must refuse cleanly, not half-restore.
-    stale = (jsonify({"error": "this merge was already undone, or the merged "
-                               "item has changed since — nothing to restore"}),
+    stale = (jsonify({"error": "Nothing was restored. This merge is already undone, "
+                               "or the merged item changed after the merge."}),
              409)
     collected = {}
     for model, key in ((ItemHolding, "holdingIds"), (Attachment, "attachmentIds"),
                        (MaintenanceEntry, "maintenanceIds"),
-                       (CheckoutEntry, "checkoutIds")):
+                       (CheckoutEntry, "checkoutIds"), (QrTag, "qrTagIds")):
         rows = []
         for rid in moved.get(key) or []:
             row = db.session.get(model, str(rid))
@@ -484,6 +595,15 @@ def undo_merge():
         item.maintenance_entries.append(m_entry)
     for ce in collected["checkoutIds"]:
         item.checkout_entries.append(ce)
+    for tag in collected["qrTagIds"]:
+        tag.item = item
+
+    # Take back the dates the merge filled onto the keeper — unless the keeper's
+    # date has been edited since, which is the user's, not the merge's.
+    filled = data.get("filled") if isinstance(data.get("filled"), dict) else {}
+    for key, attr in _MERGE_FILL_DATES:
+        if key in filled and _day(getattr(keep, attr)) == filled[key]:
+            setattr(keep, attr, None)
 
     resync_item(item)                          # quantity + primary from holdings
     resync_item(keep)                          # keeper shrinks back
@@ -525,14 +645,14 @@ def restock_restocked(item_id):
 
     item = _get(item_id)
     if len(item.holdings) > 1:
-        abort(409, description="edit placements")
+        abort(409, description="This item is stocked in several places. To change the quantity, edit placements.")
 
     state = restock_state(item)
     if state is None:
         abort(422, description="This item no longer has a Min quantity, so it is "
                                "not on the restock list.")
     if item.archived or not state["isLow"]:
-        abort(422, description="This item is not on the restock list any more: it "
+        abort(422, description="This item is no longer on the restock list. It "
                                "is no longer low, or it was archived.")
 
     # An explicit null means "not given", as in _validate_quantity. Unlike there,
@@ -549,10 +669,13 @@ def restock_restocked(item_id):
     previous = holding.quantity
     total = to_quantity(previous + bought)
     if total is None:
-        abort(422, description="that would take this item past the largest "
-                               "quantity HomeHoard can store")
+        abort(422, description="This quantity is too large for HomeHoard. Enter "
+                               "a smaller quantity.")
     holding.quantity = total
     resync_item(item)
+    # Bought: the snooze ends with the purchase, in the same commit — a stale
+    # snooze must never mask the NEXT low-stock round.
+    item.snoozed_until = None
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),
@@ -564,16 +687,47 @@ def restock_restocked(item_id):
 def restock():
     """Consumables at/below their min threshold, with a suggested buy amount.
     The policy lives in services/restock.py, shared with the HA summary and the
-    notifier digest so all three agree on what "running low" means."""
+    notifier digest so all three agree on what "running low" means.
+
+    include_snoozed: this is the app's list — a snoozed row stays (the UI dims
+    it, from snoozedUntil) rather than vanishing; only the push surfaces drop it."""
     from ..services.restock import restock_suggestions
-    items = restock_suggestions(current_group().id)
+    items = restock_suggestions(current_group().id, include_snoozed=True)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.post("/items/<item_id>/snooze")
+@login_required
+def snooze_item(item_id):
+    """Quiet this item's LOW-STOCK attention until a calendar day. Body:
+    {"until": "YYYY-MM-DD"}, a day after the household's today; the row is back
+    ON that day. While it is snoozed the digest, the HA summary and the to-do
+    list go quiet on its low stock; /restock keeps it, carrying snoozedUntil.
+    A checkout has its own snooze (POST /items/<id>/checkout/snooze), so this
+    never quiets a late loan. Buying it, or a stock edit that takes it off the
+    list, ends the snooze too."""
+    item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    item.snoozed_until = snooze_until(json_body(), current_group())
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.delete("/items/<item_id>/snooze")
+@login_required
+def unsnooze_item(item_id):
+    """Clear the snooze. Idempotent: an item that is not snoozed answers the
+    same 200 with snoozedUntil null."""
+    item = _get(item_id)
+    item.snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
 
 
 @bp.post("/items")
 @login_required
 def create_item():
     data = json_body()
+    _validate_money(data)
     _validate_quantity(data)
     gid = current_group().id
     bin_id = _require_owned(Bin, data.get("binId"), gid)
@@ -635,8 +789,23 @@ def patch_item(item_id):
 @bp.delete("/items/<item_id>")
 @login_required
 def delete_item(item_id):
-    db.session.delete(_get(item_id))
+    item = _get(item_id)
+    if item.hidden:
+        # A cluster's label and rationale were written about all its members. With this
+        # one gone nothing would mark them as about a hidden item.
+        for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
+            if vault.about_hidden(s, {item.id}):
+                db.session.delete(s)
+    # The files go with the item, but only once the delete has held (as in
+    # vault.destroy_hidden); a Document outlives its attachment, so it goes too.
+    docs = thumbnails.documents_of(item)
+    paths = [d.path for d in docs]
+    with db.session.no_autoflush:
+        for d in docs:
+            db.session.delete(d)
+        db.session.delete(item)
     db.session.commit()
+    thumbnails.unlink_files(paths)
     return "", 204
 
 
@@ -686,8 +855,12 @@ def _popular_placements(gid, limit):
         .filter_by(group_id=gid)
         .all()
     )
-    scored = [("bin", b, len(b.items)) for b in bins if b.items]
-    scored += [("location", loc, len(loc.items)) for loc in locs if loc.items]
+    # Counted through the vault: a place whose only items are hidden must not
+    # be suggested while locked (its name and count would reveal them).
+    scored = [("bin", b, sum(1 for i in b.items if vault.readable(i))) for b in bins]
+    scored += [("location", loc, sum(1 for i in loc.items if vault.readable(i)))
+               for loc in locs]
+    scored = [t for t in scored if t[2]]
     scored.sort(key=lambda t: t[2], reverse=True)
 
     out = []
@@ -772,8 +945,8 @@ def suggest_placement():
 @login_required
 def custom_field_names():
     names = (
-        db.session.query(ItemField.name)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.name)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
         .distinct()
         .all()
@@ -786,8 +959,8 @@ def custom_field_names():
 def custom_field_values():
     field = request.args.get("field")
     q = (
-        db.session.query(ItemField.text_value)
-        .join(Item, Item.id == ItemField.item_id)
+        vault.visible(db.session.query(ItemField.text_value)
+                      .join(Item, Item.id == ItemField.item_id))
         .filter(Item.group_id == current_group().id)
     )
     if field:
@@ -821,11 +994,11 @@ def describe_item(item_id):
 
     item = _get(item_id)
     if not enrich.enabled():
-        return jsonify({"error": "Web search isn't configured. Set an Ollama search "
-                                 "key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
+        return jsonify({"error": "Web search is off. To turn it on, set an Ollama "
+                                 "search key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
     result = enrich.describe(_describe_fields(item))
     if not result:
-        return jsonify({"error": "Couldn't find a description for this item online."}), 422
+        return jsonify({"error": "The web search found no description for this item."}), 422
     _apply_description(item, result)
     db.session.commit()
     return jsonify({"searchText": item.search_text, "description": result["description"],
@@ -846,10 +1019,10 @@ def identify_item(code):
     from ..services.barcode import identify_barcode
 
     if not _BARCODE_RE.fullmatch(code):
-        return jsonify({"error": "invalid barcode"}), 400
+        return jsonify({"error": "This barcode is not valid."}), 400
     if not current_app.config.get("BARCODE_LOOKUP"):
         return jsonify({"status": "disabled",
-                        "error": "Barcode lookup is off (set HBOX_BARCODE_LOOKUP)."}), 409
+                        "error": "Barcode lookup is off. To turn it on, set HBOX_BARCODE_LOOKUP."}), 409
     hit = identify_barcode(code)
     if not hit:
         return jsonify({"status": "not_found", "code": code})

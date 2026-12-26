@@ -9,6 +9,7 @@ from ._scoping import get_owned_or_404
 from ._validation import clean_name, json_body, list_limit
 from ..schemas.serializers import location_out, location_tree
 from ..services import vault
+from .lookup import location_path_str
 
 bp = Blueprint("locations", __name__)
 
@@ -29,12 +30,12 @@ def _validate_parent(parent_id, moving=None):
         return None, None
     parent = db.session.get(Location, parent_id)
     if not parent or parent.group_id != current_group().id:
-        return None, "Unknown parent location."
+        return None, "The parent location does not exist."
     if moving is not None:
         node, seen = parent, set()
         while node is not None and node.id not in seen:
             if node.id == moving.id:
-                return None, "Can't move a location inside one of its own sub-locations."
+                return None, "You cannot move a location into one of its own sub-locations."
             seen.add(node.id)
             node = node.parent
     return parent_id, None
@@ -152,10 +153,23 @@ def location_path(location_id):
     return jsonify(list(reversed(chain)))
 
 
+def _note_where_hidden_items_were(loc) -> None:
+    """A placement goes with its location. A locked session deleting one was never told
+    of a hidden item's, and it can't be asked, so the item keeps where it was in its notes,
+    for whoever unlocks."""
+    for child in loc.children:
+        _note_where_hidden_items_were(child)
+    for h in {*loc.holdings, *(h for b in loc.bins for h in b.holdings)}:
+        if h.item and not vault.readable(h.item):
+            place = location_path_str(loc) + (f" › {h.bin.name}" if h.bin else "")
+            h.item.notes = f"{h.item.notes}\nWas in {place} until that was deleted.".strip()
+
+
 @bp.delete("/locations/<location_id>")
 @login_required
 def delete_location(location_id):
     loc = _get(location_id)
+    _note_where_hidden_items_were(loc)
     db.session.delete(loc)
     db.session.commit()
     return "", 204

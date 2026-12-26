@@ -1,14 +1,19 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { useAuth } from '../stores/auth'
 import { money, loadCurrency } from '../format'
+import { severityLabel } from '../utils/severityLabels'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import GettingStartedChecklist from '../components/GettingStartedChecklist.vue'
+import RowReason from '../components/RowReason.vue'
 import { useLoader } from '../components/useLoader'
 
 const router = useRouter()
+const auth = useAuth()
 const stats = ref(null)
 const recent = ref([])
 const locations = ref([])
@@ -23,8 +28,9 @@ const { loading, error, reload: load } = useLoader(async () => {
     api.get('/items?orderBy=createdAt&pageSize=6'),
     api.get('/locations'),
     // The HA summary already computes the "needs attention" set (overdue
-    // checkouts, warranties expiring, overdue maintenance) for the HA sensors —
-    // one endpoint, one policy, so the dashboard can never disagree with HA.
+    // checkouts, warranties expiring, items expiring, overdue maintenance) for
+    // the HA sensors — one endpoint, one policy, so the dashboard can never
+    // disagree with HA.
     api.get('/ha/summary'),
   ])
   stats.value = s
@@ -34,11 +40,34 @@ const { loading, error, reload: load } = useLoader(async () => {
   attention.value = {
     overdueLends,
     warranty30: ha.warrantiesExpiring?.days30 || 0,
+    expiringSoon: ha.expiringSoon?.count || 0,
+    expired: ha.expiringSoon?.expired || 0,
+    // The rows themselves (id, name, expires, expired, reason): each one names
+    // why it is here, the same rule the digest and HA summary flagged it by.
+    expiringItems: ha.expiringSoon?.items || [],
     maintOverdue: ha.maintenance?.overdue || 0,
     restock: ha.restock?.count || 0,
     any: overdueLends.length || (ha.warrantiesExpiring?.days30 || 0)
+      || (ha.expiringSoon?.count || 0)
       || (ha.maintenance?.overdue || 0) || (ha.restock?.count || 0),
   }
+})
+
+// The attention digest's overall status, phrased for the polite live region that
+// announces it as soon as the digest loads.
+const attentionDigest = computed(() => {
+  const a = attention.value || {}
+  const overdue = (a.overdueLends || []).length
+  const expiring = a.warranty30 || 0
+  const maintenanceOverdue = a.maintOverdue || 0
+  const low = a.restock || 0
+  const goingOff = a.expiringSoon || 0
+  const total = overdue + expiring + maintenanceOverdue + low + goingOff
+  if (!total) {
+    return 'Attention digest: nothing needs attention'
+  }
+  const noun = total === 1 ? 'item needs' : 'items need'
+  return `Attention digest: ${total} ${noun} attention`
 })
 
 const tiles = () => [
@@ -62,26 +91,62 @@ const tiles = () => [
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
   <template v-else>
+    <!-- First run: no items yet -> the checklist points at the next step.
+         Once an item exists it stops rendering (itemCount > 0). -->
+    <GettingStartedChecklist
+      v-if="stats && stats.totalItems === 0"
+      :item-count="stats.totalItems"
+      :household-ready="!!auth.user?.groupId"
+    />
+
+    <!-- Polite live region: screen readers announce the attention digest's
+         overall status as soon as it loads. -->
+    <p class="visually-hidden" aria-live="polite">{{ attentionDigest }}</p>
+
     <!-- The briefing: only rendered when something needs attention, so a calm
          household gets a calm dashboard. Each line goes to where you act on it. -->
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
       <div class="stack" style="gap:6px">
-        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.overdueLends.length }} overdue</span>
-          <span>{{ attention.overdueLends.map((i) => i.to ? `${i.name} (${i.to})` : i.name).slice(0, 3).join(', ') }}{{ attention.overdueLends.length > 3 ? '…' : '' }} still out</span>
+        <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:flex-start">
+          <span class="badge danger">{{ attention.overdueLends.length }} {{ severityLabel('overdue') }}</span>
+          <!-- Each lend names who has it and, under it, the rule that flagged it
+               ("Overdue by 4 days"). No "What counts here" header on this card:
+               its other lines are bare counts, so a header phrased from the lends
+               alone would describe a quarter of the card. -->
+          <span>
+            <span v-for="i in attention.overdueLends.slice(0, 3)" :key="i.id" style="display:block">
+              {{ i.to ? `${i.name} (${i.to})` : i.name }}
+              <RowReason :reason="i.reason" :row="i" />
+            </span>
+            <span v-if="attention.overdueLends.length > 3">…</span>
+          </span>
         </router-link>
         <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
-          <span class="badge danger">{{ attention.maintOverdue }}</span>
+          <span class="badge danger">{{ severityLabel('maintenanceOverdue') }}</span>
           <span>maintenance job{{ attention.maintOverdue === 1 ? '' : 's' }} overdue</span>
         </router-link>
         <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.restock }}</span>
+          <span class="badge warn">{{ severityLabel('runningLow') }}</span>
           <span>consumable{{ attention.restock === 1 ? '' : 's' }} running low</span>
         </router-link>
         <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
-          <span class="badge warn">{{ attention.warranty30 }}</span>
+          <span class="badge warn">{{ severityLabel('warrantyExpiringSoon') }}</span>
           <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
+        </router-link>
+        <!-- Expired outranks expiring: the badge goes danger as soon as one has. -->
+        <!-- Like the lends above: each named item carries, under it, the rule
+             that flagged it ("Expired 2 days ago", "Expires in 3 days (within
+             30-day window)"). -->
+        <router-link v-if="attention.expiringSoon" to="/items?expiring=true" class="row" style="gap:8px;align-items:flex-start">
+          <span class="badge" :class="attention.expired ? 'danger' : 'warn'">{{ severityLabel(attention.expired ? 'expired' : 'expiringSoon') }}</span>
+          <span>
+            <span v-for="i in attention.expiringItems.slice(0, 3)" :key="i.id" style="display:block">
+              {{ i.name }}
+              <RowReason :reason="i.reason" :row="i" />
+            </span>
+            <span v-if="attention.expiringSoon > 3">…</span>
+          </span>
         </router-link>
       </div>
     </div>
@@ -105,7 +170,7 @@ const tiles = () => [
     </div>
     <div v-else class="card">
       <EmptyState icon="📦" title="No items yet"
-                  hint="Create your first item to start tracking your inventory.">
+                  hint="Add an item to start your inventory.">
         <button @click="router.push('/items')">Go to items</button>
       </EmptyState>
     </div>

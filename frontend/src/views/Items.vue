@@ -3,7 +3,8 @@ import { ref, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
-import { money } from '../format'
+import { money, expiryBadge } from '../format'
+import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import ItemCard from '../components/ItemCard.vue'
@@ -23,19 +24,37 @@ const bins = ref([])
 const labels = ref([])
 
 const q = ref(route.query.q || '')
+// Data-completeness gap filter (?missing=<gap> from the Report's completeness
+// card): narrows the list to the items lacking that key fact.
+const missing = ref(route.query.missing || '')
+// ?expiring=true (the dashboard's "expired or expiring" row): only items that
+// have expired or expire within 30 days, soonest first.
+const expiring = ref(route.query.expiring === 'true')
 const locationFilter = ref('')
 const labelFilter = ref('')
-const orderBy = ref('name')
+// The dropdown always says how the list is sorted, and that is always what is
+// sent: the expiring filter starts on "Expiry date" (soonest first), and
+// picking "Name" there really sorts by name.
+const orderBy = ref(expiring.value ? 'expiresOn' : 'name')
 const includeArchived = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
+const isOwner = ref(false)
 const view = ref(localStorage.getItem(ITEM_VIEW) || 'grid')
 const page = ref(1)
 const pageSize = 24
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasFilters = computed(
-  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value),
+  () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value
+    || expiring.value),
 )
+// The active completeness gap (?missing= from a Report link), if any — shown
+// next to the list so the filter is never implicit.
+const missingLabel = computed(() => COMPLETENESS_LABELS[missing.value] || missing.value)
+
+// "expired" / "expires in Nd" badge for a list row; null when there is no
+// expiry or it is more than 30 days out.
+const expiry = (i) => expiryBadge(i.expiresOn)
 
 // --- Bulk selection -------------------------------------------------------
 // Selection is scoped to the items currently loaded (this page). A filter
@@ -78,6 +97,8 @@ function setView(v) {
 
 function resetFilters() {
   q.value = ''
+  missing.value = ''
+  expiring.value = false
   locationFilter.value = ''
   labelFilter.value = ''
   includeArchived.value = false
@@ -86,6 +107,8 @@ function resetFilters() {
 async function fetchItems() {
   const params = new URLSearchParams()
   if (q.value) params.set('q', q.value)
+  if (missing.value) params.set('missing', missing.value)
+  if (expiring.value) params.set('expiring', 'true')
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
@@ -135,7 +158,7 @@ async function runBulk(label, fn) {
     // Persistent error toast (see ui.toast): names how many succeeded so a
     // partial failure can't be missed. Successful items are reflected by the
     // reload below; the rest keep their old state.
-    ui.error(`${label} failed after ${ok} of ${targets.length}: ${e.message}`)
+    ui.error(`${label} ${ok} of ${targets.length} items, then an error stopped the action: ${e.message}`)
   } finally {
     // Clear the selection and reload BEFORE re-enabling controls, so the
     // action bar can't re-fire against an already-applied selection.
@@ -157,7 +180,7 @@ async function moveSelected() {
   const name = dest?.name || 'destination'
   const patch = kind === 'bin' ? { binId: id } : { binId: null, locationId: id }
   const prefix = kind === 'bin' ? '🗃️ ' : '📍 '
-  await runBulk(`Moved to ${prefix}${name} —`, (it) => api.patch('/items/' + it.id, patch))
+  await runBulk(`Moved to ${prefix}${name}:`, (it) => api.patch('/items/' + it.id, patch))
 }
 
 async function labelSelected() {
@@ -165,7 +188,7 @@ async function labelSelected() {
   labelTarget.value = ''
   if (!id) return
   const name = labels.value.find((l) => l.id === id)?.name || 'label'
-  await runBulk(`Labelled “${name}” —`, (it) => {
+  await runBulk(`Added label “${name}”:`, (it) => {
     const ids = Array.from(new Set([...(it.labels || []).map((l) => l.id), id]))
     return api.patch('/items/' + it.id, { labelIds: ids })
   })
@@ -173,14 +196,14 @@ async function labelSelected() {
 
 async function archiveSelected() {
   const n = selectedItems.value.length
-  if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}? They’ll be hidden from the default list, not deleted.` }))
+  if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}?`, body: 'Archived items do not show in the list unless you turn on Archived. This does not delete them.' }))
     return
   await runBulk('Archived', (it) => api.patch('/items/' + it.id, { archived: true }))
 }
 
 async function hideSelected() {
   const n = selectedItems.value.length
-  if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault? They disappear from every list, search and total until you unlock with the passphrase — not deleted.` }))
+  if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault?`, body: 'Hidden items do not show in any list, search or total until you unlock the vault with the passphrase. This does not delete them.' }))
     return
   await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }))
   await loadVault()
@@ -193,44 +216,74 @@ async function unlockVault() {
   // prompt appears, the server answers "no passphrase is set", and there is
   // nowhere in the app to set one.
   if (!vault.value.configured) return setVaultPassphrase()
-  const phrase = prompt('Vault passphrase — hidden items stay hidden until it matches:')
+  const phrase = prompt('Enter the vault passphrase to show the hidden items:')
   if (!phrase) return
   try {
     await api.post('/vault/unlock', { phrase })
     await loadVault(); await load()
   } catch (e) {
-    ui.error(e.status === 403 ? 'That passphrase isn’t right.'
-      : e.status === 429 ? 'Too many attempts — wait a moment.'
-      : (e.message || 'Could not unlock.'))
+    ui.error(e.status === 403 ? 'The passphrase is not correct.'
+      : e.status === 429 ? 'Too many attempts. Wait, then try again.'
+      : (e.message || 'Cannot unlock the vault.'))
   }
 }
 
 async function setVaultPassphrase() {
   const changing = vault.value.configured
   const phrase = prompt(changing
-    ? 'New vault passphrase:'
-    : 'Choose a vault passphrase. Hidden items stay hidden until it is entered — there is no recovery if you forget it.')
+    ? 'Enter the new vault passphrase:'
+    : 'If you forget this passphrase, you cannot get the hidden items back. Enter a vault passphrase:')
   if (!phrase) return
-  if (prompt('Type it again to confirm:') !== phrase) {
-    ui.error('Those didn’t match — nothing was changed.')
+  if (prompt('Enter the passphrase again:') !== phrase) {
+    ui.error('The two passphrases are not the same. Nothing changed.')
     return
   }
   const body = { phrase }
   if (changing) {
     // The server requires this too; asking here just gives a clearer failure.
-    body.currentPhrase = prompt('Current passphrase (required to change it):') || ''
+    body.currentPhrase = prompt('Enter the current passphrase:') || ''
   }
   try {
     await api.post('/vault/passphrase', body)
-    await loadVault()
-    ui.success(changing ? 'Vault passphrase changed.' : 'Vault passphrase set.')
+    await loadVault(); await load()
+    ui.toast(changing ? 'Vault passphrase changed. The vault is now locked for everyone, you included.' : 'Vault passphrase set.')
   } catch (e) {
     // Both are 403 (a 401 would read as "signed out"); the server body tells
     // a wrong current passphrase apart from a non-owner.
-    ui.error(e.status === 403 && /passphrase/.test(e.message || '') ? 'That current passphrase isn’t right.'
-      : e.status === 403 ? 'Only the household owner can set the vault passphrase.'
-      : (e.message || 'Could not set the passphrase.'))
+    ui.error(e.status === 403 && /passphrase/.test(e.message || '') ? 'The current passphrase is not correct.'
+      : e.status === 403 ? 'Only a household owner can set the vault passphrase.'
+      : (e.message || 'Cannot set the passphrase.'))
   }
+}
+
+// Forgot the passphrase: the way back, at the price of what's inside. The server's preview
+// says what goes, as a count: it is the one thing a preview here can't name. The confirm
+// repeats that count, so what goes is what was agreed to, and the toast says what went.
+const hiddenItems = (n) => `${n} hidden item${n === 1 ? '' : 's'}`
+async function resetVault() {
+  try {
+    const { willDestroy: n, warning } = await api.post('/vault/reset', {})
+    if (!await confirm({
+      title: n ? `Reset the vault and delete ${hiddenItems(n)}?` : 'Reset the vault?',
+      body: warning,
+      confirmLabel: n ? `Delete ${hiddenItems(n)}` : 'Reset vault',
+      danger: true,
+    })) return
+    const done = await api.post('/vault/reset', { confirm: true, willDestroy: n })
+    if (done.confirmed !== true) {
+      ui.error('HomeHoard did not reset the vault. It deleted nothing.')
+    } else {
+      ui.toast(done.destroyed ? `Vault reset: ${hiddenItems(done.destroyed)} deleted.` : 'Vault reset.')
+    }
+    if (done.filesLeft) {
+      ui.error(`HomeHoard cannot delete ${done.filesLeft} of their files from the disk. Backups made here do not include these files. The person who runs the server can delete them.`)
+    }
+  } catch (e) {
+    ui.error(e.status === 429 ? 'Too many attempts. Wait an hour, then try again.'
+      : e.status === 409 ? 'The hidden items changed before you confirmed, so HomeHoard deleted nothing. Select Reset vault again to see the new count.'
+      : (e.message || 'Cannot reset the vault.'))
+  }
+  await loadVault(); await load()
 }
 
 async function lockVault() {
@@ -241,7 +294,7 @@ async function lockVault() {
 async function loadVault() {
   // Non-fatal for the list, but say so: a stale vault state hides the lock/unlock controls.
   try { vault.value = await api.get('/vault/status') } catch (e) {
-    ui.error('Couldn’t load the vault status. ' + (e.message || 'Reload the page to try again.'))
+    ui.error('Cannot load the vault status. ' + (e.message || 'Load the page again.'))
   }
 }
 
@@ -250,20 +303,31 @@ async function deleteSelected() {
   // Name what is about to go: up to 5 items, then a count of the rest.
   const names = selectedItems.value.slice(0, 5).map((i) => i.name).join(', ')
   const more = n > 5 ? ` and ${n - 5} more` : ''
-  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. Their placements, photos, maintenance and checkout history are deleted too. This can’t be undone.`, confirmLabel: 'Delete', danger: true }))) return
+  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. This also deletes their placements, photos, maintenance and checkout history. You cannot undo this.`, confirmLabel: 'Delete', danger: true }))) return
   await runBulk('Deleted', (it) => api.del('/items/' + it.id))
 }
 
 let timer
-watch([q, locationFilter, labelFilter, orderBy, includeArchived], () => {
+watch([q, missing, expiring, locationFilter, labelFilter, orderBy, includeArchived], () => {
   clearSelection()
   page.value = 1
   clearTimeout(timer)
   timer = setTimeout(load, 250)
 })
 loadVault()
+// Hides what only an owner can do; the server enforces it either way.
+api.get('/me').then((me) => { isOwner.value = !!me.isOwner }).catch(() => {})
 watch(page, load)
 watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
+watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.value = v || '' } })
+watch(() => route.query.expiring, (v) => { expiring.value = v === 'true' })
+// "Expiry date" is offered only with the expiring filter (every row then has a
+// date): turning the filter on starts it soonest first unless a sort was
+// picked, and turning it off falls back from a sort that is no longer offered.
+watch(expiring, (on) => {
+  if (on && orderBy.value === 'name') orderBy.value = 'expiresOn'
+  if (!on && orderBy.value === 'expiresOn') orderBy.value = 'name'
+})
 
 </script>
 
@@ -298,21 +362,27 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
       <option value="createdAt">Newest</option>
       <option value="updatedAt">Recently updated</option>
       <option value="purchasePrice">Price</option>
+      <option v-if="expiring" value="expiresOn">Expiry date</option>
     </select>
     <label class="row" style="gap:6px;font-size:0.85rem">
       <input type="checkbox" v-model="includeArchived" /> Archived
     </label>
     <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
          feature discoverable; showing what they are would defeat it. -->
-    <button v-if="vault.hiddenCount || !vault.locked || vault.configured" class="ghost sm"
-            :title="!vault.configured ? 'Set a passphrase to start using the vault'
-              : vault.locked ? 'Hidden items are not shown anywhere' : 'Hidden items are visible in this session'"
+    <button v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="ghost sm"
+            :title="!vault.configured ? 'Set a passphrase to use the vault'
+              : vault.locked ? 'Unlock the vault to show the hidden items' : 'Hidden items show for 12 hours, or until you lock the vault'"
             @click="vault.locked ? unlockVault() : lockVault()">
       {{ !vault.configured ? '🔑 Set vault passphrase'
-         : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Hidden shown — lock' }}
+         : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Lock vault' }}
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
-            @click="setVaultPassphrase">Change phrase</button>
+            @click="setVaultPassphrase">Change passphrase</button>
+    <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
+            title="Use this if you forgot the passphrase. It deletes the hidden items."
+            @click="resetVault">Reset vault</button>
+    <span v-if="expiring" class="chip" title="The list shows only items that expired or that expire within 30 days">Expired or expiring</span>
+    <span v-if="missing" class="chip" :title="`The list shows only items without this information`">{{ missingLabel }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
   </div>
 
@@ -353,7 +423,7 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
     <label class="select-all">
       <input type="checkbox" :checked="allOnPageSelected"
              :indeterminate.prop="someSelected" @change="toggleAll" />
-      <span>{{ allOnPageSelected ? 'Deselect' : 'Select' }} all {{ items.length }} on this page</span>
+      <span>{{ allOnPageSelected ? 'Clear' : 'Select' }} all {{ items.length }} on this page</span>
     </label>
 
     <div v-if="view === 'grid'" class="card-grid">
@@ -363,6 +433,9 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
                  :aria-label="'Select ' + i.name" @change="toggle(i.id)" />
         </label>
         <ItemCard :item="i" />
+        <div v-if="expiry(i)" class="grid-expiry">
+          <span class="badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
+        </div>
       </div>
     </div>
 
@@ -388,6 +461,7 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
             </td>
             <td>
               <router-link :to="'/items/' + i.id" @click.stop><strong>{{ i.name }}</strong></router-link>
+              <span v-if="expiry(i)" class="badge" :class="expiry(i).tone" style="margin-left:6px;white-space:nowrap">{{ expiry(i).text }}</span>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the
@@ -418,7 +492,7 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
   <!-- Filtered-empty: matched nothing, but items exist -->
   <div v-else-if="hasFilters" class="card">
     <EmptyState icon="🔍" title="No items match these filters"
-                hint="Try a different search, or clear the filters to see everything.">
+                hint="Change the search, or clear the filters to see all items.">
       <button class="secondary" @click="resetFilters">Clear filters</button>
     </EmptyState>
   </div>
@@ -426,8 +500,14 @@ watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
   <!-- First-run: no items at all -->
   <div v-else class="card">
     <EmptyState icon="📦" title="No items yet"
-                hint="Items are the things you own — tools, gadgets, keepsakes. Add your first one to start tracking where it lives.">
+                hint="An item is a thing that you own, for example a drill. Add an item to record where it is.">
       <button @click="ui.openCreate('item')">＋ Add your first item</button>
     </EmptyState>
   </div>
 </template>
+
+<style scoped>
+/* The expiry badge rides under the grid card, clear of the select checkbox
+   and the card's own link layer. */
+.grid-expiry { margin-top: 6px; }
+</style>

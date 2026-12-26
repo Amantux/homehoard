@@ -14,18 +14,22 @@ from .maintenance import MaintenanceEntry  # noqa: F401
 from .checkout import CheckoutEntry  # noqa: F401
 from .notifier import Notifier  # noqa: F401
 from .app_setting import AppSetting  # noqa: F401
-from .vault import VaultUnlock  # noqa: F401
+from .vault import VaultAttempt, VaultUnlock  # noqa: F401
 from .chat import ChatSession, ChatMessage  # noqa: F401
 from .job import Job  # noqa: F401
 from .ai_suggestion import AiSuggestion  # noqa: F401
+from .stocktake import Stocktake, StocktakeLine  # noqa: F401
 
 __all__ = [
     "VaultUnlock",
+    "VaultAttempt",
     "AppSetting",
     "ChatSession",
     "ChatMessage",
     "Job",
     "AiSuggestion",
+    "Stocktake",
+    "StocktakeLine",
     "Group",
     "GroupInvitation",
     "User",

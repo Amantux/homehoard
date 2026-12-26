@@ -34,17 +34,17 @@ export class ApiError extends Error {
   }
 }
 
-export const NETWORK_ERROR_MESSAGE = "Can't reach HomeHoard. Check the add-on is running."
+export const NETWORK_ERROR_MESSAGE = 'Cannot reach HomeHoard. Make sure that HomeHoard is running.'
 
 // Message for a failure whose body isn't our JSON (proxy HTML page, plain text).
 function curatedMessage(status, requestId) {
   if (status === 401) return 'Sign in again.'
-  if (status === 403) return "You don't have permission to do that."
+  if (status === 403) return 'You do not have permission to do this.'
   if (status === 404) return 'Not found.'
-  if (status === 413) return 'That upload is too large.'
-  if (status === 429) return 'Too many requests — try again in a moment.'
-  if (status >= 500) return `HomeHoard hit an error${requestId ? ` (request ${requestId})` : ''}. Try again.`
-  return `Request failed (${status}).`
+  if (status === 413) return 'The upload is too large. Use a smaller file.'
+  if (status === 429) return 'Too many requests. Wait a moment, then try again.'
+  if (status >= 500) return `HomeHoard had an error${requestId ? ` (request ${requestId})` : ''}. Try again.`
+  return `The request failed (${status}).`
 }
 
 export function errorFromResponse(status, data) {
@@ -109,6 +109,11 @@ export const api = {
   patch: (p, b) => request('PATCH', p, b),
   del: (p) => request('DELETE', p),
   upload: (p, form) => request('POST', p, form, true),
+  // Reports: the backend registry is the source of truth for what reports exist
+  // (GET /api/v1/reports lists them) and builds a single one from it
+  // (GET /api/v1/reports/<id>).
+  getReports: () => request('GET', '/reports'),
+  getReport: (id) => request('GET', '/reports/' + encodeURIComponent(id)),
 }
 
 // POST that consumes a newline-delimited-JSON (NDJSON) streaming response,

@@ -37,6 +37,7 @@ ROUTES = {
     "attachments": ("put", _attachment),
     "bins": ("post", lambda c: f"{H}/bins"),
     "chat": ("post", lambda c: f"{H}/chat"),
+    "checkout": ("post", lambda c: f"{H}/items/{_item(c)}/checkout/snooze"),
     "groups": ("put", lambda c: f"{H}/groups"),
     "holdings": ("post", lambda c: f"{H}/items/{_item(c)}/holdings"),
     "items": ("post", lambda c: f"{H}/items"),
@@ -46,8 +47,10 @@ ROUTES = {
     "misc": ("put", lambda c: f"{H}/settings/chat"),
     "notifiers": ("post", lambda c: f"{H}/notifiers"),
     "qrtags": ("post", lambda c: f"{H}/qr-tags"),
+    "stocktakes": ("post", lambda c: f"{H}/stocktakes"),
     "tokens": ("post", lambda c: f"{H}/tokens"),
     "users": ("post", lambda c: f"{H}/users/login"),
+    "vault": ("post", lambda c: f"{H}/vault/unlock"),
 }
 
 

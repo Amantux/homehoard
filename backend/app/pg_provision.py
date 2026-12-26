@@ -19,8 +19,10 @@ the Shared PostgreSQL add-on is app-neutral and creates one database + role per 
 """
 import json
 import os
+import re
 import sys
 import urllib.request
+from urllib.parse import urlsplit
 
 DSN_FILENAME = ".database_url"
 API_PORT = 8087
@@ -30,6 +32,12 @@ APP_NAME = "homehoard"
 # SQLite rather than persist something we can't load.
 DSN_PREFIX = "postgresql+psycopg://"
 _SUPERVISOR_TIMEOUT = 5
+# The Shared PostgreSQL add-on, by EXACT slug: installed from its repository the
+# Supervisor prefixes an 8-hex repository hash; installed locally it is
+# `local_`-prefixed. A substring match on "postgres" would hand the provisioning
+# bearer token to any add-on a user installs with that word in its name.
+_SHARED_POSTGRES_SLUG_RE = re.compile(r"^(?:[0-9a-f]{8}|local)_shared_postgres$|^shared_postgres$")
+_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,251}[A-Za-z0-9])?$")
 
 
 def _log(message: str) -> None:
@@ -61,19 +69,66 @@ def _supervisor_addons() -> list:
 
 def _discovery_config():
     """The shared_postgres discovery message config ({host, port, provision_url,
-    token}), if the Supervisor exposes the discovery list to us. Best-effort."""
+    token}), if the Supervisor exposes the discovery list to us. Best-effort.
+
+    Only a message whose sender (the Supervisor-attested ``addon`` slug) is the
+    exact Shared PostgreSQL slug is accepted: any add-on may post a
+    ``shared_postgres`` discovery, and its token/provision_url would otherwise be
+    used as the provisioning bearer token."""
     data = _supervisor_get("/discovery")
     messages = data.get("discovery", []) if isinstance(data, dict) else (data or [])
     for msg in messages:
-        if isinstance(msg, dict) and msg.get("service") == "shared_postgres":
+        if (
+            isinstance(msg, dict)
+            and msg.get("service") == "shared_postgres"
+            and _is_shared_postgres_slug(msg.get("addon"))
+        ):
             return msg.get("config") or {}
     return None
 
 
+def _is_shared_postgres_slug(slug) -> bool:
+    return isinstance(slug, str) and bool(_SHARED_POSTGRES_SLUG_RE.match(slug))
+
+
+def _shared_postgres_hosts() -> list:
+    """Hostnames of the Shared PostgreSQL add-on(s), taken from the Supervisor's
+    own add-on info (never from a discovery message)."""
+    hosts = []
+    for addon in _supervisor_addons():
+        slug = addon.get("slug", "") if isinstance(addon, dict) else ""
+        if not _is_shared_postgres_slug(slug):
+            continue
+        info = _supervisor_get(f"/addons/{slug}/info") or {}
+        host = str(info.get("hostname") or addon.get("hostname") or slug.replace("_", "-"))
+        if _HOSTNAME_RE.match(host) and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def _discovered_url_is_trusted(url, hosts) -> bool:
+    """A discovery-supplied provision URL is only usable if it is plain http, has
+    no credentials, and points at a host the Supervisor itself reports for the
+    Shared PostgreSQL add-on. Anything else would receive our bearer token."""
+    try:
+        parts = urlsplit(str(url))
+        _ = parts.port  # raises ValueError on a malformed port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "http"
+        and parts.username is None
+        and parts.password is None
+        and (parts.hostname or "").lower() in {h.lower() for h in hosts}
+    )
+
+
 def _candidate_provision_urls(cfg):
     """Provisioning-API URLs to try, most-specific first: the discovered
-    provision_url, then hostnames from the Supervisor add-on list, then fixed
-    internal-DNS fallbacks."""
+    provision_url (only if it passes ``_discovered_url_is_trusted``), then one
+    per Shared PostgreSQL add-on host reported by the Supervisor. Every URL is
+    ``http://`` with a Supervisor-reported host."""
+    hosts = _shared_postgres_hosts()
     urls, seen = [], set()
 
     def add(url):
@@ -82,16 +137,12 @@ def _candidate_provision_urls(cfg):
             urls.append(url)
 
     if cfg and cfg.get("provision_url"):
-        add(cfg["provision_url"])
-    for addon in _supervisor_addons():
-        slug, name = str(addon.get("slug", "")), str(addon.get("name", ""))
-        if "postgres" not in f"{name} {slug}".lower():
-            continue
-        info = _supervisor_get(f"/addons/{slug}/info") or {}
-        host = info.get("hostname") or addon.get("hostname")
-        if host:
-            add(f"http://{host}:{API_PORT}/provision")
-    for host in ("local-shared-postgres", "local-shared_postgres", "shared-postgres"):
+        if _discovered_url_is_trusted(cfg["provision_url"], hosts):
+            add(cfg["provision_url"])
+        else:
+            _log("ignoring discovered provision_url: not http:// to a Supervisor-reported "
+                 "Shared PostgreSQL host")
+    for host in hosts:
         add(f"http://{host}:{API_PORT}/provision")
     return urls
 
@@ -110,6 +161,10 @@ def _existing_sqlite_has_data() -> bool:
 
 
 def _provision(url: str, token: str):
+    # Defence in depth at the point of use: the bearer token only ever goes out
+    # over plain http:// to the add-on network; any other scheme is rejected.
+    if urlsplit(url).scheme != "http":
+        raise ValueError("provision URL must use http://")
     payload = json.dumps({"app": APP_NAME}).encode()
     req = urllib.request.Request(
         url, data=payload, method="POST",
@@ -142,7 +197,7 @@ def main() -> int:
                 # one path that returned silently: an operator reading the log
                 # could not tell "using the provisioned database" apart from
                 # "provisioning never ran".
-                _log("using the previously provisioned shared PostgreSQL")
+                _log("using the shared PostgreSQL database from an earlier start")
                 return 0
 
     # Don't strand existing data: if a populated SQLite DB is present and the
@@ -151,28 +206,28 @@ def main() -> int:
     # to move the data over. (With migrate_from_sqlite on we DO provision, and
     # _maybe_boot_migrate copies SQLite into the new database before serving.)
     if _existing_sqlite_has_data() and not settings.MIGRATE_FROM_SQLITE:
-        _log("use_shared_postgres is on but a local SQLite database already holds data; "
-             "staying on SQLite so nothing is stranded. Set migrate_from_sqlite: true as "
-             "well to copy it into the shared PostgreSQL on the next start")
+        _log("use_shared_postgres is on, but the local SQLite database has data, so HomeHoard "
+             "stays on SQLite. To copy the data to the shared PostgreSQL, turn on "
+             "migrate_from_sqlite and restart")
         return 0
 
     if not os.environ.get("SUPERVISOR_TOKEN"):
-        _log("use_shared_postgres is set but not running under Home Assistant; "
-             "staying on SQLite")
+        _log("use_shared_postgres works only in Home Assistant. "
+             "HomeHoard stays on SQLite")
         return 0
 
     cfg = _discovery_config()
     token = (settings.POSTGRES_PROVISION_TOKEN or (cfg or {}).get("token") or "").strip()
     if not token:
-        _log("no provisioning token available — set 'postgres_provision_token' to the "
-             "Shared PostgreSQL add-on's token (its Log/Settings shows it). "
-             "Staying on SQLite")
+        _log("there is no provisioning token, so HomeHoard stays on SQLite. Set "
+             "'postgres_provision_token' to the token of the Shared PostgreSQL "
+             "add-on (its Log or Settings shows it)")
         return 0
 
-    # Candidates are ordered most-trusted first (discovery message, then
-    # Supervisor-/addons-identified hosts, then fixed add-on DNS names). HA
-    # add-ons share a semi-trusted internal network; the DSN-scheme check below
-    # is the backstop against a bad/foreign response being persisted.
+    # Candidates are http:// URLs on hosts the Supervisor reported for the exact
+    # Shared PostgreSQL slug. HA add-ons share a semi-trusted internal network;
+    # the DSN-scheme check below is the backstop against a bad/foreign response
+    # being persisted.
     for url in _candidate_provision_urls(cfg):
         try:
             dsn = _provision(url, token)
@@ -188,11 +243,11 @@ def main() -> int:
         fd = os.open(dsn_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(dsn)
-        _log("provisioned shared PostgreSQL; using it")
+        _log("created a shared PostgreSQL database and now uses it")
         return 0
 
-    _log("Shared PostgreSQL add-on not reachable; staying on SQLite "
-         "(will retry next start)")
+    _log("cannot reach the Shared PostgreSQL add-on, so HomeHoard stays on SQLite. "
+         "It tries again at the next start")
     return 0
 
 

@@ -2,10 +2,16 @@
 import { computed, nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { expiryBadge } from '../format'
 import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import RowReason from '../components/RowReason.vue'
+import SnoozeControl from '../components/SnoozeControl.vue'
+import { headerFor } from '../utils/reason'
 import { useLoader } from '../components/useLoader'
+import { useSnooze } from '../components/useSnooze'
+import { isSnoozed } from '../utils/snooze'
 
 // One tap writes stock with no confirmation, so the row under the pointer must be
 // the row the user aimed at. A list that moved on every tap put the NEXT item under
@@ -36,8 +42,23 @@ const { loading, error, reload: load, refresh } = useLoader(async () => {
   if (before === writesDone) await placeRows(items)
 })
 
+// Can't buy it this week? Snooze it: the digest, Home Assistant's to-do list and
+// the Dashboard go quiet on it, this list keeps it, dimmed and still buyable —
+// buying it ends the snooze on the server. The row keeps its slot either way.
+const { snoozing, snooze, clear } = useSnooze({
+  url: (r) => `/items/${r.id}/snooze`,
+  apply: (r, until) => { rows.value = rows.value.map((x) => (x.id === r.id ? { ...x, snoozedUntil: until } : x)) },
+  onGone: () => refresh(),
+})
+
 const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
+// The "What counts here" line, phrased from the rules the rows actually carry;
+// null (no header) while the list is loading, empty, or reason-free.
+const header = computed(() => headerFor(rows.value))
 const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${r.suggestedQuantity}`)
+// Every row here is low; the server flags the ones also expiring soon (same
+// window as the digest), so the badge and the row flag share that one answer.
+const expiry = (r) => (r.isExpiringSoon ? expiryBadge(r.expiresOn) : null)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
 // join at the end, and a row only leaves if something else took it off the list. A
@@ -98,16 +119,16 @@ async function markBought(r) {
     rows.value = rows.value.map((x) => (x.id === r.id ? res : x))
     // Buying the suggestion clears an item, so this means the number on the button
     // had gone out of date: someone used some since the list loaded.
-    const stillLow = res.isLow ? ', still at or below its restock level' : ''
-    ui.toast(`Bought ${res.bought} — “${res.name}” now has ${res.onHand} on hand${stillLow}`)
+    const stillLow = res.isLow ? ', which is still at or below its minimum' : ''
+    ui.toast(`Added ${res.bought}. You now have ${res.onHand} of “${res.name}”${stillLow}`)
   } catch (e) {
     if (e.status === 409) {
       multiPlaced.value[r.id] = true
-      ui.toast(`“${r.name}” is kept in more than one place. Edit its placements to say where the new stock went.`, 'info')
+      ui.toast(`“${r.name}” is in more than one place. Edit its placements to record where you put the new stock.`, 'info')
       await nextTick()
       document.getElementById(`placements-${r.id}`)?.focus() // the button it replaced had focus
     } else {
-      ui.error(e.status === 404 ? `“${r.name}” is no longer available.` : e.message || `Could not record that for “${r.name}”.`)
+      ui.error(e.status === 404 ? `“${r.name}” is no longer available.` : e.message || `Cannot record the purchase of “${r.name}”.`)
       refresh() // a 404 or 422 means this row is out of date
     }
   } finally {
@@ -130,9 +151,9 @@ async function undoBought(r) {
     writesDone++
     if (after.quantity === res.previousOnHand) {
       rows.value = rows.value.map((x) => (x.id === r.id ? { ...before, onHand: res.previousOnHand } : x))
-      ui.toast(`Undone — “${res.name}” is back to ${res.previousOnHand}`)
+      ui.toast(`Purchase undone. You have ${res.previousOnHand} of “${res.name}”`)
     } else {
-      ui.error(`Couldn’t undo — “${res.name}” changed since then (now ${after.quantity}). Adjust it on its item page.`)
+      ui.error(`Cannot undo: the quantity of “${res.name}” changed after that (now ${after.quantity}). Change it on the item page.`)
     }
     delete bought.value[r.id]
   } catch (e) {
@@ -140,9 +161,9 @@ async function undoBought(r) {
     // stand, so don't claim it is gone. A failure keeps the row, so Undo can be retried.
     if (e.status === 404) {
       delete bought.value[r.id]
-      ui.toast(`“${res.name}” is no longer available here, so this can’t be undone.`, 'info')
+      ui.toast(`“${res.name}” is no longer available here, so you cannot undo this.`, 'info')
     } else {
-      ui.error(e.message || `Could not undo that for “${res.name}”.`)
+      ui.error(e.message || `Cannot undo the purchase of “${res.name}”.`)
     }
   } finally {
     delete busy.value[r.id]
@@ -157,19 +178,32 @@ async function undoBought(r) {
     <span v-if="lowCount" class="badge warn">{{ lowCount }} low</span>
     <div class="grow"></div>
   </div>
+  <p v-if="header" class="muted counts-header">{{ header }}</p>
 
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!rows.length" icon="🛒" title="Nothing is running low"
-              hint="Give a consumable a Min quantity on its item page — when it drops to that level it shows up here with how much to buy." />
+              hint="Set a minimum quantity on the page of an item. When the quantity is at or below the minimum, the item shows here with the amount to buy." />
 
   <div v-else class="card card-flush restock-table">
     <table>
       <thead><tr><th>Item</th><th>On hand</th><th class="roomy-only">Restock at</th><th class="roomy-only">Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id" class="clickable" :class="{ done: bought[r.id] }"
+        <tr v-for="r in rows" :key="r.id" class="clickable"
+            :class="{ done: bought[r.id], expiring: r.isExpiringSoon, snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
-          <td><router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link></td>
+          <td>
+            <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <span v-if="expiry(r)" class="badge" :class="expiry(r).tone" style="margin-left:6px">{{ expiry(r).text }}</span>
+            <RowReason :reason="r.reason" :row="r" />
+            <!-- In the name cell, not beside the one-tap button: that cell is
+                 the row's single action (the focus hand-off counts on it).
+                 @click.stop: acting must not also navigate. -->
+            <div v-if="!bought[r.id]" @click.stop>
+              <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
+                             @snooze="snooze(r, $event)" @clear="clear(r)" />
+            </div>
+          </td>
           <td>{{ r.onHand }}</td>
           <td class="roomy-only">{{ r.threshold }}</td>
           <td class="roomy-only">
@@ -200,8 +234,14 @@ async function undoBought(r) {
    The bottom margin clears the chat button (fixed, 24px up and 56px tall), which
    would otherwise sit on the last row's button at full scroll. */
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
+/* The header line sits tight under the title and above the list. */
+.counts-header { margin: -14px 0 14px; }
 .restock-table .badge { white-space: nowrap; }
 .restock-table tr.done td { color: var(--muted); }
+/* Low AND expiring: a warning edge on the row's first cell — the same visual
+   language as the dashboard's "Needs attention" cards. Every row here is low,
+   so the server's isExpiringSoon flag is the whole condition. */
+.restock-table tr.expiring td:first-child { border-left: 3px solid var(--warning); }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
 .restock-table button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }

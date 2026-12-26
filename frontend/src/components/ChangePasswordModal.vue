@@ -23,18 +23,18 @@ async function submit() {
   if (busy.value) return
   fieldErrors.value = {}
   if (next.value !== confirm.value) {
-    fieldErrors.value = { confirm: "Passwords don't match." }
+    fieldErrors.value = { confirm: 'The passwords are not the same. Enter them again.' }
     return
   }
   busy.value = true
   try {
     const res = await api.put('/users/change-password', { current: current.value, new: next.value })
     setToken(res.token)
-    ui.toast('Password changed. Other sessions were signed out.')
+    ui.toast('Password changed. Your other sessions are signed out.')
     emit('close')
   } catch (e) {
     // 400 = wrong current password; 422 = the new one fails the length rules.
-    if (e instanceof ApiError && e.status === 400) fieldErrors.value = { current: 'Current password is incorrect.' }
+    if (e instanceof ApiError && e.status === 400) fieldErrors.value = { current: 'The current password is not correct.' }
     else if (e instanceof ApiError && e.status === 422) fieldErrors.value = { new: e.message }
     else ui.error(e.message)
   } finally {

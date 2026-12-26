@@ -70,7 +70,8 @@ def _convert(to_numeric: bool) -> None:
         # otherwise the retry dies with "table _alembic_tmp_items already
         # exists" — which is what "idempotent" has to mean here.
         for table in _COLUMNS:
-            op.execute(f'DROP TABLE IF EXISTS "_alembic_tmp_{table}"')
+            op.execute("DROP TABLE IF EXISTS " + bind.dialect.identifier_preparer
+                       .quote_identifier(f"_alembic_tmp_{table}"))
         op.execute("PRAGMA foreign_keys=OFF")
     try:
         for table, columns in _COLUMNS.items():
@@ -88,8 +89,10 @@ def _convert(to_numeric: bool) -> None:
                         # Postgres needs to be told how to reinterpret the
                         # values; SQLite ignores this because batch mode
                         # rebuilds the table.
-                        postgresql_using=f"{column}::numeric(12,2)" if to_numeric
-                        else f"{column}::double precision",
+                        postgresql_using=(
+                            bind.dialect.identifier_preparer.quote(column)
+                            + ("::numeric(12,2)" if to_numeric
+                               else "::double precision")),
                     )
     finally:
         if sqlite:

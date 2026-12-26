@@ -34,7 +34,7 @@ def get_provider(config=None) -> AIProvider:
     name = _configured_name(eff)
     if not name:
         raise ProviderError(
-            "No AI provider configured. Choose one in Tools → AI provider, or set "
+            "No AI provider is set. Select one in Tools → AI provider, or set "
             "HBOX_AI_PROVIDER (ollama, ollama_cloud, openai, or claude).")
     if name not in _REGISTRY:
         raise ProviderError(f"Unknown AI provider '{name}'.")
@@ -63,12 +63,12 @@ def provider_for(provider=None, model=None, base_url=None, api_key=None) -> AIPr
     eff = effective_for(provider, model, base_url=base_url, api_key=api_key)
     name = _configured_name(eff)
     if not name:
-        raise ProviderError("No AI provider configured.")
+        raise ProviderError("No AI provider is set.")
     if name not in _REGISTRY:
         raise ProviderError(f"Unknown AI provider '{name}'.")
     p = _REGISTRY[name](eff)
     if not p.available():
-        raise ProviderError(f"AI provider '{name}' is not fully configured.")
+        raise ProviderError(f"The settings of the AI provider '{name}' are not complete.")
     return p
 
 
@@ -86,7 +86,13 @@ def resolve_job_provider(kind: str, opts: dict | None = None) -> AIProvider | No
     provider = opts.get("provider") or pref["provider"]
     model = opts.get("model") or pref["model"]
     base_url = (opts.get("baseUrl") or pref["base_url"] or "").strip()
-    api_key = opts.get("apiKey") or pref["api_key"]
+    run_url = (opts.get("baseUrl") or "").strip()
+    if run_url and run_url != (pref["base_url"] or "").strip():
+        # A server named for this run alone gets only a key named with it: the stored
+        # key belongs to the stored server (HH-10).
+        api_key = opts.get("apiKey")
+    else:
+        api_key = opts.get("apiKey") or pref["api_key"]
     if not (provider or model or base_url or api_key):
         return None
     # Validated at the point of USE, not only where it was saved: this value can
@@ -94,7 +100,7 @@ def resolve_job_provider(kind: str, opts: dict | None = None) -> AIProvider | No
     if base_url:
         ok, err = llm_url_ok(base_url)
         if not ok:
-            raise ProviderError(f"the async AI server URL is not allowed: {err}")
+            raise ProviderError(f"The URL of the AI server for background tasks is not allowed: {err}")
     # Only pass the endpoint override when there IS one, so the common
     # provider/model-only call keeps its original shape — the same convention
     # this module already follows for provider=.

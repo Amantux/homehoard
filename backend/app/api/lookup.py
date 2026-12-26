@@ -7,7 +7,7 @@ from flask import Blueprint, request, jsonify
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import Item, Bin, Location, QrTag, Label
+from ..models import Item, Bin, Location, Label
 from ..auth import login_required, current_group
 from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
 from ..services import resolve
@@ -43,15 +43,11 @@ def barcode_lookup(code):
     target; a product barcode already on an item returns that item. Inventory-only
     (no network) — external product identification is /items/identify/<code>."""
     gid = current_group().id
-    tag = (
-        db.session.query(QrTag)
-        .filter(QrTag.group_id == gid,
-                db.or_(QrTag.token == code, QrTag.code == code))
-        .first()
-    )
+    tag = next(iter(vault.readable_tags(gid, code)), None)
     if not tag or tag.target is None:
         # An item already carrying this product barcode? (Duplicates are allowed —
         # two identical items share a UPC — so resolve deterministically: oldest first.)
+        # A tag on a hidden item lands here too: it reads as unregistered while locked.
         item = (vault.visible(db.session.query(Item))
                 .filter_by(group_id=gid, barcode=code)
                 .order_by(Item.created_at.asc(), Item.id.asc()).first())
@@ -184,7 +180,7 @@ def _search_bins(gid, q, limit):
             "id": b.id,
             "name": b.name,
             "where": location_path_str(b.location) if b.location else "",
-            "count": len(b.items),
+            "count": len(vault.readable_items(b.items)),
             "description": b.description or "",
         }
         for b in query.order_by(Bin.name.asc()).limit(_RANK_POOL).all()
@@ -202,7 +198,7 @@ def _search_locations(gid, q, limit):
             "id": loc.id,
             "name": loc.name,
             "where": location_path_str(loc.parent) if loc.parent else "",
-            "count": len(loc.items),
+            "count": len(vault.readable_items(loc.items)),
             "description": loc.description or "",
         }
         for loc in query.order_by(Location.name.asc()).limit(_RANK_POOL).all()
@@ -258,7 +254,7 @@ def resolve_one():
                         "error": f"Unknown type '{kind}'."}), 400
     if not q:
         return jsonify({"confidence": "none", "candidates": [],
-                        "error": "No name or id given."}), 400
+                        "error": "Enter a name or an ID."}), 400
     gid = current_group().id
 
     # An id is an unambiguous handle — never a fuzzy match.

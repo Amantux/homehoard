@@ -51,9 +51,9 @@ onMounted(async () => {
 
 const suggestions = [
   'Where is my drill?',
-  "What's in the garage?",
-  'Search for winter clothes',
-  'List my labels',
+  'What is in the garage?',
+  'Find my winter clothes',
+  'Show my labels',
 ]
 
 function toggle() {
@@ -104,7 +104,7 @@ async function sendStream(message) {
         a.content = content
         a.actions = ev.actions || []
         a.bugReportSummary = summary
-      } else if (ev.type === 'error') { errored = new Error(ev.error || 'Something went wrong.') }
+      } else if (ev.type === 'error') { errored = new Error(ev.error || 'An error occurred. Try again.') }
     })
   } catch (e) {
     if (!msgs.value[idx].content) msgs.value.splice(idx, 1)
@@ -113,6 +113,42 @@ async function sendStream(message) {
   if (errored) {
     if (!msgs.value[idx].content) msgs.value.splice(idx, 1)
     throw errored
+  }
+}
+
+// A merge the assistant PROPOSED arrives as a pending action: the model can't merge
+// (HH-04), so the user's press here runs the same REST merge as the Duplicates view,
+// and its undo payload backs the Undo button.
+async function confirmMerge(a) {
+  if (a.busy) return
+  a.busy = true
+  a.err = ''
+  try {
+    const r = await api.post(`/items/${a.confirm.keepId}/merge`, { sourceId: a.confirm.sourceId })
+    a.undo = r.undo || null
+    a.merged = true
+    ui.dataChanged()
+  } catch (e) {
+    a.err = e.message || 'Cannot merge the items.'
+  } finally {
+    a.busy = false
+  }
+}
+
+async function undoMerge(a) {
+  if (a.busy || !a.undo) return
+  a.busy = true
+  a.err = ''
+  try {
+    await api.post('/items/undo-merge', a.undo)
+    a.merged = false
+    a.undone = true
+    ui.dataChanged()
+  } catch (e) {
+    if (e.status === 404) { a.merged = false; a.undone = true } // already gone counts as undone
+    else a.err = e.message || 'Cannot undo the merge.'
+  } finally {
+    a.busy = false
   }
 }
 
@@ -132,7 +168,7 @@ async function send(text) {
       aiStatus.value = { enabled: false, provider: '' }
       if (msgs.value.length && msgs.value[msgs.value.length - 1].role === 'user') msgs.value.pop()
     } else {
-      msgs.value.push({ role: 'assistant', error: true, content: e.message || 'Something went wrong.' })
+      msgs.value.push({ role: 'assistant', error: true, content: e.message || 'An error occurred. Try again.' })
     }
   } finally {
     busy.value = false
@@ -165,12 +201,12 @@ async function send(text) {
         <div ref="body" class="pbody" role="log" aria-live="polite" aria-label="Conversation">
           <div v-if="!msgs.length" class="empty">
             <template v-if="notConfigured">
-              <p class="muted">🔌 No AI provider is set up yet. An instance admin can wire one up in
+              <p class="muted">🔌 There is no AI provider. The owner of the first household can set one up in
                 <router-link to="/tools" @click="toggle">Tools → AI provider</router-link>
-                (Ollama, a local OpenAI-compatible model, or Claude).</p>
+                (for example Ollama, a local OpenAI-compatible model or Claude).</p>
             </template>
             <template v-else>
-              <p class="muted">Ask about your inventory — where something is, what's in a location, or to tag an item.</p>
+              <p class="muted">Ask where an item is or what is in a location. You can also ask for changes, for example to add a label.</p>
               <button v-for="s in suggestions" :key="s" class="chip" @click="send(s)">{{ s }}</button>
             </template>
           </div>
@@ -183,7 +219,17 @@ async function send(text) {
               <span v-else-if="!m.error" class="muted">…</span>
             </div>
             <div v-if="m.actions && m.actions.length" class="actions">
-              <span v-for="(a, j) in m.actions" :key="j" class="action">✓ {{ a.tool.replace(/_/g, ' ') }}</span>
+              <template v-for="(a, j) in m.actions" :key="j">
+                <span v-if="a.pending && a.confirm" class="pending">
+                  <span class="action">{{ a.merged ? '✓ Merged' : a.undone ? 'Merge undone' : (a.label || 'Merge these items') }}</span>
+                  <button v-if="!a.merged && !a.undone" class="bug-btn merge-btn" :disabled="a.busy"
+                          @click="confirmMerge(a)">{{ a.busy ? 'Merging…' : 'Merge' }}</button>
+                  <button v-else-if="a.merged && a.undo" class="bug-btn undo-btn" :disabled="a.busy"
+                          @click="undoMerge(a)">{{ a.busy ? 'Undoing…' : 'Undo' }}</button>
+                  <span v-if="a.err" class="action-err" role="alert">{{ a.err }}</span>
+                </span>
+                <span v-else class="action">✓ {{ a.tool.replace(/_/g, ' ') }}</span>
+              </template>
             </div>
             <div v-if="m.bugReportSummary" class="actions">
               <button class="bug-btn" @click="ui.openBugReport({ description: m.bugReportSummary })">
@@ -197,7 +243,7 @@ async function send(text) {
 
         <div class="pfoot">
           <input ref="inputEl" v-model="input" class="pinput"
-                 :placeholder="notConfigured ? 'Set up an AI provider to chat' : 'Ask the assistant…'"
+                 :placeholder="notConfigured ? 'Set up an AI provider first' : 'Ask the assistant…'"
                  :disabled="busy || notConfigured" @keyup.enter="send()"
                  aria-label="Message the assistant" />
           <button class="send" :disabled="busy || notConfigured || !input.trim()" @click="send()">{{ busy ? 'Sending…' : 'Send' }}</button>
@@ -209,7 +255,7 @@ async function send(text) {
 
 <style scoped>
 .fab {
-  position: fixed; right: 24px; bottom: 24px;
+  position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom));
   width: 56px; height: 56px; border-radius: 50%; border: none;
   background: var(--accent); color: var(--accent-fg);
   font-size: 1.4rem; cursor: pointer; box-shadow: var(--shadow-lg); z-index: 60;
@@ -217,7 +263,7 @@ async function send(text) {
 .fab.open { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
 
 .panel {
-  position: fixed; right: 24px; bottom: 92px;
+  position: fixed; right: max(24px, env(safe-area-inset-right)); bottom: calc(92px + env(safe-area-inset-bottom));
   width: 360px; max-width: calc(100vw - 32px);
   height: 520px; max-height: calc(100vh - 128px);
   display: flex; flex-direction: column;
@@ -259,6 +305,8 @@ async function send(text) {
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   border-radius: 999px; padding: 2px 9px;
 }
+.pending { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.action-err { font-size: 0.74rem; color: var(--danger); }
 .thinking { font-size: 0.85rem; }
 
 .pfoot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }

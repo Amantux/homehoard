@@ -113,12 +113,16 @@ const nav = [
         </router-link>
         <div class="section-label">Utilities</div>
         <a href="#" class="nav-link" @click.prevent="showScanner = true"><span class="ico">📷</span> Scan QR</a>
+        <router-link to="/stocktakes" class="nav-link"><span class="ico">📋</span> Stocktake</router-link>
         <router-link to="/home-assistant" class="nav-link"><span class="ico">🔌</span> Home Assistant</router-link>
         <router-link to="/tools" class="nav-link"><span class="ico">🛠️</span> Tools</router-link>
         <router-link to="/review" class="nav-link"><span class="ico">🗂️</span> Review</router-link>
         <router-link to="/duplicates" class="nav-link"><span class="ico">⧉</span> Duplicates</router-link>
         <router-link to="/database" class="nav-link"><span class="ico">🗄️</span> Database</router-link>
-        <router-link to="/report" class="nav-link"><span class="ico">📄</span> Report</router-link>
+        <router-link to="/household" class="nav-link"><span class="ico">👥</span> Household</router-link>
+        <router-link to="/reports" class="nav-link"><span class="ico">📄</span> Reports</router-link>
+        <!-- The topbar bug button is hidden on the narrowest phones; keep it reachable here. -->
+        <a href="#" class="nav-link only-narrow" @click.prevent="menuOpen = false; showReport = true"><span class="ico">🐞</span> Report a bug</a>
         <div class="spacer"></div>
         <div class="nav-link" style="cursor:default">
           <span class="ico">👤</span>
@@ -135,15 +139,15 @@ const nav = [
           >☰</button>
           <div class="search" @click="showSearch = true">
             <span class="search-ico">🔍</span>
-            <input aria-label="Find where something is" placeholder="Find where something is…  ( / )" readonly
+            <input aria-label="Find an item, bin or location" placeholder="Find an item…  ( / )" readonly
                    style="cursor:pointer" @focus="showSearch = true" />
           </div>
           <div class="grow"></div>
-          <button @click="showCreate = true">＋ Create</button>
+          <button class="create-btn" aria-label="Create" @click="showCreate = true"><span aria-hidden="true">＋</span><span class="create-label"> Create</span></button>
           <button aria-label="Scan QR" class="secondary icon-btn" title="Scan QR" @pointerenter="prefetchZxing" @focus="prefetchZxing" @click="showScanner = true">📷</button>
-          <button class="secondary icon-btn" title="Report a bug" aria-label="Report a bug"
+          <button class="secondary icon-btn topbar-bug" title="Report a bug" aria-label="Report a bug"
                   @click="showReport = true">🐞</button>
-          <button aria-label="Toggle theme" class="secondary icon-btn" title="Toggle theme" @click="ui.toggleTheme()">🌓</button>
+          <button aria-label="Change theme" class="secondary icon-btn" title="Change theme" @click="ui.toggleTheme()">🌓</button>
           <div v-if="!auth.authDisabled" ref="userMenuWrap" class="dropdown"
                @keydown.esc="closeUserMenu(true)">
             <button ref="userMenuToggle" aria-label="Account menu" class="secondary icon-btn"

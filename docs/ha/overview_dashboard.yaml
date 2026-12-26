@@ -1,13 +1,12 @@
 # HomeHoard — Overview dashboard
 # ==============================
-# The HomeHoard HACS integration ships a custom Lovelace card and auto-registers
-# it (no manual resource needed). Everything — stats, quick actions (find /
-# lend / scan), checked-out list, recent items, and locations — lives in ONE
-# card that calls the homehoard.* services directly (no input_text/script
-# helpers required).
+# The HomeHoard HACS integration installs and registers a Lovelace card. The card
+# shows totals, checked-out items, recent items and locations. Its buttons find,
+# lend and scan items. It calls the homehoard.* services, so you do not need
+# input_text or script helpers.
 #
 # ── Option A (recommended): the custom card ──────────────────────────────────
-# Add Card → search "HomeHoard", or paste this anywhere on your Overview:
+# Add Card → search "HomeHoard", or paste this on your Overview:
 #
 #   type: custom:homehoard-card
 #   # all optional:
@@ -25,6 +24,5 @@ views:
         title: HomeHoard
 
 # ── Option B: plain core-Lovelace cards (no custom card) ─────────────────────
-# If you'd rather not use the custom card, the equivalent built-in cards are in
-# docs/ha/overview_dashboard_core.yaml, which needs docs/ha/overview_package.yaml
-# (the input_text + script helpers) installed.
+# To use built-in cards instead, see docs/ha/overview_dashboard_core.yaml. First
+# install the helpers in docs/ha/overview_package.yaml.
