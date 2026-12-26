@@ -20,11 +20,13 @@ import json
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import NoReturn
 
 # The credential pattern lives in app.logsafe: it is applied both here (at the
 # raise site, for text that reaches an API client) and as a logging filter over
 # every record we write. One definition, two consumers.
 from ...logsafe import SECRETISH as _SECRETISH
+from .openai_models import SHUTDOWN_DATE
 
 
 _MAX_UPSTREAM_DETAIL = 200
@@ -53,6 +55,36 @@ class ProviderError(RuntimeError):
 
     def __init__(self, message: object = "", *args: object) -> None:
         super().__init__(_redact_text(str(message), _MAX_PROVIDER_ERROR), *args)
+
+
+class ModelNotFound(ProviderError):
+    """The server answered that it has no such model. Every other call would get the same
+    answer, so a job stops instead of skipping the item. ``str()`` is for the person and
+    quotes nothing upstream. It never says "provider": the chat panel takes an error with
+    that word to mean that none is set up."""
+
+
+# "The model `x` does not exist" (OpenAI, vLLM), "model 'x' not found" (Ollama) and
+# "model: x" (Anthropic), but not a path with "/models/" in it.
+_NO_MODEL = re.compile(r"^model: \S|(?<![/\w])model:?\s+\S+\s+(?:does not exist|not found)", re.I)
+
+
+def _says_no_such_model(exc: BaseException) -> bool:
+    response = getattr(exc, "response", None)
+    if getattr(response, "status_code", None) not in (400, 403, 404):
+        return False
+    try:
+        body = response.json()
+        error = body.get("error") or body              # vLLM may send it flat
+    except (ValueError, AttributeError, RuntimeError):   # RuntimeError: a body not read
+        return False
+    if isinstance(error, dict):
+        if error.get("code") in ("model_not_found", "DeploymentNotFound"):   # OpenAI, Azure
+            return True
+        error = error.get("message")
+    error = str(error or "")
+    return ("invalid model name" in error.lower()      # LiteLLM, with a 400
+            or response.status_code == 404 and bool(_NO_MODEL.search(error)))
 
 
 def safe_upstream_detail(exc: BaseException, limit: int = _MAX_UPSTREAM_DETAIL) -> str:
@@ -87,6 +119,20 @@ class AIProvider(ABC):
 
     #: short stable id, e.g. "ollama" | "openai" | "claude"
     name: str = "base"
+
+    model: str = ""
+    #: where the person changes ``model``; a job with its own preference says so
+    model_setting: str = "on the Tools page"
+
+    def _failed(self, label: str, exc: BaseException, shut_down=False, use="") -> NoReturn:
+        """Raise the ``ProviderError`` for a failed call. ``use``: the model to suggest."""
+        if not _says_no_such_model(exc):
+            raise ProviderError(
+                f"{self.name} request failed: {safe_upstream_detail(exc)}") from exc
+        why = (f"OpenAI's shutdown date for it is {SHUTDOWN_DATE}." if shut_down
+               else "It may be shut down, mistyped or not open to your key.")
+        raise ModelNotFound(f"{label} has no model “{self.model}”. {why} Choose "
+                            f"{use or 'another model'} {self.model_setting}.") from exc
 
     @abstractmethod
     def available(self) -> bool:

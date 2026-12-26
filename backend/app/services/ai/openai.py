@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 
-from .base import AIProvider, ChatResult, ProviderError, ToolCall, safe_upstream_detail
+from .base import AIProvider, ChatResult, ProviderError, ToolCall
+from .openai_models import (
+    DEFAULT_MODEL, asks_openai, chat_params, default_model, is_shut_down,
+)
 
 
 class OpenAIProvider(AIProvider):
@@ -16,9 +19,9 @@ class OpenAIProvider(AIProvider):
 
     def __init__(self, eff):
         self.api_key = eff.OPENAI_API_KEY
-        self.model = eff.OPENAI_MODEL
         self.timeout = float(eff.AI_TIMEOUT_SECONDS or 60)
         self.base_url = (eff.OPENAI_BASE_URL or "").rstrip("/") or None
+        self.model = eff.OPENAI_MODEL or default_model(self.base_url)
         self._client = None
 
     def available(self) -> bool:
@@ -37,18 +40,27 @@ class OpenAIProvider(AIProvider):
             self._client = openai.OpenAI(**kwargs)
         return self._client
 
+    def _call_failed(self, exc):
+        own = asks_openai(self.base_url)
+        self._failed("OpenAI" if own else "The AI server", exc,
+                     shut_down=is_shut_down(self.model, self.base_url),
+                     use=DEFAULT_MODEL if own and self.model != DEFAULT_MODEL else "")
+
     def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
         client = self._get_client()
-        resp = client.chat.completions.create(
-            model=self.model, max_tokens=max_tokens,
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": prompt}])
+        try:
+            resp = client.chat.completions.create(
+                **chat_params(self.model, self.base_url, max_tokens),
+                messages=[{"role": "system", "content": system},
+                          {"role": "user", "content": prompt}])
+        except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors
+            self._call_failed(exc)
         return resp.choices[0].message.content or ""
 
     def chat(self, messages, system="", tools=None, max_tokens=2048) -> ChatResult:
         client = self._get_client()
         msgs = ([{"role": "system", "content": system}] if system else []) + messages
-        kwargs = {"model": self.model, "max_tokens": max_tokens, "messages": msgs}
+        kwargs = {**chat_params(self.model, self.base_url, max_tokens), "messages": msgs}
         if tools:
             kwargs["tools"] = [
                 {"type": "function", "function": {
@@ -60,7 +72,7 @@ class OpenAIProvider(AIProvider):
             resp = client.chat.completions.create(**kwargs)
             msg = resp.choices[0].message
         except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors (curated 502)
-            raise ProviderError(f"openai request failed: {safe_upstream_detail(exc)}") from exc
+            self._call_failed(exc)
         out = ChatResult(content=msg.content or "")
         for call in msg.tool_calls or []:
             try:
@@ -77,7 +89,7 @@ class OpenAIProvider(AIProvider):
         reassembled by index before their JSON arguments are parsed."""
         client = self._get_client()
         msgs = ([{"role": "system", "content": system}] if system else []) + messages
-        kwargs = {"model": self.model, "max_tokens": max_tokens,
+        kwargs = {**chat_params(self.model, self.base_url, max_tokens),
                   "messages": msgs, "stream": True}
         if tools:
             kwargs["tools"] = [
@@ -105,7 +117,7 @@ class OpenAIProvider(AIProvider):
                     if tc.function and tc.function.arguments:
                         slot["args"] += tc.function.arguments
         except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors
-            raise ProviderError(f"openai request failed: {safe_upstream_detail(exc)}") from exc
+            self._call_failed(exc)
         out = ChatResult(content=content)
         for idx in sorted(frags):
             f = frags[idx]

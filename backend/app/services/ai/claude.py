@@ -6,7 +6,7 @@ through ``client.messages.create`` with ``system`` as a top-level parameter.
 """
 from __future__ import annotations
 
-from .base import AIProvider, ChatResult, ProviderError, ToolCall, safe_upstream_detail
+from .base import AIProvider, ChatResult, ProviderError, ToolCall
 
 
 class ClaudeProvider(AIProvider):
@@ -32,9 +32,12 @@ class ClaudeProvider(AIProvider):
 
     def _complete(self, system: str, prompt: str, max_tokens: int) -> str:
         client = self._get_client()
-        resp = client.messages.create(
-            model=self.model, max_tokens=max_tokens, system=system,
-            messages=[{"role": "user", "content": prompt}])
+        try:
+            resp = client.messages.create(
+                model=self.model, max_tokens=max_tokens, system=system,
+                messages=[{"role": "user", "content": prompt}])
+        except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors
+            self._failed("Claude", exc)
         return "".join(b.text for b in resp.content if b.type == "text")
 
     def chat(self, messages, system="", tools=None, max_tokens=2048) -> ChatResult:
@@ -51,7 +54,7 @@ class ClaudeProvider(AIProvider):
         try:
             resp = client.messages.create(**kwargs)
         except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors (curated 502)
-            raise ProviderError(f"claude request failed: {safe_upstream_detail(exc)}") from exc
+            self._failed("Claude", exc)
         out = ChatResult()
         for block in resp.content:
             if block.type == "text":
@@ -83,7 +86,7 @@ class ClaudeProvider(AIProvider):
                     yield {"type": "delta", "text": text}
                 final = stream.get_final_message()
         except Exception as exc:  # noqa: BLE001 - normalize SDK/HTTP errors
-            raise ProviderError(f"claude request failed: {safe_upstream_detail(exc)}") from exc
+            self._failed("Claude", exc)
         out = ChatResult(content=content)
         for block in final.content:
             if block.type == "tool_use":
