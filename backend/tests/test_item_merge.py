@@ -83,3 +83,28 @@ def test_merge_respects_the_vault(auth_client, app):
                          json={"sourceId": hidden["id"]})
 
     assert r.status_code == 404, "a locked session reached a hidden item via merge"
+
+
+def test_a_quantity_tie_shows_the_place_not_the_empty_placement(auth_client, app):
+    """1 on the workbench + 1 with no place: the item is on the workbench. The tie
+    was broken by a random id, so it could show no location at all."""
+    from app.models import ItemHolding
+    from app.services.holdings import resync_item
+    bench = _loc(auth_client, "Workbench")
+    keep = _item(auth_client, "Cordless Drill", quantity=1)
+    dupe = _item(auth_client, "Cordless Drill", quantity=1, locationId=bench["id"])
+    assert auth_client.post(f"/api/v1/items/{keep['id']}/merge",
+                            json={"sourceId": dupe["id"]}).get_json()["location"]["name"] == "Workbench"
+
+    # Whatever the ids are: here the empty placement has the lower one.
+    with app.app_context():
+        for h in db.session.query(ItemHolding):
+            h.id = "b" if h.location_id else "a"
+        db.session.commit()
+        item = db.session.get(Item, keep["id"])
+        resync_item(item)
+        assert item.location_id == bench["id"]
+        # A larger placement still wins.
+        next(h for h in item.holdings if not h.location_id).quantity = 2
+        resync_item(item)
+        assert item.location_id is None
