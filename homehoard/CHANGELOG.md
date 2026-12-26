@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.72
 
 **Security**
 
