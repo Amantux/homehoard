@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useJobRunner } from '../composables/useJobRunner'
 import ErrorState from '../components/ErrorState.vue'
+import ModelNotice from '../components/ModelNotice.vue'
 
 const ui = useUI()
 
@@ -389,12 +390,13 @@ const actions = [
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">Model</span>
       <input v-model="aiForm.model" list="ai-model-list" placeholder="model name" class="input-block" />
-      <span v-if="ai.modelNotice" class="field-error">{{ ai.modelNotice }}</span>
       <datalist id="ai-model-list"><option v-for="m in aiModels" :key="m" :value="m" /></datalist>
       <button v-if="canListModels" class="secondary sm mt-6"
         :disabled="aiLoadingModels" @click="loadAiModels">
         {{ aiLoadingModels ? 'Listing…' : 'List models' }}</button>
     </label>
+    <ModelNotice v-if="aiForm.provider === ai.provider" v-model="aiForm.model" :notice="ai.modelNotice"
+      class="field-narrow" />
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">API key</span>
       <input v-model="aiForm.apiKey" type="password"
@@ -468,7 +470,8 @@ const actions = [
     <div v-for="area in JOB_AREAS" :key="area.k" style="max-width:520px;margin-bottom:14px">
       <div class="muted" style="font-size:0.85rem;font-weight:600;margin-bottom:4px">{{ area.l }}</div>
       <div class="row" style="gap:8px">
-        <select :aria-label="area.l + ' provider'" v-model="jobAi[area.k].provider" class="fill">
+        <select :aria-label="area.l + ' provider'" v-model="jobAi[area.k].provider" class="fill"
+                @change="jobAi[area.k].modelNotice = null">
           <option value="">Same as chat</option>
           <option v-for="p in ai.validProviders" :key="p" :value="p">{{ PROVIDER_LABELS[p] || p }}</option>
         </select>
@@ -482,7 +485,7 @@ const actions = [
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
-      <span v-if="jobAi[area.k].modelNotice" class="field-error">{{ jobAi[area.k].modelNotice }}</span>
+      <ModelNotice v-model="jobAi[area.k].model" :notice="jobAi[area.k].modelNotice" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"

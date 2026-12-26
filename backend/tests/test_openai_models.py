@@ -215,17 +215,19 @@ def test_settings_warn_about_a_saved_model_and_keep_it(auth_client, model, url, 
     got = auth_client.put(API, json={"provider": "openai", "model": model,
                                      "baseUrl": url}).get_json()
     assert got["model"] == model
-    assert ("14 January 2027" in got["modelNotice"]) is warned
-    assert ("Choose gpt-6-luna" in got["modelNotice"]) is warned
+    assert bool(got["modelNotice"]) is warned
+    if warned:
+        assert f"{model} down on 14 January 2027" in got["modelNotice"]["text"]
+        assert got["modelNotice"]["use"] == "gpt-6-luna"
     auth_client.put(f"{API}/jobs", json={"enrich": {"model": model}})
     prefs = auth_client.get(f"{API}/jobs").get_json()
     assert bool(prefs["enrich"]["modelNotice"]) is warned
-    assert prefs["enrich"]["model"] == model and prefs["organize"]["modelNotice"] == ""
+    assert prefs["enrich"]["model"] == model and prefs["organize"]["modelNotice"] is None
 
 
 def test_no_warning_for_another_vendor(auth_client):
     got = auth_client.put(API, json={"provider": "claude", "model": OLD}).get_json()
-    assert got["modelNotice"] == ""
+    assert got["modelNotice"] is None
 
 
 def test_the_default_is_not_one_that_is_shut_down():

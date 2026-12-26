@@ -296,7 +296,7 @@ def settings_view(config=None) -> dict:
     view = _active_view(eff)
     return {"provider": eff.AI_PROVIDER, **view,
             "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
-                            if eff.AI_PROVIDER == "openai" else ""),
+                            if eff.AI_PROVIDER == "openai" else None),
             "validProviders": [p for p in VALID_PROVIDERS if p],
             "hasSearchKey": bool(eff.OLLAMA_SEARCH_KEY)}
 

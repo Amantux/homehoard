@@ -32,12 +32,14 @@ def is_shut_down(model, base_url) -> bool:
     return asks_openai(base_url) and (model or "").strip() in _SHUT_DOWN
 
 
-def shutdown_notice(model, base_url) -> str:
-    """A warning for a chosen model OpenAI is shutting down, or ""."""
+def shutdown_notice(model, base_url) -> dict | None:
+    """For the settings page, when OpenAI is shutting the chosen model down: what to
+    say, and the model to use instead."""
     if not is_shut_down(model, base_url):
-        return ""
-    return (f"OpenAI shuts {model.strip()} down on {SHUTDOWN_DATE}. AI features that use it "
-            f"stop working then. Choose {DEFAULT_MODEL} instead.")
+        return None
+    return {"use": DEFAULT_MODEL,
+            "text": f"OpenAI shuts {model.strip()} down on {SHUTDOWN_DATE}. AI features that "
+                    "use it stop working then."}
 
 
 def _is_default(model) -> bool:

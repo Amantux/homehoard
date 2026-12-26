@@ -248,7 +248,7 @@ def _job_ai_view(o) -> dict:
 
     def notice(area):
         if (o.get(f"{area}_provider") or eff.AI_PROVIDER) != "openai":
-            return ""
+            return None
         return shutdown_notice(o.get(f"{area}_model"),
                                o.get(f"{area}_base_url") or eff.OPENAI_BASE_URL)
 
