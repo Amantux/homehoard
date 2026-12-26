@@ -39,7 +39,8 @@ from .holdings import ensure_holding, lock_items, resync_item
 _LOGGER = logging.getLogger("homehoard.trash")
 
 RETENTION_DAYS = 30
-# Per household, so deletes can't fill the disk. The oldest go first.
+# Per household, so deletes can't fill the disk. The oldest go first. An undone import
+# may go above it (see trash_item).
 MAX_ENTRIES = 1000
 
 
@@ -112,9 +113,13 @@ def _delete_with_files(row, attachments) -> None:
 
 # ---- into the Trash ---------------------------------------------------------
 
-def trash_item(item, user):
+def trash_item(item, user, make_room=True):
     """Move an item to the Trash. Returns (entry, files to remove after the commit), or
-    None if it has just been deleted by someone else."""
+    None if it has just been deleted by someone else.
+
+    ``make_room=False``: destroy nothing if the Trash is full. The undo of an import can add
+    hundreds of entries in one tap, and must not cost that many older ones for good. (It can't
+    refuse or warn instead: "full" would count the entries of hidden items.)"""
     item = _locked(Item, item.id)
     if item is None:
         return None
@@ -142,7 +147,7 @@ def trash_item(item, user):
                 db.session.delete(s)
     entry = _entry("item", item, payload, user, hidden=bool(item.hidden))
     _delete_with_files(item, atts)
-    return entry, _over_the_limit(entry.group_id)
+    return entry, _over_the_limit(entry.group_id) if make_room else []
 
 
 def _subtree(loc) -> list:
@@ -273,9 +278,12 @@ def destroy(found) -> tuple[int, list]:
 
 
 def _over_the_limit(gid) -> list:
-    old = (db.session.query(TrashEntry).filter_by(group_id=gid)
-           .order_by(TrashEntry.deleted_at.desc(), TrashEntry.id).offset(MAX_ENTRIES).all())
-    return destroy(old)[1]
+    """One entry came in, so at most one goes: the oldest. If an undone import took the
+    Trash above the limit, the 30 days bring it down again."""
+    mine = db.session.query(TrashEntry).filter_by(group_id=gid)
+    if mine.count() <= MAX_ENTRIES:
+        return []
+    return destroy(mine.order_by(TrashEntry.deleted_at, TrashEntry.id.desc()).limit(1).all())[1]
 
 
 def purge_expired(now=None) -> int:

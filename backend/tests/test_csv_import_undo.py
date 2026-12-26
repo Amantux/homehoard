@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from app.extensions import db
 from app.models import Item
+from app.services import trash
 
 API = "/api/v1"
 CSV = "Name,Room\nTent,Attic\nLamp,Attic\nBoots,\n"
@@ -49,11 +50,11 @@ def test_undo_moves_exactly_those_items_to_the_trash(auth_client):
     assert (r.status_code, r.get_json()) == (200, {"moved": 2})
     left = auth_client.get(f"{API}/items").get_json()["items"]
     assert [i["id"] for i in left] == [keep]
-    trash = auth_client.get(f"{API}/trash").get_json()["items"]
-    assert sorted(e["name"] for e in trash) == ["Boots", "Lamp", "Tent"]
+    trashed = auth_client.get(f"{API}/trash").get_json()["items"]
+    assert sorted(e["name"] for e in trashed) == ["Boots", "Lamp", "Tent"]
     # A second tap changes nothing, and each item can come back.
     assert _undo(auth_client, done["itemIds"]).get_json() == {"moved": 0}
-    lamp = next(e["id"] for e in trash if e["name"] == "Lamp")
+    lamp = next(e["id"] for e in trashed if e["name"] == "Lamp")
     assert auth_client.post(f"{API}/trash/{lamp}/restore", json={}).status_code == 200
     assert _names(auth_client, createdFrom=done["createdFrom"], createdTo=done["createdTo"]) == ["Lamp"]
 
@@ -89,3 +90,19 @@ def test_a_locked_vault_treats_a_hidden_import_as_absent(app, auth_client):
 def test_an_import_too_big_for_the_trash_offers_no_undo(auth_client):
     done = _import(auth_client, "Name\n" + "\n".join(f"Thing {n}" for n in range(1001)))
     assert done["imported"] == 1001 and done["itemIds"] == []
+
+
+def test_undo_does_not_push_older_entries_out_of_the_trash(auth_client, monkeypatch):
+    def delete(name):
+        item = auth_client.post(f"{API}/items", json={"name": name}).get_json()["id"]
+        assert auth_client.delete(f"{API}/items/{item}").status_code == 204
+
+    def trashed():
+        return sorted(e["name"] for e in auth_client.get(f"{API}/trash").get_json()["items"])
+    monkeypatch.setattr(trash, "MAX_ENTRIES", 3)
+    for name in ("Old 1", "Old 2"):
+        delete(name)
+    assert _undo(auth_client, _import(auth_client)["itemIds"]).get_json() == {"moved": 3}
+    assert trashed() == ["Boots", "Lamp", "Old 1", "Old 2", "Tent"]
+    delete("Next")      # an ordinary delete in a full Trash still costs one entry, not three
+    assert trashed() == ["Boots", "Lamp", "Next", "Old 2", "Tent"]

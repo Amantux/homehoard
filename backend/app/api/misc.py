@@ -525,8 +525,9 @@ _UNDO_BATCH = 100
 @limiter.limit("60 per minute")
 def undo_import():
     """Move items of an import to the Trash: ``{"itemIds": [...]}``, as the import returned
-    them, some at a time, so that a big one does not hold the database for long. One that is gone, or that this session may not see, is left out of
-    ``moved`` without a word, as a DELETE of it would be a 404."""
+    them, some at a time, so that a big one does not hold the database for long. One that
+    is gone, or that this session may not see, is left out of ``moved`` without a word, as a
+    DELETE of it would be a 404."""
     ids = json_body().get("itemIds")
     if (not isinstance(ids, list) or not 0 < len(ids) <= _UNDO_BATCH
             or not all(isinstance(i, str) for i in ids)):
@@ -536,7 +537,7 @@ def undo_import():
         item = db.session.get(Item, item_id)
         if item is None or item.group_id != current_group().id or not vault.readable(item):
             continue
-        done = trash.trash_item(item, g.current_user)
+        done = trash.trash_item(item, g.current_user, make_room=False)
         if done:
             moved += 1
             paths += done[1]
