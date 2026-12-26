@@ -194,10 +194,11 @@ describe('ChatAssistant', () => {
         : url === '/me' ? { isOwner: true } : {}))
     api.post.mockImplementation(async () => { configured = true; return {} })
     streamEvents = [{ type: 'done', sessionId: 's1', reply: 'There is no vault passphrase.', actions: [
-      { tool: 'hide_item', pending: true, label: 'Hide “Laptop” in the vault', confirm: { op: 'hide_item', itemId: 'i1' } }] }]
+      { tool: 'hide_item', pending: true, label: 'Hide “Laptop” in the vault', confirm: { op: 'hide_item', itemId: 'i1' } },
+      { tool: 'hide_item', pending: true, label: 'Hide “Ring” in the vault', confirm: { op: 'hide_item', itemId: 'i2' } }] }]
     const w = await mountOpen()
     await say(w, 'Hide my laptop')
-    await w.find('.hide-btn').trigger('click')
+    for (const b of w.findAll('.hide-btn')) b.trigger('click') // both, before the first answer
     await flushPromises()
     expect(api.patch).not.toHaveBeenCalled()
     const fields = w.findAll('[aria-modal="true"] input[type="password"]')
@@ -206,6 +207,7 @@ describe('ChatAssistant', () => {
     await w.find('[aria-modal="true"] form').trigger('submit')
     await flushPromises()
     expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+    expect(api.patch).toHaveBeenCalledWith('/items/i2', { hidden: true })
     expect(w.text()).toContain('✓ Hidden in the vault')
     w.unmount()
   })

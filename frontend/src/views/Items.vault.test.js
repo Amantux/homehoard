@@ -27,6 +27,7 @@ vi.mock('../api', () => ({
 }))
 
 const { api } = await import('../api')
+const { ITEM_VIEW } = await import('../storageKeys')
 const { useUI } = await import('../stores/ui')
 const Items = (await import('./Items.vue')).default
 
@@ -250,6 +251,17 @@ describe('the Items page vault controls', () => {
     expect(api.patch).not.toHaveBeenCalled()
     await setPhrase()
     expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+  })
+
+  it('does so in a saved table view too, where the URL does not name the view', async () => {
+    localStorage.setItem(ITEM_VIEW, 'table')
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    await hideOne()
+    await new Promise((r) => setTimeout(r, 700)) // the sheet adds its history entry, after the last one is gone (500 ms at most)
+    await flushPromises()
+    expect(wrapper.get('input[aria-label="Select Laptop"]').element.checked).toBe(true)
+    await setPhrase()
     expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
   })
 

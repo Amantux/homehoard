@@ -209,8 +209,7 @@ async function restoreScroll() {
 // The API has no batch endpoint; at home-inventory scale a handful of
 // sequential PATCH/DELETE calls is fine. We run them in order, then reload.
 // `undo(targets)` returns the action that puts the items back. It adds Undo to the toast.
-async function runBulk(label, fn, undo = () => null) {
-  const targets = selectedItems.value
+async function runBulk(label, fn, undo = () => null, targets = selectedItems.value) {
   if (!targets.length || busy.value) return
   busy.value = true
   busyLabel.value = label
@@ -286,11 +285,12 @@ async function insureSelected() {
 }
 
 async function hideSelected() {
-  const n = selectedItems.value.length
+  const targets = selectedItems.value // what the user agrees to, whatever reloads meanwhile
+  const n = targets.length
   if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault?`, body: 'Hidden items do not show in any list, search or total until you unlock the vault with the passphrase. This does not delete them.' }))
     return
   if (!await ensurePassphrase()) return
-  await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }))
+  await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }), undefined, targets)
   await loadVault()
 }
 
@@ -359,7 +359,9 @@ async function deleteSelected() {
 // The URL follows the state with replace, so typing adds no history entries. Both
 // wait for the same pause: browsers limit how often a page may do this.
 let timer = null
-let syncedQuery = JSON.stringify(toQuery())
+// The URL as it is, not toQuery(): with a saved table view they differ, and a sheet that
+// opens (it pushes the same URL) would then read as a link to a new list.
+let syncedQuery = JSON.stringify(route.query)
 const home = route.path
 function syncUrl() {
   if (route.path !== home) return
@@ -406,7 +408,7 @@ watch(() => route.query, (query) => {
 function applyQuery(query) {
   stopTimer()
   readQuery(query)
-  syncedQuery = JSON.stringify(toQuery())
+  syncedQuery = JSON.stringify(query)
   appliedKey = filterKey()
   clearSelection()
   load()

@@ -10,13 +10,18 @@ export function useHidePassphrase() {
   const ui = useUI()
   const asking = ref(false)
   let settle = null
+  let running = null // two hides at once share one question and its answer
 
   function answer(set) {
     asking.value = false
     settle?.(set)
     settle = null
   }
-  async function ensurePassphrase() {
+  function ensurePassphrase() {
+    running ??= check().finally(() => { running = null })
+    return running
+  }
+  async function check() {
     try {
       if ((await api.get('/vault/status')).configured) return true
       if (!(await api.get('/me')).isOwner) {
