@@ -77,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["HBOX_WORKER_ENABLED"] = "false"  # the server has one
     from . import create_app
     code, message = reset(create_app(), args.email)
+    # On purpose: showing the temporary password to the operator is what this
+    # command is for. It goes to their terminal, never to the log.
     print(message, file=sys.stderr if code else sys.stdout)
     return code
 

@@ -69,6 +69,7 @@ def restore(trash_id):
             abort(404)
         db.session.commit()
     except trash.RestoreConflict as exc:
+        # Our own exception: every message is a sentence written for the user.
         db.session.rollback()
         return jsonify({"error": str(exc)}), 409
     return jsonify({**done, "name": name})
