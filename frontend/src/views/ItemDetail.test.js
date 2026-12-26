@@ -178,8 +178,8 @@ describe('Maintenance page', () => {
       completedDate: status === 'completed' ? '2026-01-01' : null })
     await open(Maintenance, { '/maintenance': { costTotal: 0, entries: [
       job('none', 'scheduled', null), job('late', 'scheduled', '2027-05-01'), job('soon', 'scheduled', '2027-01-01'), job('done', 'completed', '2026-01-01')] } })
-    expect(w.findAll('.jobs li strong').map((s) => s.text())).toEqual(['Job soon', 'Job late', 'Job none'])
-    expect(w.findAll('tbody strong').map((s) => s.text())).toEqual(['Job done'])
+    expect(w.findAll('.jobs').map((ul) => ul.findAll('strong').map((s) => s.text())))
+      .toEqual([['Job soon', 'Job late', 'Job none'], ['Job done']])
     expect(w.findAll('button').filter((b) => b.text() === 'Mark done')).toHaveLength(3)
   })
 })

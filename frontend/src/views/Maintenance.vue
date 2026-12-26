@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { money, shortDate, loadCurrency } from '../format'
 import EmptyState from '../components/EmptyState.vue'
@@ -11,7 +10,6 @@ import { useLoader } from '../components/useLoader'
 import { useSnooze } from '../components/useSnooze'
 import { isSnoozed } from '../utils/snooze'
 
-const router = useRouter()
 const data = ref({ entries: [], costTotal: 0 })
 const filter = ref('both')
 
@@ -82,19 +80,19 @@ const doneFor = ref(null) // the job in the "Mark done" dialog
       </ul>
     </div>
 
-    <div v-if="completed.length" class="card card-flush">
-      <h2 class="table-title">Completed</h2>
-      <table>
-        <thead><tr><th>Task</th><th>Item</th><th>Date</th><th>Cost</th></tr></thead>
-        <tbody>
-          <tr v-for="m in completed" :key="m.id" class="clickable" @click="router.push('/items/'+m.itemId)">
-            <td><router-link :to="'/items/' + m.itemId" @click.stop><strong>{{ m.name }}</strong></router-link> <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span><div class="muted" style="font-size:0.8rem">{{ m.description }}</div></td>
-            <td>{{ m.itemName }}</td>
-            <td>{{ shortDate(m.completedDate) }}</td>
-            <td>{{ money(m.cost) }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="completed.length" class="card">
+      <h2>Completed</h2>
+      <ul class="jobs">
+        <li v-for="m in completed" :key="m.id">
+          <div class="job">
+            <router-link :to="'/items/' + m.itemId"><strong>{{ m.name }}</strong></router-link>
+            <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span>
+            <div class="muted txt-sm">{{ m.itemName }}<template v-if="m.description"> · {{ m.description }}</template></div>
+          </div>
+          <div class="when">{{ shortDate(m.completedDate) }}
+            <span v-if="m.cost" class="muted"> · {{ money(m.cost) }}</span></div>
+        </li>
+      </ul>
     </div>
   </template>
   <div v-else class="card">
@@ -111,5 +109,5 @@ const doneFor = ref(null) // the job in the "Mark done" dialog
 .jobs li.snoozed { color: var(--muted); }
 .job { flex: 2 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .when { flex: 1 1 150px; min-width: 0; }
-.table-title { margin: 0; padding: 16px 16px 4px; }
+.job .badge { margin-left: 6px; }
 </style>
