@@ -131,7 +131,7 @@ const mcpUrl = computed(() => {
 
   <div v-if="openExposure" class="card info-card warn" role="alert" style="margin-bottom:16px">
     <strong>Sign-in is off, and this page is not behind Home Assistant ingress.</strong>
-    Anyone who can reach this port is the household owner. Turn off <code>disable_auth</code>,
+    Anyone who can reach this port acts as the household owner. Turn off <code>disable_auth</code>,
     or do not publish the port.
   </div>
 
