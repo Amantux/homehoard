@@ -1,20 +1,19 @@
 # Chat + AI providers — architecture & reuse guide
 
-How the chat assistant and the pluggable LLM/SLM provider layer are wired, written
-so the structure can be lifted into a new project. HomeHoard is the reference
-implementation; the same shape ships in the sibling apps (Edibl, myMeal) with two
-documented variations (per-group vs instance-global config; Edibl's self-contained
-provider module).
+This page describes the chat assistant and the AI provider layer, so that you can use the same
+structure in a new project. HomeHoard is the reference. The sibling apps (Edibl, myMeal) use the
+same structure with two differences: they configure the provider for each group, and Edibl keeps
+its provider module in one file.
 
-Everything here is provider-agnostic: the app code never imports a vendor SDK
-directly. Swapping Ollama ↔ OpenAI-compatible ↔ Claude is a config change.
+Only the provider adapters import a vendor SDK. To change between Ollama, OpenAI-compatible and
+Claude, you change only the configuration.
 
 ---
 
 ## 1. The layers at a glance
 
 ```
-UI (Chat.vue) ──POST /chat or /chat/stream──▶ api/chat.py (endpoint: session + commit)
+UI (ChatAssistant.vue) ─POST /chat or /chat/stream──▶ api/chat.py (endpoint: session + commit)
                                                      │
                                                      ▼
                                         services/ai/agent.py
@@ -32,10 +31,10 @@ UI (Chat.vue) ──POST /chat or /chat/stream──▶ api/chat.py (endpoint: s
 ```
 
 Two operations cover every AI feature:
-- **`complete_json`** — one-shot "return structured data" (enrichment, categorize,
-  cluster). Portable by *prompting for JSON and parsing*, never a vendor's
-  structured-output API.
-- **`chat` / `chat_stream`** — a conversational turn with optional tool-calling.
+- **`complete_json`** — one request that returns structured data (enrichment, categorize,
+  cluster). It asks for JSON in the prompt and parses the answer. It does not use a vendor's
+  structured-output API, so it works with all vendors.
+- **`chat` / `chat_stream`** — one chat turn, with optional tool calls.
 
 ---
 
@@ -56,13 +55,11 @@ class AIProvider(ABC):
     def complete_json(self, prompt, system="", max_tokens=4096) -> dict:          # uses _complete + extract_json
 ```
 
-- **`tools`** uses a neutral schema `[{name, description, parameters}]` where
-  `parameters` is JSON-Schema. Each adapter translates to its own wire format.
-- **`ChatResult`** is the normalized return: text plus a provider-agnostic list of
-  `ToolCall`. The agent loop only ever sees this — it has zero vendor knowledge.
-- **`extract_json`** tolerates ```` ```json ```` fences and prose, and raises
-  `ProviderError` on anything that isn't a JSON object, so callers never defend
-  against a non-dict.
+- **`tools`** uses a neutral schema `[{name, description, parameters}]`. `parameters` is
+  JSON-Schema. Each adapter converts it to the format of its vendor.
+- **`ChatResult`** has the text and a list of `ToolCall`. The agent loop uses only this type.
+- **`extract_json`** accepts ```` ```json ```` fences and extra text. It raises `ProviderError` if
+  the answer is not a JSON object, so the callers always get a dict.
 
 ### Adapter specifics (the only vendor-aware code)
 
@@ -72,10 +69,10 @@ class AIProvider(ABC):
 | **OpenAI** (`openai.py`) | same OpenAI function shape | `msg.tool_calls[].function` (`arguments` a **JSON string** → `json.loads`) | `stream=True` → `choices[0].delta.content`; tool-call args stream **fragmented by index** and must be concatenated before parsing |
 | **Claude** (`claude.py`) | `{name, description, input_schema}`, `system` is a top-level param | `content` blocks of type `tool_use` (`input` is a dict) | `client.messages.stream(...)`: `text_stream` for deltas, `get_final_message()` for `tool_use` blocks |
 
-SDKs (`openai`, `anthropic`) are **lazy-imported** inside `_get_client` so a
-pure-Ollama install needs neither installed. Floors: `openai>=1.55.3`,
-`anthropic>=0.42.0` (older `openai` passes a removed `proxies` kwarg to httpx 0.28
-and crashes).
+`_get_client` imports the SDKs (`openai`, `anthropic`) only when it needs them, so an
+Ollama-only install does not load them. Do not use versions older than `openai` 1.55.3 or
+`anthropic` 0.42.0. An older `openai` sends a `proxies` argument that httpx 0.28 does not accept,
+and it crashes. `backend/requirements.in` has the current versions.
 
 ### `chat_stream` event protocol
 
@@ -83,35 +80,35 @@ and crashes).
 - `{"type": "delta", "text": str}` — zero or more, as text is generated
 - exactly one terminal `{"type": "final", "result": ChatResult}` — full content + tool calls
 
-`base.py` ships a **non-streaming fallback**: run the blocking `chat()`, emit its
-whole content as one delta, then the final. Adapters override it with real token
-streaming. This means "streaming works everywhere" even before an adapter has a
-true streaming path.
+`base.py` has a **fallback without streaming**: it calls `chat()`, sends all the text as one
+delta, then sends the final event. Adapters override it with real token streaming. Thus
+`chat_stream` works with each adapter.
 
 ---
 
 ## 3. Config resolution (`registry.py` + `provider_config.py`)
 
 - **Precedence, per field:** non-empty DB override **>** env / add-on default.
-- Storage is **per-provider namespaced** (`<provider>_<field>`) so one vendor's
-  secret is never sent to another's endpoint when you switch providers.
-- **`get_provider()`** resolves the effective config in a request, builds the
-  active adapter, and raises `ProviderError` if none is configured or it isn't
-  fully configured (missing key/host/model). **`provider_for_group(gid)`** builds a
-  provider *outside* a request (background worker / MCP) by resolving that group's
-  overrides explicitly.
-- **SSRF guard** (`url_guard.llm_url_ok`) validates any user-supplied base URL:
-  blocks link-local / cloud-metadata (169.254.x, IPv4-mapped, fe80::); allows
-  loopback + LAN. Enforced on save and on the model-probe.
+- Each provider has its own keys in storage (`<provider>_<field>`). When you change the
+  provider, HomeHoard never sends the secret of one vendor to another.
+- A saved key belongs to its server. If you change the base URL, you must enter the key for the
+  new server in the same save, or clear the saved key.
+- **`get_provider()`** reads the configuration and makes the active adapter. It raises
+  `ProviderError` if no provider is set, or if a key, host or model is missing.
+- **`resolve_job_provider(kind, opts)`** selects the provider for a background job: first the
+  options of that run, then the setting for background tasks, then the chat provider. In apps with
+  a provider for each group, `provider_for_group(gid)` does this outside a request.
+- **SSRF guard** (`url_guard.llm_url_ok`) checks each base URL. It blocks link-local and
+  cloud-metadata addresses (169.254.x, IPv4-mapped, fe80::) and allows loopback and LAN. It runs
+  on save, on the model list request and before a job uses its own server.
 
-### The one variation to know
+### The difference between the apps
 
-- **HomeHoard: instance-global** config (an `AppSetting` KV store), editable only
-  by the founding-household owner — it drives shared outbound calls.
-- **myMeal / Edibl: per-group** config — each household stores its own provider.
-  myMeal uses a per-group override store (`settings_access`); Edibl uses UI
-  overrides layered in `assistant._cfg()`. Chat + jobs are always per-group +
-  `login_required`.
+- **HomeHoard:** one configuration for all households (an `AppSetting` key-value store). Only an
+  owner of the first household can change it, because all households use the same provider.
+- **myMeal / Edibl:** one configuration for each household. myMeal uses `settings_access`. Edibl
+  adds the UI values in `assistant._cfg()`.
+- In all apps, chats and jobs belong to one group and need a sign-in.
 
 ---
 
@@ -129,56 +126,59 @@ for _ in range(max_iters):
         try:    output = execute_tool(gid, call.name, call.arguments); sp.commit()
         except: sp.rollback(); output = {"error": ...}        # feed the error back, never 500
         trace.append({...})
-        messages.append({"role":"user","content": f"Result of {call.name}(...): {json(output)}"})
+        messages.append(_result_message(call.name, call.arguments, output))  # <tool_result> JSON
 final = provider.chat(messages, system=SYSTEM)                # loop exhausted → force a plain answer
 ```
 
-Design rules that make it robust and vendor-uniform:
-- **Tool results are fed back as plain user-role text**, not each vendor's native
-  tool-result block. One executor + one tool schema drive Ollama/OpenAI/Claude
-  identically.
-- **Only the final (no-tool) turn produces user-facing text.** Intermediate turns
-  are tool-planning.
-- **Transaction model:** tools only `flush()` (or run in a `begin_nested()`
-  SAVEPOINT so one tool's failure can't poison the turn). **The request owns the
-  single commit** — the endpoint commits once after the loop; a `ProviderError`
-  rolls back so a failed turn leaves no phantom session.
-- **`actions_from_trace(trace)`** extracts the data-changing tool calls for the UI
-  to render "what was done" chips (and, where the result carries the ids, an undo).
+Design rules:
+- **Tool results go back as plain text with the user role**, not in the vendor's tool-result
+  format. Thus one tool schema and one executor work with all vendors.
+- **Tool results are untrusted data.** They are JSON inside `<tool_result>`, with `<` escaped. The
+  system prompt tells the model not to follow instructions in them.
+- **The loop has limits** on the history, on the tool calls in each response and on the size of a
+  result.
+- **Without streaming, only the last turn (no tool calls) gives text to the user.** The other turns
+  only plan tool calls.
+- **Transactions:** each tool runs in a `begin_nested()` SAVEPOINT, so a failed tool rolls back only
+  its own changes. **The endpoint commits once,** after the loop. After a `ProviderError` it rolls
+  back, so a failed turn leaves no empty session.
+- **`actions_from_trace(trace)`** returns the tool calls that changed data. The UI shows them, with
+  an undo if the result has the ids.
 
-The tool set is small and typed (`search_items`, `where_is`, `add_label_to_item`,
-…). A cross-app integration (myMeal ↔ Edibl) appends extra tools only when the
-sibling app is connected.
+The tool set is small and typed (`search_items`, `where_is`, `add_label_to_item`, …). myMeal and
+Edibl add more tools only while the other app is connected.
 
 ---
 
 ## 5. The chat endpoint (`api/chat.py`)
 
 Non-streaming `POST /chat` (`login_required`, rate-limited):
-1. Validate message (422 if empty); `get_provider()` (503 if unconfigured).
-2. Load or create a group-scoped `ChatSession`; build `history` from its messages.
+1. Check the message (422 if it is empty or longer than 4000 characters). `get_provider()` gives
+   a 503 if no provider is set.
+2. Load or make a `ChatSession`. Make `history` from its messages.
+   If the session waits for the vault passphrase, use the message as the passphrase. Do not send
+   it to the provider.
 3. `run_chat(...)`; on `ProviderError` → `rollback()` + 502.
 4. Append user + assistant `ChatMessage` (assistant stores `tool_trace`), bump
    `session.updated_at`, **one `commit()`**.
 5. Return `{sessionId, reply, actions, message}`.
 
-Cross-tenant safety: every session/message lookup filters by `current_group()`; a
-foreign id is a 404, never a leak.
+Each lookup of a session or message uses `current_group()`, and only the person who started a chat
+can open it. All other ids give a 404. (Owners can also open old chats with no recorded starter.)
 
 ---
 
 ## 6. Streaming (`/chat/stream`, `run_chat_stream`)
 
-Opt-in. Same tool loop, but the visible answer is streamed token-by-token.
+Streaming is off by default. It uses the same tool loop, but sends the answer token by token.
 
 ### Transport
 - **NDJSON over a normal `fetch` POST** (`application/x-ndjson`), one JSON object
-  per line. **Not** Server-Sent Events / `EventSource` — auth is a bearer token in
-  the `Authorization` header, which `EventSource` cannot set. The client reads
-  `response.body.getReader()` (`api.streamPost`).
-- Response headers: `Cache-Control: no-cache` and **`X-Accel-Buffering: no`** so
-  Home Assistant ingress / nginx don't buffer the stream. Wrap the generator in
-  `stream_with_context` so the request context + `db.session` stay alive.
+  per line. It does **not** use Server-Sent Events, because `EventSource` cannot set the
+  `Authorization` header. The client reads `response.body.getReader()` (`api.streamPost`).
+- Response headers: `Cache-Control: no-cache` and **`X-Accel-Buffering: no`**, so
+  that Home Assistant Ingress and nginx do not buffer the stream. Put the generator in
+  `stream_with_context` to keep the request context and `db.session`.
 
 ### Event protocol (server → client, one per line)
 - `{"type":"delta","text": "..."}` — append to the current assistant bubble
@@ -186,73 +186,59 @@ Opt-in. Same tool loop, but the visible answer is streamed token-by-token.
 - `{"type":"done", sessionId, reply, actions, message}` — terminal success
 - `{"type":"error","error": "..."}` — terminal failure
 
-`run_chat_stream` streams **every** model turn via `provider.chat_stream`; a turn
-that also asks for tools has its (usually empty) preamble streamed, tools execute
-under the same SAVEPOINTs, and the loop continues. `actions` derive from the full
-trace, so they can only ship in the terminal `done` frame — after all tool rounds.
+`run_chat_stream` streams **each** model turn, also a turn that asks for tools (its text is usually
+empty). The tools run in the same SAVEPOINTs. `actions` come from the full trace, so only the last
+`done` event has them.
 
-### The one bug worth pinning: writes must live inside the generator
-Because the streamed generator runs after the view returns, **do every DB write —
-creating the session, persisting messages, the commit — *inside* the generator**,
-not in the view. Flushing a new `ChatSession` in the view and inserting its child
-messages later from the generator throws a `FOREIGN KEY constraint failed`: the
-session row isn't durably present when the child insert runs. Validate an existing
-`sessionId` (404) and read its history in the view; **create** a new session inside
-the generator. The single-commit / rollback-on-error model is otherwise identical
-to the non-streaming path.
+### Write to the database only inside the generator
+The generator runs after the view returns. **Make the session, save the messages and commit
+*inside* the generator**, not in the view. If you flush a new `ChatSession` in the view and add its
+messages later in the generator, the database gives `FOREIGN KEY constraint failed`. In the view,
+only check an existing `sessionId` (404) and read its history. The rules for commit and rollback are
+the same as without streaming.
 
-### Deployment caveat
-The app runs `gunicorn -w 2` (sync workers; myMeal adds `--threads`). A streaming
-turn holds one worker/thread for its whole duration, so N concurrent streams
-saturate at the worker/thread count — fine at single-household concurrency, worth a
-worker-class bump (`gthread`/`gevent`) if streaming becomes the primary path. Keep
-turns bounded by `AI_TIMEOUT_SECONDS` and `max_iters`; incremental writes keep the
-socket active so sync workers don't hit the request timeout mid-stream.
+### Workers
+The app runs `gunicorn -w 2` (sync workers; myMeal adds `--threads`). One streaming turn uses one
+worker or thread until it ends, so the number of workers limits the number of streams. This is
+sufficient for one household. For more streams, use `gthread` or `gevent` workers.
+`AI_TIMEOUT_SECONDS` and `max_iters` limit the length of a turn.
 
 ---
 
-## 7. Stream vs. POST is a user choice
+## 7. Streaming or POST
 
-Two levels, so a household can set a default and any device can override:
+One setting decides this. The default is **classic POST**. In HomeHoard, change it in **Tools →
+Chat → Show chat replies while the AI writes them**. There is no setting for each browser.
 
-```
-effective_streaming = localStorage[<app>_chat_stream]   // per-browser override ('true'|'false')
-                   ?? householdDefault                  // backend GET /settings/chat  (owner-set)
-                   ?? false                              // default: classic POST
-```
+- `GET /settings/chat` — any member can read it.
+- `PUT /settings/chat` — only an owner of the first household can change it.
 
-- **Per-browser override:** a toggle in the chat header writes localStorage.
-  Appropriate because streaming reliability depends on the device / proxy / network.
-- **Household default:** `GET /settings/chat` (any member) / `PUT` (owner), stored
-  in the settings KV / per-group store. Set on the Settings/Tools page. **Defaults
-  to classic POST** (no worker held open until someone opts in).
-
-The frontend just picks the endpoint: streaming → `streamPost('/chat/stream', …)`
-and live-append deltas; otherwise the existing `api.post('/chat', …)`.
+If streaming is on, the frontend calls `streamPost('/chat/stream', …)` and adds each delta to the
+answer. If not, it calls `api.post('/chat', …)`.
 
 ---
 
 ## 8. Reuse checklist (adding this to a new app)
 
 1. **Provider layer** — copy `services/ai/{base,registry,provider_config,url_guard,
-   ollama,openai,claude}.py`. Decide instance-global vs per-group config and wire
-   `get_provider()` / `provider_for_group()` accordingly.
+   ollama,openai,claude}.py`. Decide between one configuration for all households and one for each
+   group.
 2. **Config** — env vars `<APP>_AI_PROVIDER`, per-provider keys/models/base URLs,
-   `<APP>_AI_TIMEOUT_SECONDS`; add a UI provider picker (provider select, base URL,
-   model + live model probe, write-only key). SSRF-guard the base URL.
-3. **Tool loop** — define a small neutral `TOOLS` schema + one `execute_tool`
-   dispatcher over your domain; feed results back as text; tools flush, endpoint
-   commits once; add `actions_from_trace`.
+   `<APP>_AI_TIMEOUT_SECONDS`; add a UI form (provider, base URL, model with
+   a live model list, write-only key). Check the base URL with the SSRF guard.
+3. **Tool loop** — write a small neutral `TOOLS` schema and one `execute_tool` function. Send
+   results back as text. Tools flush and the endpoint commits once. Add `actions_from_trace`.
 4. **Endpoints** — `POST /chat` (session + single commit) and, for streaming,
    `POST /chat/stream` (NDJSON, `stream_with_context`, `X-Accel-Buffering: no`,
    **all writes inside the generator**) + `GET/PUT /settings/chat`.
-5. **Frontend** — a chat view; `api.streamPost` (fetch + ReadableStream, keep the
-   auth header); the per-browser toggle + household-default precedence above.
-6. **Tests** — a fake provider (a turn that returns a tool call, then an answer)
-   exercises the real loop; a fake **streaming** provider (deltas + final) exercises
-   `/chat/stream`; assert the terminal `done`, persistence, auth (401), and no
-   secret leakage anywhere the report/telemetry surfaces touch.
+5. **Frontend** — a chat view; `api.streamPost` (fetch + ReadableStream, with the
+   auth header) and the setting in section 7.
+6. **Tests** — test the loop with a fake provider that returns a tool call, then an answer. Test
+   `/chat/stream` with a fake **streaming** provider. Check the last `done` event, the saved
+   messages, the 401 without a sign-in, and that no report or log contains a secret.
 
-Never send secrets to the wrong endpoint (namespace per provider), never let a
-tool failure 500 the turn (feed it back), and never trust a user base URL (SSRF
-guard). Those three are where the bodies are buried.
+The three most important rules:
+
+- Keep the keys of each provider separate, so that a secret never goes to the wrong server.
+- Send a tool failure back to the model. Do not let it cause a 500.
+- Check each base URL from a user with the SSRF guard.

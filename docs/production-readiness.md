@@ -1,37 +1,33 @@
 # Production Readiness
 
-Evidence-based, tiered. No single vague score — readiness depends on the
-deployment context. "N/A" items are from a generic brief that assumed
-infrastructure HomeHoard does not have (grep-verified).
+This page tells you if HomeHoard is ready for your type of deployment, and gives the evidence.
 
 ## Readiness by deployment tier
 
 ### Tier A — internal / homelab / forgiving users → **READY**
-Self-hosted single user or family. All blockers below are acceptable:
-- Single SQLite / single container (no HA) — restore-from-backup covers loss.
-- Proposed (not measured) SLOs — fine without an SLA.
-- MCP unauthenticated on a trusted LAN.
+For one person or a household that hosts it themselves. These limits are acceptable:
+- One SQLite database and one container. If you lose data, restore a backup.
+- The service targets below are proposals, not measurements.
+- The add-on's MCP server needs no key on the Home Assistant network.
 
-**Do:** set a strong `HBOX_SECRET_KEY`, schedule `scripts/backup.py`, run
-`restore_verify.py` monthly.
+**Do this:** set a strong `HBOX_SECRET_KEY`, schedule `scripts/backup.py`, and run
+`restore_verify.py` each month.
 
 ### Tier B — customer-facing / multi-tenant → **READY WITH CONDITIONS**
-Blockers to close first:
-- [ ] **Offsite, encrypted, scheduled backups** (today: on-demand, local). *(P2)*
-- [ ] **External uptime monitoring** on `/api/v1/ready` + alerting. *(P1)*
+Do these first:
+- [ ] **Offsite, encrypted, scheduled backups** (now: you start them, and they are local).
+- [ ] **External uptime monitoring** on `/api/v1/ready` with alerts.
 - [ ] **TLS/HSTS reverse proxy** in front (app sets HSTS only when `is_secure`).
-- [ ] **Standalone only:** set `HBOX_MCP_SERVER_TOKEN` or firewall `:7766`. (The
-      HA add-on already keeps `:7766` internal — no host port is published.)
-- [ ] Set `HBOX_PROXY_HOPS` to the real proxy hop count.
-- [ ] Measure real RTO on prod-sized data.
+- [ ] **MCP:** keep `:7766` off untrusted networks and keep keys required (the default with
+      authentication on). The add-on does not publish `:7766`.
+- [ ] Set `HBOX_PROXY_HOPS` to the number of proxies in front.
+- [ ] Measure the recovery time with your own data.
 
 ### Tier C — revenue / operations-critical → **NOT READY (by design at this scale)**
-Requires infrastructure decisions HomeHoard intentionally avoids today:
-- **No DB HA/replication** — SQLite is single-node. A restart or host loss is a
-  brief full outage. HA needs SQLite→Postgres + managed/replicated DB. Concrete
-  path + tradeoffs in `BUILD-PLAN.md` P4. **This is a blocker for Tier C only.**
-- **Single container** — no rolling/zero-downtime deploy (documented interruption).
-- **In-memory rate limiting** — not shared across replicas; needs Redis for HA.
+- **No replication.** SQLite runs on one node, so a restart or a host failure stops the service.
+  High availability needs a replicated Postgres. See `BUILD-PLAN.md` P4.
+- **One container.** Each update stops the service for some seconds.
+- **Short-term rate limits are in memory.** Replicas do not share them.
 
 ## Checklist (with evidence)
 
@@ -39,22 +35,23 @@ Requires infrastructure decisions HomeHoard intentionally avoids today:
 |---|---|---|
 | Readiness ≠ liveness | ✅ | `/api/v1/ready` vs `/status`; `test_operability.py` |
 | Container healthcheck | ✅ | `Dockerfile HEALTHCHECK` → `healthy` (verified) |
-| Fail-closed config | ✅ | default/weak secret refused; `test_security.py` |
-| Non-root container | ✅ | pid1 uid=1000 (smoke) |
+| Unsafe config refused | ✅ | the app refuses a default or weak secret; `test_security.py` |
+| Non-root container | ✅ | the server processes run as uid 1000 (smoke) |
 | CI gate (lint+test+smoke) | ✅ | `.github/workflows/ci.yml` |
 | Security scanning | ✅ | CodeQL, pip-audit, Trivy, gitleaks, SBOM |
-| Backup + **executed** restore verify | ✅ | `docs/disaster-recovery.md` |
+| Backup and tested restore | ✅ | `docs/disaster-recovery.md` |
 | SQLite durability (WAL/FK/timeout) | ✅ | `extensions.py`; tested |
-| Bounded outbound (SSRF guard) | ✅ | `_url_is_safe`; `test_security.py` |
-| Rate limiting | ✅ | Flask-Limiter in memory, per worker, for bursts; failed sign-ins, password re-checks, the setup code and vault guesses also counted in the database (shared, survive restarts) |
-| External monitoring/alerting | ⚠️ | app exposes `/ready`; wiring is operator-side |
-| Offsite scheduled backups | ❌ | on-demand only (P2) |
-| DB replication / HA | ❌ (N/A ≤ Tier B) | single SQLite |
-| Zero-downtime deploy | ❌ | single container (documented) |
-| Queue/scheduler/broker monitoring | **N/A** | none exist (grep-verified) |
-| Neo4j / Redis / Celery / LLM fallback | **N/A** | none exist (grep-verified) |
+| Outbound URL check (SSRF) | ✅ | `url_is_safe`; `test_security.py` |
+| Rate limiting | ✅ | Flask-Limiter in memory, for each worker. The database also counts failed sign-ins, password checks, setup codes and vault guesses, so these counts stay after a restart |
+| External monitoring/alerting | ⚠️ | the app has `/ready`; you connect the monitor |
+| Offsite scheduled backups | ❌ | you start each backup |
+| Database replication | ❌ (needed only for Tier C) | one SQLite database |
+| Update without downtime | ❌ | one container |
+| Broker or scheduler monitoring | **N/A** | HomeHoard has none |
 
-## Proposed SLIs/SLOs (PROPOSED — no production baseline exists)
+## Proposed SLIs/SLOs
+
+These are proposals. No production data exists.
 
 | SLI | Definition | Source | Proposed target | Data today? |
 |---|---|---|---|---|
@@ -65,13 +62,11 @@ Requires infrastructure decisions HomeHoard intentionally avoids today:
 | Backup freshness | now − last backup | backup manifest ts | ≤ 24h | manual |
 | Restore success | `restore_verify` exit 0 | CI + cron | 100% | ✅ (CI) |
 
-**Do not treat these as measured.** Instrument an external probe + proxy metrics
-to collect real baselines before committing to targets.
+Before you promise a target, collect real data with an external probe and proxy metrics.
 
-## Known limitations (explicit)
+## Known limitations
 
-- RTO/RPO numbers are **dev-scale**.
-- HA add-on path verified by container build/run, **not on a live HA**.
-- LLM "fallback" is N/A — HomeHoard doesn't call an LLM (it *serves* tools to HA's
-  LLM via MCP). If an in-app LLM feature is ever added, add a provider abstraction
-  then (interface + tests + telemetry), per the original brief.
+- The recovery times come from a **small test database**.
+- CI tests the add-on image as a container, **not in a live Home Assistant**.
+- There is no fallback AI provider. If the provider fails, the AI features return an error and all
+  other functions continue to work.
