@@ -50,7 +50,7 @@ onBeforeUnmount(() => {
     min-height: 44px; border-color: transparent; background: none; color: var(--text);
   }
   .head-menu-items > :slotted(button.danger) {
-    margin: 6px 0 0; border-color: var(--border) transparent transparent; border-radius: 0; color: var(--danger);
+    margin: 6px 0 0; border-color: var(--border) transparent transparent; border-radius: 0; color: var(--danger-text);
   }
 }
 </style>

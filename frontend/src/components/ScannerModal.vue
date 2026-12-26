@@ -200,10 +200,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <BaseModal width="460px" @close="close" v-slot="{ titleId }">
+  <BaseModal width="460px" :dirty="!!(nextName.trim() || manual.trim())" discard-title="Discard what you typed?"
+             @close="close" v-slot="{ titleId, close: askClose }">
       <div class="modal-head">
         <h2 :id="titleId" style="flex:1">📷 Scan</h2>
-        <button aria-label="Close scanner" class="ghost icon-btn" @click="close">✕</button>
+        <button aria-label="Close scanner" class="ghost icon-btn" @click="askClose">✕</button>
       </div>
 
       <div class="row wrap" style="gap:6px;margin-bottom:10px">
@@ -213,7 +214,7 @@ onMounted(async () => {
 
       <!-- Onboard target -->
       <div v-if="mode === 'onboard'" class="card" style="padding:10px;margin-bottom:10px;background:var(--surface-2)">
-        <p v-if="linkError" role="alert" style="color:var(--danger);font-size:0.85rem;margin:0 0 8px">{{ linkError }}</p>
+        <p v-if="linkError" role="alert" style="color:var(--danger-text);font-size:0.85rem;margin:0 0 8px">{{ linkError }}</p>
         <label class="field" style="margin:0"><span>Add items to</span>
           <select v-model="targetSel">
             <option value="">Scan or select a bin or location…</option>

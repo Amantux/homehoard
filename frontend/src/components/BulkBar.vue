@@ -113,7 +113,7 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
   min-height: 48px; text-align: left; white-space: normal;
 }
 .dropdown-menu small { color: var(--muted); font-weight: 400; }
-.dropdown-menu .del { color: var(--danger); border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
+.dropdown-menu .del { color: var(--danger-text); border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
 .phone-only { display: none; }
 
 @media (max-width: 720px) {
@@ -129,8 +129,9 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
 </style>
 
 <style>
-/* A message (with its Undo) stands above the bar, not on top of its buttons. */
-body:has(.bulk-bar) .toast-wrap { bottom: calc(84px + env(safe-area-inset-bottom)); }
+/* A message (with its Undo) stands above the bar, not on top of its buttons.
+   Over a sheet, the place that style.css gives it is the right one. */
+body:has(.bulk-bar):not(:has(.modal-backdrop)) .toast-wrap { bottom: calc(84px + env(safe-area-inset-bottom)); }
 /* On a phone the bar takes the whole width, so the chat button gives way while
    items are selected. An open chat keeps its button: that is how it closes. */
 @media (max-width: 720px) {

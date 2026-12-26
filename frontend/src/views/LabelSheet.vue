@@ -405,7 +405,7 @@ function printSheet() {
   padding: 1mm;
   box-sizing: border-box;
   border: 1px dashed var(--danger);
-  color: var(--danger);
+  color: var(--danger-text);
   font-size: 7pt;
   line-height: 1.2;
   text-align: center;

@@ -281,7 +281,7 @@ function move(delta) {
 }
 .combo-pending {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
-  margin-top: 6px; font-size: 0.82rem; color: var(--danger); overflow-wrap: anywhere;
+  margin-top: 6px; font-size: 0.82rem; color: var(--danger-text); overflow-wrap: anywhere;
 }
 .combo-pending button { white-space: normal; text-align: left; }
 .combo-opt {

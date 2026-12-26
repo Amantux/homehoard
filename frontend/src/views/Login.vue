@@ -114,7 +114,7 @@ async function submit() {
           <input v-model="invite" autocomplete="off" spellcheck="false" />
           <small class="muted txt-sm" style="display:block;margin-top:4px">If a household owner gave you a code, enter it to join that household. If not, leave this blank to start your own.</small>
         </label>
-        <p v-if="error" role="alert" style="color:var(--danger);font-size:0.9rem">{{ error }}</p>
+        <p v-if="error" role="alert" style="color:var(--danger-text);font-size:0.9rem">{{ error }}</p>
         <button type="submit" style="width:100%;justify-content:center" :disabled="busy">
           {{ mode === 'login' ? 'Sign in' : 'Create account' }}
         </button>

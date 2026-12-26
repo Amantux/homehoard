@@ -66,7 +66,7 @@ onMounted(load)
 .info-card.warn { border-left-color: var(--danger); background: var(--danger-soft); }
 .load-error {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  color: var(--danger); font-size: 0.88rem;
+  color: var(--danger-text); font-size: 0.88rem;
   background: var(--danger-soft); border: 1px solid var(--danger);
   border-radius: var(--radius-sm); padding: 10px 12px;
 }

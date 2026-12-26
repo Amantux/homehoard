@@ -398,7 +398,7 @@ const actions = [
           : (aiForm.provider === 'ollama_cloud' ? 'ollama.com API key (required)' : 'provider API key')"
         class="input-block" />
       <span v-if="ai.apiKeySet" class="muted" style="font-size:0.78rem">A key is saved. Leave this blank to keep it.
-        <a href="#" style="color:var(--danger)" @click.prevent="clearAiKey">Delete saved key</a></span>
+        <a href="#" style="color:var(--danger-text)" @click.prevent="clearAiKey">Delete saved key</a></span>
     </label>
     <label class="field-narrow">
       <span class="muted txt-sm">Ollama web search key (for AI descriptions)</span>

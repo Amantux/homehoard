@@ -22,7 +22,7 @@ onBeforeUnmount(() => { off(); ui.resolveConfirm(false) })
              @close="ui.resolveConfirm(false)">
     <p v-if="ui.confirmRequest.body" style="margin:0 0 16px">{{ ui.confirmRequest.body }}</p>
     <template #footer>
-      <div style="display:flex;gap:8px;justify-content:flex-end">
+      <div class="confirm-buttons">
         <button class="secondary" :autofocus="ui.confirmRequest.danger || undefined"
                 @click="ui.resolveConfirm(false)">{{ ui.confirmRequest.cancelLabel }}</button>
         <button :class="{ danger: ui.confirmRequest.danger }" :autofocus="!ui.confirmRequest.danger || undefined"
@@ -31,3 +31,8 @@ onBeforeUnmount(() => { off(); ui.resolveConfirm(false) })
     </template>
   </BaseModal>
 </template>
+
+<style scoped>
+.confirm-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.confirm-buttons button { min-height: 44px; white-space: normal; }
+</style>

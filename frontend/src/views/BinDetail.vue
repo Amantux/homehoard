@@ -365,7 +365,7 @@ async function remove() {
           </div>
           <div class="body">
             <div class="title" style="font-size:0.9rem">{{ a.document.title }}</div>
-            <div class="sub">{{ a.type }}<span v-if="a.primary"> · primary</span></div>
+            <div class="sub">Photo <span v-if="a.primary" class="badge ok">Main photo</span></div>
             <div class="labels">
               <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
               <button class="secondary sm" @click="removeAttachment(a)">Remove</button>

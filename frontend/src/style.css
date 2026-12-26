@@ -12,6 +12,7 @@
   --text: #0f172a;
   --muted: #64748b;
   --danger: #dc2626;
+  --danger-text: #b91c1c; /* red words: 4.5:1 or more on every surface, also on --danger-soft */
   --danger-soft: rgba(220, 38, 38, 0.1);
   --warning: #d97706;
   --success: #16a34a;
@@ -30,6 +31,7 @@
   --border: #24314a;
   --text: #e2e8f0;
   --muted: #94a3b8;
+  --danger-text: #fca5a5;
   --accent-soft: rgba(20, 184, 166, 0.16);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 16px 50px rgba(0, 0, 0, 0.55);
@@ -145,7 +147,7 @@ button.ghost { background: transparent; color: var(--text); }
 button.ghost:hover { background: var(--surface-2); }
 button.danger { background: var(--danger); }
 button.danger:hover { background: #b91c1c; }
-button.danger.secondary { background: var(--surface); color: var(--danger); border-color: var(--danger); }
+button.danger.secondary { background: var(--surface); color: var(--danger-text); border-color: var(--danger-text); }
 button.danger.secondary:hover { background: var(--danger-soft); }
 button.icon-btn { padding: 8px; width: 38px; height: 38px; justify-content: center; }
 button.sm, .btn.sm { padding: 5px 10px; font-size: 0.82rem; }
@@ -204,7 +206,7 @@ label.field > span {
 /* Inline validation message under a field (Field.vue). Beats the label-span rule above. */
 label.field > span.field-error, .field-error {
   display: block; font-size: 0.8rem; font-weight: 500;
-  color: var(--danger); margin: 4px 0 0;
+  color: var(--danger-text); margin: 4px 0 0;
 }
 
 /* ---------- Layout helpers ---------- */
@@ -303,7 +305,7 @@ label.field > span.field-error, .field-error {
 }
 .badge.warn { color: var(--warning); border-color: var(--warning); background: transparent; }
 .badge.ok { color: var(--success); }
-.badge.danger { color: var(--danger); }
+.badge.danger { color: var(--danger-text); }
 
 /* ---------- Tables ---------- */
 table { width: 100%; border-collapse: collapse; }

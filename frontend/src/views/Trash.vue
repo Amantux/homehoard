@@ -116,5 +116,5 @@ async function emptyTrash() {
 }
 .what { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .acts { display: flex; gap: 8px; margin-left: auto; }
-.bad { color: var(--danger); }
+.bad { color: var(--danger-text); }
 </style>
