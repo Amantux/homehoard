@@ -85,6 +85,22 @@ describe('Login', () => {
     expect(wrapper.get('input[type="email"]').element.value).toBe('me@example.com')
     expect(router.currentRoute.value.path).toBe('/login')
   })
+
+  it('a wrong password is cleared and has the focus; another error keeps it', async () => {
+    await mountAt('/login')
+    document.body.append(wrapper.element)
+    const password = () => wrapper.get('input[type="password"]').element
+    auth.login = vi.fn(async () => { throw new Error('Cannot reach HomeHoard.') })
+    await fillAndSubmit()
+    expect(password().value).toBe('hunter22')
+    auth.login = vi.fn(async () => { throw Object.assign(new Error('The email or password is not correct.'), { status: 401 }) })
+    await fillAndSubmit()
+    expect(password().value).toBe('')
+    expect(document.activeElement).toBe(password())
+    expect(wrapper.get('input[type="email"]').element.value).toBe('me@example.com')
+    expect(wrapper.find('.field-error').exists()).toBe(false)
+  })
+
   it('registers with an invitation code as the token, and without one omits it', async () => {
     auth.register = vi.fn(async () => {})
     await mountAt('/login')

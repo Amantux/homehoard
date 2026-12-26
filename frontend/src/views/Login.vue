@@ -78,6 +78,10 @@ async function submit() {
     router.replace(safeRedirect(route.query.redirect))
   } catch (e) {
     error.value = e.message
+    if (mode.value === 'login' && e.status === 401) {
+      password.value = ''
+      nextTick(() => form.value?.querySelector('input[type="password"]')?.focus())
+    }
     if (e.fields?.setupCode) setupCodeRequired.value = true
     if (e.signInInstead) {
       mode.value = 'login'
