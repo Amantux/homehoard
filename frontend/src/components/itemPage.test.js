@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
-import { ref } from 'vue'
+import { h, ref } from 'vue'
 
 vi.mock('../api', () => ({
   api: { get: vi.fn(async () => []), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() },
@@ -131,6 +131,15 @@ describe('MaintenanceDone', () => {
 })
 
 describe('HeadMenu', () => {
+  it('has the focus on its button before an action opens a dialog, so the dialog can give it back', async () => {
+    const onClick = vi.fn(() => document.activeElement)
+    show(HeadMenu, {}, { slots: { default: () => h('button', { class: 'danger', onClick }, 'Delete') } })
+    const toggle = w.find('.head-menu-toggle').element
+    Object.defineProperty(toggle, 'offsetParent', { value: document.body }) // shown, as on a phone
+    await w.find('.danger').trigger('click')
+    expect(onClick).toHaveReturnedWith(toggle)
+  })
+
   it('opens, closes on an action, and Esc gives the focus back', async () => {
     show(HeadMenu, {}, { slots: { default: '<button class="danger">Delete</button>' } })
     const toggle = w.find('.head-menu-toggle')
@@ -139,6 +148,7 @@ describe('HeadMenu', () => {
     await w.find('.danger').trigger('click')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     await toggle.trigger('click')
+    w.find('.danger').element.focus()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     expect(toggle.attributes('aria-expanded')).toBe('false')

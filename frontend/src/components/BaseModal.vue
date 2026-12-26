@@ -10,7 +10,7 @@ const openStack = []
 // markup and put `:id="titleId"` (from the default slot) on their heading;
 // or pass `title` and BaseModal renders the head itself.
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { focusableIn, trapTab } from '../utils/focusTrap.js'
+import { focusableIn, focusHeading, trapTab } from '../utils/focusTrap.js'
 import { useConfirm } from '../composables/useConfirm'
 import { useSheetHistory } from '../composables/useSheetHistory'
 import { useUI } from '../stores/ui'
@@ -67,7 +67,30 @@ function onKeydown(e) {
   }
 }
 
+// The phone keyboard covers the lower part of the page and the sheet's buttons with
+// it. While it is up, the sheet takes only the part of the screen that is left.
+const visible = ref(null)
+function fitKeyboard() {
+  const v = window.visualViewport
+  const keyboard = v.scale < 1.05 && window.innerHeight - v.height > 120
+  visible.value = keyboard
+    ? { top: `${v.offsetTop}px`, bottom: 'auto', height: `${v.height}px`, '--sheet-h': `${v.height - 24}px` } : null
+}
+async function onViewport() {
+  const before = visible.value?.height
+  fitKeyboard()
+  if (visible.value?.height === before) return
+  await nextTick()
+  if (dialog.value?.contains(document.activeElement)) document.activeElement.scrollIntoView?.({ block: 'nearest' })
+}
+
+// Reload or closing the tab would lose what is typed: the browser asks.
+function onUnload(e) { if (props.dirty) e.preventDefault() }
+
 onMounted(async () => {
+  window.addEventListener('beforeunload', onUnload)
+  window.visualViewport?.addEventListener('resize', onViewport)
+  window.visualViewport?.addEventListener('scroll', onViewport)
   previouslyFocused = document.activeElement
   openStack.push(token)
   document.addEventListener('keydown', onKeydown)
@@ -79,14 +102,20 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onUnload)
+  window.visualViewport?.removeEventListener('resize', onViewport)
+  window.visualViewport?.removeEventListener('scroll', onViewport)
   document.removeEventListener('keydown', onKeydown)
   openStack.splice(openStack.indexOf(token), 1)
-  if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus({ preventScroll: true })
+  if (!previouslyFocused || previouslyFocused === document.body) return
+  previouslyFocused.focus?.({ preventScroll: true })
+  // What opened it can be gone ("Mark done" of a job that is now done).
+  if (document.activeElement !== previouslyFocused) focusHeading()
 })
 </script>
 
 <template>
-  <div class="modal-backdrop" :style="backdropStyle" @click.self="requestClose">
+  <div class="modal-backdrop" :style="[backdropStyle, visible]" @click.self="requestClose">
     <div ref="dialog" class="card modal" role="dialog" aria-modal="true" tabindex="-1"
          :aria-labelledby="ariaLabel ? undefined : titleId" :aria-label="ariaLabel"
          :style="[width ? { width, maxWidth: 'calc(100vw - 24px)' } : null, cardStyle]">

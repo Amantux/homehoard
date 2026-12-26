@@ -73,6 +73,19 @@ describe('write hook', () => {
     await api.post('/items', {}).catch(() => {})
     expect(hook).toHaveBeenCalledTimes(1)
   })
+
+  it('names the action, and gives a failed write its message', async () => {
+    const done = vi.fn()
+    const failed = vi.fn()
+    setWriteHook(done, failed)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(422, { error: 'bad' }, 'application/json')))
+    await api.get('/items/1').catch(() => {})
+    await api.put('/items/1', {}).catch(() => {})
+    expect(failed.mock.calls).toEqual([['PUT /items/1', 'bad']])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(200, {}, 'application/json')))
+    await api.put('/items/1', {})
+    expect(done).toHaveBeenCalledWith('PUT /items/1')
+  })
 })
 
 describe('401 handling', () => {

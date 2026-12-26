@@ -1,11 +1,12 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, shortDate, loadCurrency, assetIdText, expiryBadge } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useTrash } from '../composables/useTrash'
+import Field from '../components/Field.vue'
 import QrPanel from '../components/QrPanel.vue'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -16,6 +17,7 @@ import CheckoutHistory from '../components/CheckoutHistory.vue'
 import ItemPlacements from '../components/ItemPlacements.vue'
 import MaintenanceDone from '../components/MaintenanceDone.vue'
 import { useLoader } from '../components/useLoader'
+import { useCodeCheck } from '../composables/useCodeCheck'
 import { useCheckIn } from '../composables/useCheckIn'
 import { binLabel, locationOptions } from '../locationTree'
 import { repeatError } from '../utils/repeat'
@@ -94,15 +96,63 @@ const { loading, error, reload } = useLoader(async () => {
   }
 })
 
+// Edit goes to the first field; Save and Cancel go back to Edit.
+const nameInput = ref(null)
+const barcodeInput = ref(null)
+const editButton = ref(null)
+const restoreButton = ref(null)
+const nameError = ref('')
+let savedBarcode = ''
+const { holder: codeHolder, stops: codeStops } = useCodeCheck(
+  () => (editing.value ? item.value?.barcode : ''), { known: () => savedBarcode, ownId: () => id })
+function startEdit() {
+  savedBarcode = (item.value.barcode || '').trim()
+  nameError.value = ''
+  tab.value = 'details'
+  editing.value = true
+  nextTick(() => nameInput.value?.focus())
+}
+function endEdit() {
+  editing.value = false
+  nextTick(() => editButton.value?.focus())
+}
+async function cancelEdit() {
+  endEdit()
+  await loadAll()
+}
+
+const saveButton = ref(null)
+// Enter must not go past a warning that has just come up. It goes to the button.
+function onBarcodeEnter(e) {
+  if (!codeHolder.value) return
+  e.preventDefault()
+  saveButton.value?.focus()
+}
+const saving = ref(false)
 async function save() {
+  if (saving.value) return
   const i = item.value
+  if (!i.name.trim()) {
+    nameError.value = 'Enter a name for the item.'
+    tab.value = 'details'
+    nextTick(() => nameInput.value?.focus())
+    return
+  }
+  saving.value = true
   try {
+    if (await codeStops()) {
+      tab.value = 'details'
+      await nextTick()
+      barcodeInput.value?.focus()
+      barcodeInput.value?.scrollIntoView?.({ block: 'center' }) // with the warning below it
+      return
+    }
     item.value = await api.put('/items/' + id, {
       name: i.name, description: i.description, notes: i.notes,
       // 0 is real (none left); a cleared field leaves the quantity as it is.
       quantity: i.quantity === '' || i.quantity == null ? undefined : Number(i.quantity), insured: i.insured, archived: i.archived,
       serialNumber: i.serialNumber, modelNumber: i.modelNumber, manufacturer: i.manufacturer,
-      barcode: i.barcode || '',
+      barcode: (i.barcode || '').trim(),
       purchaseFrom: i.purchaseFrom, purchasePrice: Number(i.purchasePrice) || 0,
       purchaseDate: i.purchaseDate || null, warrantyExpires: i.warrantyExpires || null,
       // A cleared date input ('') means "no expiry"; null clears it server-side.
@@ -116,11 +166,13 @@ async function save() {
       locationId: binId.value ? null : (locationId.value || null),
       labelIds: i.labels.map((l) => l.id),
     })
-    editing.value = false
+    endEdit()
     ui.toast('Item saved')
     await loadAll()
   } catch (e) {
     ui.error(e.message)
+  } finally {
+    saving.value = false
   }
 }
 
@@ -135,7 +187,11 @@ async function setArchived(archived, message) {
     const saved = await api.patch('/items/' + id, { archived })
     // An Undo can arrive while the edit form is open: keep what was typed.
     if (editing.value) item.value.archived = archived
-    else item.value = saved
+    else {
+      item.value = saved
+      // The button that was pressed is gone; the one that takes this back is here.
+      nextTick(() => (archived ? restoreButton : editButton).value?.focus())
+    }
     ui.toast(message, 'success', { action: { label: 'Undo',
       run: () => setArchived(!archived, archived ? 'Item restored' : 'Item archived') } })
   } catch (e) {
@@ -374,11 +430,11 @@ async function addMaint() {
       <span v-if="expiry && !editing" class="badge" :class="expiry.tone">{{ expiry.text }}</span>
       <div class="grow"></div>
       <template v-if="editing">
-        <button class="secondary" @click="editing = false; loadAll()">Cancel</button>
-        <button @click="save">Save</button>
+        <button class="secondary" @click="cancelEdit">Cancel</button>
+        <button ref="saveButton" type="submit" form="item-edit" :disabled="saving">{{ codeHolder ? 'Save anyway' : 'Save' }}</button>
       </template>
       <div v-else class="head-actions">
-        <button @click="editing = true">Edit</button>
+        <button ref="editButton" @click="startEdit">Edit</button>
         <button v-if="!item.checkedOut && !item.archived" class="secondary" :disabled="acting" @click="checkOut">Check out</button>
         <HeadMenu>
           <button class="secondary" :disabled="describing" @click="describe"
@@ -392,7 +448,7 @@ async function addMaint() {
 
     <div v-if="item.archived && !editing" class="card notice">
       <p><strong>This item is archived.</strong> It is not in your lists, but its history stays.</p>
-      <button :disabled="acting" @click="setArchived(false, 'Item restored')">Restore</button>
+      <button ref="restoreButton" :disabled="acting" @click="setArchived(false, 'Item restored')">Restore</button>
     </div>
     <div v-else-if="expiry?.tone === 'danger' && !editing" class="card notice">
       <p><strong>This item expired on {{ shortDate(item.expiresOn) }}.</strong>
@@ -466,8 +522,9 @@ async function addMaint() {
           </template>
 
           <!-- EDIT FORM -->
-          <template v-else>
-            <label class="field"><span>Name</span><input v-model="item.name" /></label>
+          <form v-else id="item-edit" novalidate @submit.prevent="save">
+            <Field label="Name" :error="nameError"><input ref="nameInput" v-model="item.name" aria-required="true"
+                   :aria-invalid="nameError ? 'true' : undefined" @input="nameError = ''" /></Field>
             <label class="field"><span>Description</span><textarea v-model="item.description" rows="2"></textarea></label>
             <div class="row form-row">
               <label class="field fill"><span>Quantity</span><input type="number" v-model.number="item.quantity" /></label>
@@ -496,7 +553,11 @@ async function addMaint() {
             </div>
             <div class="row form-row">
               <label class="field fill"><span>Barcode</span>
-                <input v-model="item.barcode" maxlength="64" placeholder="UPC / EAN" /></label>
+                <input ref="barcodeInput" @keydown.enter="onBarcodeEnter" v-model="item.barcode" maxlength="64" placeholder="UPC / EAN" /></label>
+            </div>
+            <div role="status">
+              <p v-if="codeHolder" class="warn-note">The {{ codeHolder.kind }} “{{ codeHolder.name }}” already has this
+                barcode. A scan can open it, and not this item. Enter a different barcode, or select Save anyway.</p>
             </div>
             <div class="row form-row">
               <label class="field fill"><span>Purchased from</span><input v-model="item.purchaseFrom" /></label>
@@ -514,7 +575,7 @@ async function addMaint() {
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.archived" /> Archived</label>
             </div>
             <label class="field"><span>Notes</span><textarea v-model="item.notes" rows="3"></textarea></label>
-          </template>
+          </form>
         </div>
 
         <div v-if="primaryImg || item.attachments.length" class="card item-photo">

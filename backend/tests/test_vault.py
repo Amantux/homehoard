@@ -3086,6 +3086,46 @@ def test_a_code_this_session_can_see_is_still_taken(auth_client, app):
     assert auth_client.get("/api/v1/bins").get_json() == [], "a refused bin was left behind"
 
 
+def test_the_barcode_field_of_an_item_takes_a_code(auth_client, app):
+    """A scan finds an item by its Barcode field too, so a second record with that code
+    could not be scanned. A hidden item's barcode reads as free while the vault is locked."""
+    mine = _item(auth_client, "Ordinary Telescope", barcode="012345678905")
+    secret = _item(auth_client, "Secret Telescope", barcode="5012345678900")
+    _hide(app, secret["id"])
+
+    def new_bin(code):
+        return auth_client.post("/api/v1/bins", json={"name": "Crate", "code": code})
+
+    r = new_bin("012345678905")
+    assert r.status_code == 409
+    assert "the item “Ordinary Telescope”" in r.get_json()["error"]
+    assert _link(auth_client, _item(auth_client, "Other"), "012345678905").status_code == 409
+    assert _link(auth_client, mine, "012345678905").status_code == 201, "its own barcode"
+
+    assert new_bin("5012345678900").status_code == 201, "locked: it reads as free"
+    _unlock(auth_client)
+    taken = _link(auth_client, _item(auth_client, "Third"), "5012345678900")
+    assert taken.status_code == 409 and "Crate" in taken.get_json()["error"]
+
+
+def test_a_hidden_items_barcode_is_taken_once_unlocked(auth_client, app):
+    secret = _item(auth_client, "Secret Telescope", barcode="5012345678900")
+    _hide(app, secret["id"])
+    _unlock(auth_client)
+    r = auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "5012345678900"})
+    assert r.status_code == 409 and "Secret Telescope" in r.get_json()["error"]
+
+
+def test_a_code_in_another_households_barcode_field_is_free(auth_client, app):
+    with app.app_context():
+        elsewhere = Group(name="Elsewhere")
+        db.session.add(elsewhere)
+        db.session.flush()
+        db.session.add(Item(name="Theirs", group_id=elsewhere.id, barcode="012345678905"))
+        db.session.commit()
+    assert auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "012345678905"}).status_code == 201
+
+
 def test_another_households_code_is_not_this_ones_business(auth_client, app):
     """A token is unique across every household, so one that was the code said a stranger's
     item held it, hidden or not. Both households can use the same code."""

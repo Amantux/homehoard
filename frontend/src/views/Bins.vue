@@ -9,6 +9,7 @@ import { useLoader } from '../components/useLoader'
 import BaseModal from '../components/BaseModal.vue'
 import Field from '../components/Field.vue'
 import { locationOptions } from '../locationTree'
+import { binTwin, twinText } from '../utils/binTwin'
 
 const router = useRouter()
 const ui = useUI()
@@ -35,14 +36,7 @@ const { loading, error, reload: load } = useLoader(async () => {
 const places = computed(() => locationOptions(locations.value))
 function locName(id) { return places.value.find((l) => l.id === id)?.path || 'No location' }
 
-// Two bins with one name in one place look the same in every list. That can be
-// what the user wants, so this warns and does not refuse.
-const twin = computed(() => {
-  const name = form.value.name.trim().toLowerCase()
-  if (!name) return null
-  return bins.value.find((b) => b.name.trim().toLowerCase() === name
-    && (b.locationId || '') === form.value.locationId) || null
-})
+const twin = computed(() => binTwin(bins.value, form.value.name, form.value.locationId))
 const createButton = ref(null)
 // Enter in the name field must not go past a warning that has just come up.
 function enter() {
@@ -111,11 +105,7 @@ async function create() {
           <option v-for="l in places" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
       <!-- Always present, so a screen reader announces the text when it comes up. -->
       <div role="status">
-        <p v-if="twin" class="twin">
-          {{ twin.locationId ? `“${locName(twin.locationId)}” already has` : 'There is already' }}
-          a bin with the name “{{ twin.name }}”{{ twin.locationId ? '' : ' without a location' }}.
-          Enter a different name, or select Create anyway.
-        </p>
+        <p v-if="twin" class="warn-note twin">{{ twinText(twin, locName(twin.locationId), 'Create anyway') }}</p>
       </div>
       <div class="row" style="justify-content:flex-end">
         <button class="secondary" @click="close">Cancel</button>
@@ -127,8 +117,4 @@ async function create() {
 <style scoped>
 /* A path that is cut off loses the room, the part that matters. */
 .bin-place { white-space: normal; overflow-wrap: anywhere; }
-.twin {
-  margin: 0 0 14px; padding: 10px 12px; overflow-wrap: anywhere;
-  background: var(--surface-2); border-left: 3px solid var(--warning); border-radius: var(--radius-sm);
-}
 </style>

@@ -139,7 +139,7 @@ describe('QuickCreate', () => {
     await button(/^Save/).trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('This is the same place as the last item.')
-    await button(/^Clear$/).trigger('click')
+    await button(/^Clear place$/).trigger('click')
     expect(wrapper.text()).not.toContain('same place as the last item')
     await nameInput().setValue('Toaster')
     await createBtn().trigger('click')
@@ -322,6 +322,230 @@ describe('QuickCreate', () => {
     await button(/^Cancel/).trigger('click')
     expect(ui.confirmRequest).toBeNull()
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  const quickPlace = async () => {
+    withPlaces()
+    await mountIt()
+    await wrapper.get('input[aria-label="Quick add"]').setValue('3 AA batteries in the kitchen drawer')
+  }
+  it.each([['location', '/locations', 'locationId'], ['bin', '/bins', 'binId']])(
+    'an unknown quick-add place can become a %s', async (kind, url, field) => {
+      await quickPlace()
+      api.post.mockImplementationOnce(async () => {
+        PLACES[url].push({ id: 'made', name: 'kitchen drawer' })
+        return { id: 'made' }
+      })
+      await button(new RegExp(`^Create ${kind}$`)).trigger('click')
+      await flushPromises()
+      PLACES[url].pop()
+      expect(posts()[0][0]).toBe(url)
+      expect(posts()[0][1].name).toBe('kitchen drawer')
+      expect(document.activeElement).toBe(wrapper.get('input[aria-label="Quick add"]').element)
+      await createBtn().trigger('click')
+      await flushPromises()
+      expect(posts()[1][1][field]).toBe('made')
+    })
+
+  it('a quick-add place with an exact name wins over one that only contains it', async () => {
+    api.get.mockImplementation(async (url) => ({
+      '/locations': [{ id: 'p', name: 'Kitchen annex' }, { id: 'h', name: 'House' }, { id: 'k', name: 'Kitchen', parent: { id: 'h', name: 'House' } }],
+      '/bins': [{ id: 'b', name: 'Kitchen stuff' }],
+    }[url] || []))
+    await mountIt()
+    await wrapper.get('input[aria-label="Quick add"]').setValue('Kettle in the kitchen')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts()[0][1]).toMatchObject({ locationId: 'k', binId: null })
+  })
+
+  it('suggested places are called that, and go while a place is typed', async () => {
+    vi.useFakeTimers()
+    api.get.mockImplementation(async (url) => (url.includes('suggest-placement')
+      ? { suggestions: [{ type: 'location', id: 'k', name: 'Hall closet' }] } : []))
+    await mountIt()
+    await nameInput().setValue('Umbrella')
+    await vi.advanceTimersByTimeAsync(400)
+    vi.useRealTimers()
+    expect(wrapper.get('.suggest-row').text()).toContain('Suggested place:')
+    await wrapper.get('input[aria-label="Location"]').setValue('Gar')
+    expect(wrapper.find('.suggest-row').exists()).toBe(false)
+  })
+
+  it('the name error goes when a name is typed', async () => {
+    await mountIt()
+    await createBtn().trigger('click')
+    expect(wrapper.find('.field-error').exists()).toBe(true)
+    await nameInput().setValue('K')
+    expect(wrapper.find('.field-error').exists()).toBe(false)
+  })
+
+  it('a refused save goes to the field that is wrong', async () => {
+    await mountIt()
+    api.post.mockImplementationOnce(async () => {
+      throw new ApiError({ status: 422, message: 'x', fields: { quantity: 'Too large.' } })
+    })
+    await nameInput().setValue('Nuts')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('input[type="number"]').element)
+  })
+
+  describe('a code', () => {
+    const codeInput = () => wrapper.get('input[placeholder="Scan or enter a code"]')
+    const held = (answer) => api.get.mockImplementation(async (url) => (url.startsWith('/barcode/') ? answer : []))
+    const BIN = { status: 'registered', kind: 'bin', targetId: 'b', target: { name: 'Red toolbox' } }
+
+    it('becomes the barcode of the new item', async () => {
+      held({ status: 'not_found' })
+      await mountIt()
+      await nameInput().setValue('Garden gloves')
+      await codeInput().setValue(' 4006381333931 ')
+      await createBtn().trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+      expect(posts()[0][1].barcode).toBe('4006381333931')
+    })
+
+    it('that is too long for the Barcode field is linked', async () => {
+      await mountIt()
+      await nameInput().setValue('Garden gloves')
+      await codeInput().setValue('x'.repeat(65))
+      await createBtn().trigger('click')
+      await flushPromises()
+      expect(posts()[0][1].barcode).toBe('')
+      expect(posts()[1]).toEqual(['/qr-tags', expect.objectContaining({ targetId: 'new1', code: 'x'.repeat(65) })])
+    })
+
+    it('that something else has stops the first save of a scanner, says where it is, and can go on', async () => {
+      held(BIN)
+      await mountIt()
+      await nameInput().setValue('Blender')
+      await codeInput().setValue('012345678905')
+      await codeInput().trigger('keyup', { key: 'Enter' })
+      await flushPromises()
+      expect(api.post).not.toHaveBeenCalled()
+      expect(wrapper.get('.warn-note').text()).toContain('The bin “Red toolbox” already has this code.')
+      await codeInput().trigger('keyup', { key: 'Enter' })
+      expect(document.activeElement).toBe(button(/^Create anyway/).element)
+      await button(/^Create anyway/).trigger('click')
+      await flushPromises()
+      expect(posts()[0][1].barcode).toBe('012345678905')
+    })
+
+    it('that the last item has just used warns for the next item', async () => {
+      held({ status: 'not_found' })
+      await mountIt()
+      await nameInput().setValue('Can A')
+      await codeInput().setValue('4440001112225')
+      await button(/^Save/).trigger('click')
+      await flushPromises()
+      expect(posts()).toHaveLength(1)
+      held({ status: 'item', targetId: 'new1', target: { name: 'Can A' } })
+      await nameInput().setValue('Can B')
+      await codeInput().setValue('4440001112225')
+      await vi.waitFor(() => expect(wrapper.find('.warn-note').exists()).toBe(true)) // while the user types
+      expect(wrapper.get('.warn-note').text()).toContain('The item “Can A” already has this code.')
+      expect(button(/^Create anyway/)).toBeTruthy()
+    })
+
+    it('that was free when it was typed is looked up again at the save', async () => {
+      held({ status: 'not_found' })
+      await mountIt()
+      await nameInput().setValue('Can B')
+      await codeInput().setValue('4440001112225')
+      await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/barcode/4440001112225'))
+      await flushPromises()
+      held({ status: 'item', targetId: 'a', target: { name: 'Can A' } })
+      await createBtn().trigger('click')
+      await flushPromises()
+      expect(api.post).not.toHaveBeenCalled()
+      expect(wrapper.get('.warn-note').text()).toContain('Can A')
+    })
+
+    it('brings its warning into view when the warning comes up', async () => {
+      held(BIN)
+      await mountIt()
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+      await codeInput().setValue('012345678905')
+      await vi.waitFor(() => expect(scroll.mock.contexts).toContain(wrapper.get('.warn-note').element))
+      scroll.mockRestore()
+    })
+
+    it('stays in view when late suggestions push it down', async () => {
+      let answer
+      api.get.mockImplementation((url) => (url.includes('suggest-placement')
+        ? new Promise((resolve) => { answer = resolve }) : Promise.resolve([])))
+      await mountIt()
+      await nameInput().setValue('Hammer')
+      await vi.waitFor(() => expect(answer).toBeTruthy())
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+      codeInput().element.focus()
+      answer({ suggestions: [{ type: 'location', id: 'k', name: 'Hall closet' }] })
+      await flushPromises()
+      expect(scroll.mock.contexts).toContain(codeInput().element)
+      scroll.mockRestore()
+    })
+
+    it('that something else has cannot go on a new bin', async () => {
+      held(BIN)
+      await mountIt({ initialKind: 'bin' })
+      await nameInput().setValue('Box')
+      await codeInput().setValue('012345678905')
+      for (let i = 0; i < 2; i++) {
+        await button(/^Create bin/).trigger('click')
+        await flushPromises()
+      }
+      expect(api.post).not.toHaveBeenCalled()
+      expect(wrapper.get('.warn-note').text()).toContain('Enter a different code, or clear the field.')
+    })
+  })
+
+  it('a new bin with the name of a bin in the same place warns before it is saved', async () => {
+    withPlaces()
+    PLACES['/bins'][0].locationId = 'h'
+    await mountIt({ initialKind: 'bin' })
+    await nameInput().setValue('red toolbox')
+    expect(wrapper.find('.twin').exists()).toBe(false) // no location: another place
+    await wrapper.get('input[aria-label="Location"]').setValue('House')
+    await button(/^Create bin/).trigger('click') // the text becomes the location only now
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.get('.twin').text()).toBe(
+      '“House” already has a bin with the name “Red toolbox”. Enter a different name, or select Create anyway.')
+    await nameInput().trigger('keyup', { key: 'Enter' })
+    expect(api.post).not.toHaveBeenCalled()
+    await button(/^Create anyway/).trigger('click')
+    await flushPromises()
+    expect(posts()[0][0]).toBe('/bins')
+  })
+
+  it('the next bin after "Save & add another" warns about the bin that was just saved', async () => {
+    withPlaces()
+    await mountIt({ initialKind: 'bin' })
+    api.post.mockImplementationOnce(async () => ({ id: 'z', name: 'Shelf Z', locationId: 'h', location: { id: 'h', name: 'House' } }))
+    await nameInput().setValue('Shelf Z')
+    await wrapper.get('input[aria-label="Location"]').setValue('House')
+    await button(/^Save/).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.twin').exists()).toBe(false)
+    await nameInput().setValue('shelf z')
+    expect(wrapper.get('.twin').text()).toContain('“House” already has a bin with the name “Shelf Z”.')
+    expect(button(/^Create anyway/)).toBeTruthy()
+  })
+
+  it('a location from "Save & add another" can hold the next item', async () => {
+    await mountIt({ initialKind: 'location' })
+    api.post.mockImplementationOnce(async () => ({ id: 'p', name: 'Pantry', parent: null }))
+    await nameInput().setValue('Pantry')
+    await button(/^Save/).trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.type-picker button').find((b) => b.text().includes('Item')).trigger('click')
+    await nameInput().setValue('Rice')
+    await wrapper.get('input[aria-label="Location"]').setValue('Pantry')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts().at(-1)[1].locationId).toBe('p')
   })
 
   it('a selected bin replaces the text typed as the location', async () => {

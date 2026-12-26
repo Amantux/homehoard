@@ -8,6 +8,13 @@ const open = ref(false)
 const root = ref(null)
 const toggle = ref(null)
 
+// On a phone the menu closes and takes the focus with it, so a dialog that an action
+// opens could not give the focus back. Runs before the action (capture): a dialog notes
+// at once where the focus is.
+function onAction() {
+  open.value = false
+  if (toggle.value?.offsetParent) toggle.value.focus()
+}
 function onPointer(e) { if (open.value && !root.value?.contains(e.target)) open.value = false }
 function onKey(e) {
   if (e.key !== 'Escape' || !open.value) return
@@ -28,7 +35,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="head-menu">
     <button ref="toggle" type="button" class="secondary icon-btn head-menu-toggle"
             aria-label="More actions" :aria-expanded="open" @click="open = !open">⋯</button>
-    <div class="head-menu-items" :class="{ open }" @click="open = false"><slot /></div>
+    <div class="head-menu-items" :class="{ open }" @click.capture="onAction"><slot /></div>
   </div>
 </template>
 

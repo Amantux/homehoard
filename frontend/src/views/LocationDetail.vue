@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { money, loadCurrency } from '../format'
@@ -134,19 +134,36 @@ const editParentId = ref('')
 function startEdit() {
   editParentId.value = loc.value.parent?.id || ''
   editing.value = true
+  nextTick(() => nameInput.value?.focus())
+}
+// Edit goes to the first field; Save and Cancel go back to Edit.
+const nameInput = ref(null)
+const editButton = ref(null)
+function endEdit() {
+  editing.value = false
+  nextTick(() => editButton.value?.focus())
+}
+async function cancelEdit() {
+  endEdit()
+  await load()
 }
 
+const saving = ref(false)
 async function save() {
+  if (saving.value) return
+  saving.value = true
   try {
     await api.put('/locations/' + id, {
       name: loc.value.name, description: loc.value.description,
       parentId: editParentId.value || null,
     })
-    editing.value = false
+    endEdit()
     ui.toast('Saved')
     await load()
   } catch (e) {
     ui.error(e.message)
+  } finally {
+    saving.value = false
   }
 }
 const counting = ref(false)
@@ -210,11 +227,11 @@ async function remove() {
       <span class="badge">{{ money(loc.totalPrice) }}</span>
       <div class="grow"></div>
       <template v-if="editing">
-        <button class="secondary" @click="editing=false;load()">Cancel</button>
-        <button @click="save">Save</button>
+        <button class="secondary" @click="cancelEdit">Cancel</button>
+        <button type="submit" form="location-edit" :disabled="saving">Save</button>
       </template>
       <div v-else class="head-actions">
-        <button @click="startEdit">Edit</button>
+        <button ref="editButton" @click="startEdit">Edit</button>
         <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
         <HeadMenu>
           <router-link class="btn secondary" :to="{ path: '/reports/inventory', query: { location: loc.id } }">Report</router-link>
@@ -223,15 +240,15 @@ async function remove() {
       </div>
     </div>
 
-    <div v-if="editing" class="card">
-      <label class="field"><span>Name</span><input v-model="loc.name" /></label>
+    <form v-if="editing" id="location-edit" class="card" style="margin-bottom:16px" @submit.prevent="save">
+      <label class="field"><span>Name</span><input ref="nameInput" v-model="loc.name" /></label>
       <label class="field"><span>Description</span><textarea v-model="loc.description" rows="2"></textarea></label>
       <label class="field"><span>Parent location</span>
         <select v-model="editParentId">
           <option value="">None (top level)</option>
           <option v-for="o in parentOptions" :key="o.id" :value="o.id">{{ o.path }}</option>
         </select></label>
-    </div>
+    </form>
     <p v-else-if="loc.description" class="muted">{{ loc.description }}</p>
 
     <TabBar>
