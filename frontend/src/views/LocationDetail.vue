@@ -193,11 +193,11 @@ async function remove() {
         <button class="secondary" @click="editing=false;load()">Cancel</button>
         <button @click="save">Save</button>
       </template>
-      <template v-else>
+      <div v-else class="head-actions">
         <button @click="startEdit">Edit</button>
         <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
         <HeadMenu><button class="danger secondary" @click="remove">Delete</button></HeadMenu>
-      </template>
+      </div>
     </div>
 
     <div v-if="editing" class="card">

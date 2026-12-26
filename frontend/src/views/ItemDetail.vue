@@ -328,7 +328,7 @@ async function addMaint() {
         <button class="secondary" @click="editing = false; loadAll()">Cancel</button>
         <button @click="save">Save</button>
       </template>
-      <template v-else>
+      <div v-else class="head-actions">
         <button @click="editing = true">Edit</button>
         <button v-if="!item.checkedOut && !item.archived" class="secondary" @click="checkOut">Check out</button>
         <HeadMenu>
@@ -338,7 +338,7 @@ async function addMaint() {
           <button v-if="!item.archived" class="secondary" @click="setArchived(true, 'Item archived')">Archive</button>
           <button class="danger secondary" @click="remove">Delete</button>
         </HeadMenu>
-      </template>
+      </div>
     </div>
 
     <div v-if="item.archived && !editing" class="card notice">
@@ -525,7 +525,7 @@ async function addMaint() {
                  target="_blank" rel="noopener noreferrer" class="badge">▶ {{ v.title }}</a>
             </div>
             <div class="row" style="gap:8px">
-            <button v-if="!m.completedDate && !item.archived" class="sm mt-6" :aria-label="`Mark ${m.name} done`"
+            <button v-if="!m.completedDate && !item.archived" class="secondary sm mt-6" :aria-label="`Mark ${m.name} done`"
                     @click="doneFor = m">Mark done</button>
             <button class="secondary sm mt-6"
                     @click="videoFor = (videoFor === m.id ? null : m.id)">

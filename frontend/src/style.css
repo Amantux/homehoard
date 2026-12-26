@@ -118,6 +118,9 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
 /* A long name without spaces wraps; it must not widen the page or a dialog. */
 .page-head h1, .breadcrumb > *, .modal-head h2, .toast > span { min-width: 0; overflow-wrap: anywhere; }
 
+/* The buttons of a detail page header, with HeadMenu last. */
+.head-actions { display: flex; align-items: center; gap: 14px; }
+
 /* ---------- Buttons ---------- */
 button, .btn {
   font: inherit; font-weight: 600; cursor: pointer;
@@ -137,6 +140,8 @@ button.ghost { background: transparent; color: var(--text); }
 button.ghost:hover { background: var(--surface-2); }
 button.danger { background: var(--danger); }
 button.danger:hover { background: #b91c1c; }
+button.danger.secondary { background: var(--surface); color: var(--danger); border-color: var(--danger); }
+button.danger.secondary:hover { background: var(--danger-soft); }
 button.icon-btn { padding: 8px; width: 38px; height: 38px; justify-content: center; }
 button.sm { padding: 5px 10px; font-size: 0.82rem; }
 /* Touch screens: 44px minimum hit area (WCAG 2.5.5). Desktop sizes unchanged. */
@@ -452,6 +457,10 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .topbar button { flex-shrink: 0; }
   /* Let page headers with action buttons wrap instead of overflowing. */
   .page-head { flex-wrap: wrap; }
+  /* On their own line, the "⋯" menu at the right edge so that it opens on the screen. */
+  .head-actions { flex: 1 1 100%; gap: 10px; }
+  .head-actions > button { white-space: normal; }
+  .head-actions > .head-menu { margin-left: auto; }
   .topbar .search { min-width: 0; }
   /* Form fields that share a line: two to a line at most, so each stays readable. */
   .form-row { flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
