@@ -106,7 +106,7 @@ async function create() {
 
   <div v-else class="card">
     <EmptyState icon="📍" title="No locations yet"
-                hint="Add a location, for example a home. Then add rooms, shelves and bins in it.">
+                hint="A location is a room or a shelf. Add a home first, then add its rooms, shelves and bins.">
       <button @click="showCreate = true">Add your first location</button>
     </EmptyState>
   </div>
