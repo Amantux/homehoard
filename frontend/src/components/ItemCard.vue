@@ -39,6 +39,8 @@ function thumb() {
         </div>
       </div>
       <div class="labels">
+        <span v-if="item.archived" class="badge warn">Archived</span>
+        <span v-if="item.hidden" class="badge">🔒 Hidden</span>
         <slot />
         <span v-for="l in item.labels" :key="l.id" class="chip"
               :style="l.color ? { background: l.color + '22', color: l.color } : {}">
@@ -72,7 +74,7 @@ function thumb() {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* The expiry badge must be readable, so it takes the place of the labels. */
-  .item-row .labels > :slotted(.badge) { flex: none; }
+  .item-row .labels > .badge, .item-row .labels > :slotted(.badge) { flex: none; }
   .item-row .labels:has(> .badge) > .chip { display: none; }
   .out { position: static; order: 1; margin-right: 10px; flex: none; }
 }

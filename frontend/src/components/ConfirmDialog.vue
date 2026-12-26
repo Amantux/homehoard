@@ -21,6 +21,13 @@ onBeforeUnmount(() => { off(); ui.resolveConfirm(false) })
   <BaseModal v-if="ui.confirmRequest" :title="ui.confirmRequest.title" width="420px" :history="false"
              @close="ui.resolveConfirm(false)">
     <p v-if="ui.confirmRequest.body" style="margin:0 0 16px">{{ ui.confirmRequest.body }}</p>
+    <ul v-if="ui.confirmRequest.points" class="points">
+      <li v-for="p in ui.confirmRequest.points" :key="p">{{ p }}</li>
+    </ul>
+    <details v-if="ui.confirmRequest.details" class="details">
+      <summary>Details</summary>
+      <p>{{ ui.confirmRequest.details }}</p>
+    </details>
     <template #footer>
       <div class="confirm-buttons">
         <button class="secondary" :autofocus="ui.confirmRequest.danger || undefined"
@@ -33,6 +40,11 @@ onBeforeUnmount(() => { off(); ui.resolveConfirm(false) })
 </template>
 
 <style scoped>
+.points { margin: 0 0 8px; padding-left: 20px; }
+.points li + li { margin-top: 8px; }
+.details { margin-bottom: 12px; }
+.details summary { min-height: 44px; padding: 11px 0; cursor: pointer; }
+.details p { margin: 0; }
 .confirm-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .confirm-buttons button { min-height: 44px; white-space: normal; }
 </style>

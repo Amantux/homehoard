@@ -2,7 +2,7 @@
 // The vault passphrase, in all three uses: `unlock` (this session), `set` (the
 // first one) and `change`. Errors stay in the dialog, next to the field they are
 // about, and what was typed is kept, so a typo costs one correction.
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import BaseModal from './BaseModal.vue'
@@ -18,6 +18,8 @@ const repeat = ref('')
 const show = ref(false)
 const busy = ref(false)
 const errors = ref({})
+const form = ref(null)
+const refused = ref(false) // an unlock with a wrong passphrase: say what else there is to do
 
 const type = computed(() => (show.value ? 'text' : 'password'))
 const unlocking = computed(() => props.mode === 'unlock')
@@ -67,6 +69,10 @@ async function submit() {
     emit('done')
   } catch (e) {
     errors.value = explain(e)
+    refused.value = unlocking.value && e.status === 403
+    // The wrong text stays, selected: the next key replaces it.
+    await nextTick()
+    form.value?.querySelector('[aria-invalid="true"]')?.select()
   } finally {
     busy.value = false
   }
@@ -85,7 +91,7 @@ async function submit() {
       <p class="muted txt-sm intro">The vault hides items from all lists and totals until you unlock it.</p>
       <p class="txt-sm intro"><strong>If you forget this passphrase, you cannot get the hidden items back.</strong></p>
     </template>
-    <form novalidate @submit.prevent="submit">
+    <form ref="form" novalidate @submit.prevent="submit">
       <Field v-if="changing" label="Current passphrase" :error="errors.current">
         <input v-model="current" :type="type" autocomplete="off" autofocus
                :aria-invalid="errors.current ? 'true' : undefined" /></Field>
@@ -97,6 +103,8 @@ async function submit() {
         <input v-model="repeat" :type="type" autocomplete="new-password"
                :aria-invalid="errors.repeat ? 'true' : undefined" /></Field>
       <label class="show"><input v-model="show" type="checkbox" /> Show {{ unlocking ? 'passphrase' : 'passphrases' }}</label>
+      <p v-if="refused" class="muted txt-sm intro">If you forgot the passphrase, a household owner can select
+        Reset vault on the Items page. A reset deletes all hidden items.</p>
       <p v-if="errors.form" class="field-error" role="alert">{{ errors.form }}</p>
       <div class="actions">
         <button type="button" class="secondary" @click="close">Cancel</button>

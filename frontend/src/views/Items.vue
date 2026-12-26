@@ -9,6 +9,7 @@ import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useHidePassphrase } from '../composables/useHidePassphrase'
 import { useTrash } from '../composables/useTrash'
+import { useVault } from '../stores/vault'
 import ItemCard from '../components/ItemCard.vue'
 import BulkBar from '../components/BulkBar.vue'
 import VaultPassphraseModal from '../components/VaultPassphraseModal.vue'
@@ -83,7 +84,7 @@ readQuery(route.query)
 
 // True when nothing matched the search text, so the list shows near matches.
 const similar = ref(false)
-const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
+const vault = useVault()
 const isOwner = ref(false)
 const pageSize = 24
 
@@ -239,17 +240,17 @@ async function runBulk(label, fn, undo = () => null, targets = selectedItems.val
 
 // The page can be gone when Undo is selected (the toast outlives it), so this
 // touches only the API and the shared refresh signal.
-const undoPatch = (before) => (targets) => ({ label: 'Undo', run: () => undoBulk(targets, before) })
-async function undoBulk(targets, before) {
+const undoPatch = (before, done = 'Restored') => (targets) => ({ label: 'Undo', run: () => undoBulk(targets, before, done) })
+async function undoBulk(targets, before, done) {
   let ok = 0
   try {
     for (const it of targets) {
       await api.patch('/items/' + it.id, before(it))
       ok++
     }
-    ui.toast(`Restored ${ok} item${ok === 1 ? '' : 's'}`)
+    ui.toast(`${done} ${ok} item${ok === 1 ? '' : 's'}`)
   } catch (e) {
-    ui.error(`Restored ${ok} of ${targets.length} items, then an error stopped the action: ${e.message}`)
+    ui.error(`${done} ${ok} of ${targets.length} items, then an error stopped the action: ${e.message}`)
   }
   ui.dataChanged()
 }
@@ -273,7 +274,7 @@ async function labelSelected(id) {
 
 async function archiveSelected() {
   const n = selectedItems.value.length
-  if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}?`, body: 'Archived items do not show in the list unless you turn on Archived. This does not delete them.' }))
+  if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}?`, body: 'Archived items do not show in the list unless you turn on Include archived. This does not delete them.' }))
     return
   await runBulk('Archived', (it) => api.patch('/items/' + it.id, { archived: true }),
     undoPatch((it) => ({ archived: !!it.archived })))
@@ -285,13 +286,19 @@ async function insureSelected() {
 }
 
 async function hideSelected() {
-  const targets = selectedItems.value // what the user agrees to, whatever reloads meanwhile
+  // What the user agrees to, whatever reloads meanwhile.
+  const targets = selectedItems.value.filter((i) => !i.hidden)
   const n = targets.length
   if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault?`, body: 'Hidden items do not show in any list, search or total until you unlock the vault with the passphrase. This does not delete them.' }))
     return
   if (!await ensurePassphrase()) return
   await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }), undefined, targets)
   await loadVault()
+}
+
+async function unhideSelected() {
+  await runBulk('Removed from the vault:', (it) => api.patch('/items/' + it.id, { hidden: false }),
+    undoPatch(() => ({ hidden: true }), 'Hidden again:'), selectedItems.value.filter((i) => i.hidden))
 }
 
 // The escape hatch: without this a misfired hide would only be recoverable by
@@ -305,43 +312,39 @@ async function passphraseDone() {
 }
 
 // Forgot the passphrase: the way back, at the price of what's inside. The server's preview
-// says what goes, as a count: it is the one thing a preview here can't name. The confirm
-// repeats that count, so what goes is what was agreed to, and the toast says what went.
+// says what goes, but not how many: this session cannot open the vault, so neither the
+// dialog nor the toast may tell it that there is something in it.
 const hiddenItems = (n) => `${n} hidden item${n === 1 ? '' : 's'}`
 async function resetVault() {
   try {
-    const { willDestroy: n, warning } = await api.post('/vault/reset', {})
+    // No count while the vault is locked: n is null then, and the confirm sends it back.
+    const { willDestroy: n, points, details } = await api.post('/vault/reset', {})
     if (!await confirm({
-      title: n ? `Reset the vault and delete ${hiddenItems(n)}?` : 'Reset the vault?',
-      body: warning,
-      confirmLabel: n ? `Delete ${hiddenItems(n)}` : 'Reset vault',
+      title: 'Reset the vault and delete all hidden items?',
+      points, details,
+      confirmLabel: 'Reset vault',
       danger: true,
     })) return
     const done = await api.post('/vault/reset', { confirm: true, willDestroy: n })
     if (done.confirmed !== true) {
       ui.error('HomeHoard did not reset the vault. It deleted nothing.')
     } else {
-      ui.toast(done.destroyed ? `Vault reset: ${hiddenItems(done.destroyed)} deleted.` : 'Vault reset.')
+      ui.toast('Vault reset. You can set a new passphrase.')
     }
     if (done.filesLeft) {
-      ui.error(`HomeHoard cannot delete ${done.filesLeft} of their files from the disk. Backups made here do not include these files. The person who runs the server can delete them.`)
+      ui.error(`HomeHoard cannot delete ${done.filesLeft === 1 ? '1 file' : `${done.filesLeft} files`} from the disk. Backups made here do not include them. The person who runs the server can delete them. The log names them.`)
     }
   } catch (e) {
     ui.error(e.status === 429 ? 'Too many attempts. Wait an hour, then try again.'
-      : e.status === 409 ? 'The hidden items changed before you confirmed, so HomeHoard deleted nothing. Select Reset vault again to see the new count.'
+      : e.status === 409 ? 'The vault changed before you confirmed, so HomeHoard deleted nothing. Select Reset vault again.'
       : (e.message || 'Cannot reset the vault.'))
   }
   await loadVault(); await load()
 }
 
-async function lockVault() {
-  await api.post('/vault/lock', {})
-  await loadVault(); await load()
-}
-
 async function loadVault() {
   // Non-fatal for the list, but say so: a stale vault state hides the lock/unlock controls.
-  try { vault.value = await api.get('/vault/status') } catch (e) {
+  try { await vault.load() } catch (e) {
     ui.error('Cannot load the vault status. ' + (e.message || 'Load the page again.'))
   }
 }
@@ -468,7 +471,7 @@ watch(expiring, (on) => {
       <option v-if="expiring" value="expiresOn">Expiry date</option>
     </select>
     <label class="row archived">
-      <input type="checkbox" v-model="includeArchived" /> Archived
+      <input type="checkbox" v-model="includeArchived" /> Include archived
     </label>
     <span v-if="expiring" class="chip" title="The list shows only items that expired or that expire within 30 days">Expired or expiring</span>
     <span v-if="missing" class="chip" :title="`The list shows only items without this information`">{{ missingLabel }}</span>
@@ -481,14 +484,12 @@ watch(expiring, (on) => {
     {{ isOwner ? 'Select 🔑 Set vault passphrase, then unlock the vault.' : 'Ask a household owner to set one on the Items page.' }}
   </div>
 
-  <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
-       feature discoverable; showing what they are would defeat it. Its own line,
-       not a filter among filters. -->
-  <div v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="vault-row">
-    <button class="secondary sm"
-            @click="!vault.locked ? lockVault() : passphraseMode = vault.configured ? 'unlock' : 'set'">
-      {{ !vault.configured ? '🔑 Set vault passphrase'
-         : vault.locked ? `🔒 Unlock vault (${vault.hiddenCount} hidden)` : '🔓 Lock vault' }}
+  <!-- The same with items in the vault or not: while it is locked, nothing may tell.
+       Its own line, not a filter among filters. VaultBanner locks an open vault. -->
+  <div v-if="vault.hiddenCount || vault.configured || isOwner" class="vault-row">
+    <button v-if="vault.locked" class="secondary sm"
+            @click="passphraseMode = vault.configured ? 'unlock' : 'set'">
+      {{ vault.configured ? '🔒 Unlock vault' : '🔑 Set vault passphrase' }}
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
             @click="passphraseMode = 'change'">Change passphrase</button>
@@ -550,7 +551,9 @@ watch(expiring, (on) => {
             </td>
             <td>
               <router-link :to="'/items/' + i.id" @click.stop><strong>{{ i.name }}</strong></router-link>
-              <span v-if="expiry(i)" class="badge" :class="expiry(i).tone" style="margin-left:6px;white-space:nowrap">{{ expiry(i).text }}</span>
+              <span v-if="i.archived" class="badge warn row-badge">Archived</span>
+              <span v-if="i.hidden" class="badge row-badge">🔒 Hidden</span>
+              <span v-if="expiry(i)" class="badge row-badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the
@@ -595,10 +598,10 @@ watch(expiring, (on) => {
   </div>
 
   <!-- After the list, so it cannot move a row under the finger -->
-  <BulkBar v-if="selected.size" :count="selected.size" :busy="busy" :busy-label="busyLabel"
+  <BulkBar v-if="selected.size" :count="selected.size" :hidden="selectedItems.filter((i) => i.hidden).length" :busy="busy" :busy-label="busyLabel"
            :bins="bins" :locations="locations" :labels="labels"
            @clear="clearSelection" @move="moveSelected" @label="labelSelected"
-           @archive="archiveSelected" @insure="insureSelected" @hide="hideSelected"
+           @archive="archiveSelected" @insure="insureSelected" @hide="hideSelected" @unhide="unhideSelected"
            @delete="deleteSelected" />
 </template>
 
@@ -608,6 +611,7 @@ watch(expiring, (on) => {
 .items-toolbar { margin-bottom: 12px; }
 .items-toolbar select { width: auto; }
 .archived { gap: 6px; font-size: 0.85rem; }
+.row-badge { margin-left: 6px; white-space: nowrap; }
 .vault-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 14px; font-size: 0.82rem; }
 .vault-row .muted { flex: 1 1 180px; }
 .similar { margin: 0 0 8px; font-weight: 600; }
