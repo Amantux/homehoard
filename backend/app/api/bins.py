@@ -5,14 +5,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import selectinload, joinedload
 
 from ..models import Bin, Item, ItemHolding, Location, QrTag
-from ..auth import login_required, current_group
+from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import list_limit, json_body
 from ..schemas.serializers import bin_out, bin_summary, item_summary
 from ..services.holdings import lock_item, resync_item, primary_holding, resync_bin_holdings
-from ..services import thumbnails, vault
-from .lookup import location_path_str
+from ..services import trash, vault
 from .qrtags import code_taken_error
+from .trash import trashed
 
 bp = Blueprint("bins", __name__)
 
@@ -117,30 +117,8 @@ def update_bin(bin_id):
 @bp.delete("/bins/<bin_id>")
 @login_required
 def delete_bin(bin_id):
-    b = _get(bin_id)
-    # Detach placements (keep the items, in the bin's location) rather than
-    # deleting them with the bin. Null bin_id BEFORE delete to avoid an FK break.
-    affected = {h.item for h in b.holdings if h.item}
-    # A locked session was never shown a hidden item in here and can't be asked about it,
-    # so the item keeps the bin in its notes for whoever unlocks, as for a location.
-    place = (f"{location_path_str(b.location)} › " if b.location else "") + b.name
-    for item in affected:
-        if not vault.readable(item):
-            item.notes = f"{item.notes}\nWas in {place} until that was deleted.".strip()
-    for h in list(b.holdings):
-        h.bin_id = None
-    docs = thumbnails.documents_of(b)
-    paths = [d.path for d in docs]
-    with db.session.no_autoflush:
-        for d in docs:
-            db.session.delete(d)
-        db.session.delete(b)
-    db.session.flush()
-    for item in affected:
-        resync_item(item)
-    db.session.commit()
-    thumbnails.unlink_files(paths)  # after the commit, so a failed delete keeps its files
-    return "", 204
+    """Moves it to the Trash for 30 days. The items stay, in the bin's location."""
+    return trashed(trash.trash_place("bin", _get(bin_id), current_user()))
 
 
 @bp.put("/bins/<bin_id>/items/<item_id>")

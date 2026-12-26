@@ -99,6 +99,8 @@ async function request(method, path, body, isForm = false) {
   const data = ct.includes('application/json') ? await res.json() : await res.text()
   if (!res.ok) throw errorFromResponse(res.status, data)
   if (method !== 'GET' && writeHook) writeHook()
+  // A delete that went to the Trash names its entry in a header (the 204 has no body).
+  if (method === 'DELETE' && res.status === 204) return { trashId: res.headers.get('x-homehoard-trash-id') }
   return data
 }
 

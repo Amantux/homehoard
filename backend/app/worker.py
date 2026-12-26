@@ -18,6 +18,7 @@ import time
 _LOGGER = logging.getLogger("homehoard.worker")
 
 IDLE_POLL_S = 2.0     # sleep when there's nothing to do
+PURGE_EVERY_S = 3600.0  # how often the Trash is checked for what is past its 30 days
 _started_pid = None
 _lock = threading.Lock()
 
@@ -42,9 +43,28 @@ def start_worker(app) -> None:
     _LOGGER.info("job worker started")
 
 
+def purge_trash_if_due(due_at: float) -> float:
+    """Empty the Trash of what is too old, at most once an hour. Returns when it is next
+    due. Two workers may both run it: each entry is deleted by one of them."""
+    now = time.monotonic()
+    if now < due_at:
+        return due_at
+    from .services.trash import purge_expired
+    try:
+        purged = purge_expired()
+        if purged:
+            _LOGGER.info("trash: deleted %d expired entries for good", purged)
+    except Exception:  # noqa: BLE001 - it must not hold up the jobs, and is tried again
+        from .extensions import db
+        db.session.rollback()
+        _LOGGER.exception("trash purge failed")
+    return now + PURGE_EVERY_S
+
+
 def _loop(app) -> None:
     from .backup_guard import backup_in_progress
     from .services.jobs import claim_one, reap_stale, run_job
+    purge_due = 0.0
     while True:
         worked = False
         try:
@@ -53,6 +73,7 @@ def _loop(app) -> None:
                 # refused at its first write (backup_guard).
                 if not backup_in_progress(app.config["DATA_DIR"]):
                     reap_stale()
+                    purge_due = purge_trash_if_due(purge_due)
                     job = claim_one()
                     if job is not None:
                         run_job(job)

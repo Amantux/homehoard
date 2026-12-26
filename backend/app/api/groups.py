@@ -1,20 +1,24 @@
+import logging
 import secrets
 from datetime import datetime, timezone, timedelta
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, current_app, jsonify
 
-from ..extensions import db
+from ..extensions import db, limiter
 from ..models import GroupInvitation, Item, Label, Location, User, VaultAttempt, hash_token
 from ..auth import (
-    DEFAULT_EMAIL, current_group, current_user, login_required, no_api_key, owner_required,
+    DEFAULT_EMAIL, current_group, current_user, is_builtin_account, login_required, no_api_key,
+    owner_required,
 )
 from ..schemas.serializers import group_out, iso
 from ..services import money
 from ..services import vault
+from ..services.password_reset import give_temporary_password
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body
 
 bp = Blueprint("groups", __name__)
+_LOGGER = logging.getLogger("homehoard.auth")
 
 
 @bp.get("/groups")
@@ -161,6 +165,31 @@ def set_member_owner(user_id):
     target.is_owner = is_owner
     db.session.commit()
     return jsonify(_member_out(target))
+
+
+@bp.post("/groups/members/<user_id>/reset-password")
+@owner_required
+@no_api_key  # it answers with a way to sign in as someone, which could do what keys can't
+@limiter.limit("10/hour")
+def reset_member_password(user_id):
+    """Give a member who forgot theirs a temporary password, shown once, here. Their
+    sessions end, and the next one can only choose a new password. Not for another
+    owner: an owner must not be able to sign in as one. That is the reset command."""
+    target = get_owned_or_404(User, user_id)  # first: another household's id is a 404
+    if current_app.config["DISABLE_AUTH"]:
+        return jsonify({"error": "Sign-in is off, so there are no passwords to reset."}), 409
+    if is_builtin_account(target):
+        return jsonify({"error": "This person signs in through Home Assistant and has no "
+                                 "HomeHoard password."}), 409
+    if target.id == current_user().id:
+        return jsonify({"error": "To change your own password, open the account menu and "
+                                 "select Change password."}), 409
+    if target.is_owner:
+        return jsonify({"error": "You cannot reset the password of another owner. The person "
+                                 "who runs the server can do it with the reset command."}), 403
+    temporary = give_temporary_password(target)
+    _LOGGER.warning("password reset for user %s by owner %s", target.id, current_user().id)
+    return jsonify({"temporaryPassword": temporary})
 
 
 @bp.get("/groups/statistics")

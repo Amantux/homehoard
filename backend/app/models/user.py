@@ -1,4 +1,4 @@
-from sqlalchemy import String, Boolean, DateTime, ForeignKey
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..extensions import db
@@ -22,6 +22,11 @@ class User(IDMixin, TimestampMixin, db.Model):
     # Bumped on sign-out; a JWT issued before it is refused, so signing out also
     # ends every copy of the user's sessions. NULL = never signed out.
     sessions_valid_after: Mapped[str] = mapped_column(DateTime, nullable=True)
+
+    # The password is a temporary one that somebody else has seen: until it is changed,
+    # a session can do nothing else (auth.enforce_password_change).
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False)
 
     group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id"))
     group = relationship("Group", back_populates="users")

@@ -4,12 +4,12 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db
 from ..models import Bin, Location, Item, ItemHolding
-from ..auth import login_required, current_group
+from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import clean_name, json_body, list_limit
 from ..schemas.serializers import item_summary, location_out, location_tree, num
-from ..services import vault
-from .lookup import location_path_str
+from ..services import trash, vault
+from .trash import trashed
 
 bp = Blueprint("locations", __name__)
 
@@ -230,23 +230,8 @@ def location_path(location_id):
     return jsonify(list(reversed(chain)))
 
 
-def _note_where_hidden_items_were(loc) -> None:
-    """A placement goes with its location. A locked session deleting one was never told
-    of a hidden item's, and it can't be asked, so the item keeps where it was in its notes,
-    for whoever unlocks."""
-    for child in loc.children:
-        _note_where_hidden_items_were(child)
-    for h in {*loc.holdings, *(h for b in loc.bins for h in b.holdings)}:
-        if h.item and not vault.readable(h.item):
-            place = location_path_str(loc) + (f" › {h.bin.name}" if h.bin else "")
-            h.item.notes = f"{h.item.notes}\nWas in {place} until that was deleted.".strip()
-
-
 @bp.delete("/locations/<location_id>")
 @login_required
 def delete_location(location_id):
-    loc = _get(location_id)
-    _note_where_hidden_items_were(loc)
-    db.session.delete(loc)
-    db.session.commit()
-    return "", 204
+    """Moves it to the Trash for 30 days, with its sub-locations and bins. The items stay."""
+    return trashed(trash.trash_place("location", _get(location_id), current_user()))

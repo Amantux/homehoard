@@ -8,16 +8,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
-from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Location, Bin,
+from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
                       Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
-from ..auth import login_required, current_group
+from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
 from .lookup import item_where, item_word_match, location_path_str
-from ..services import money, thumbnails
+from .trash import trashed
+from ..services import money, trash
 from ..services import vault
 
 bp = Blueprint("items", __name__)
@@ -867,24 +868,8 @@ def patch_item(item_id):
 @bp.delete("/items/<item_id>")
 @login_required
 def delete_item(item_id):
-    item = _get(item_id)
-    if item.hidden:
-        # A cluster's label and rationale were written about all its members. With this
-        # one gone nothing would mark them as about a hidden item.
-        for s in db.session.query(AiSuggestion).filter_by(group_id=item.group_id, kind="cluster"):
-            if vault.about_hidden(s, {item.id}):
-                db.session.delete(s)
-    # The files go with the item, but only once the delete has held (as in
-    # vault.destroy_hidden); a Document outlives its attachment, so it goes too.
-    docs = thumbnails.documents_of(item)
-    paths = [d.path for d in docs]
-    with db.session.no_autoflush:
-        for d in docs:
-            db.session.delete(d)
-        db.session.delete(item)
-    db.session.commit()
-    thumbnails.unlink_files(paths)
-    return "", 204
+    """Moves it to the Trash for 30 days (services/trash.py). The trash id is in a header."""
+    return trashed(trash.trash_item(_get(item_id), current_user()))
 
 
 @bp.get("/items/<item_id>/path")

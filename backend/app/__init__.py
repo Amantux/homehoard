@@ -152,8 +152,9 @@ def create_app(config_object=Config):
 
     _register_request_context(app)
     _register_browser_origin_guards(app)
-    from .auth import enforce_read_only
+    from .auth import enforce_password_change, enforce_read_only
     app.before_request(enforce_read_only)  # after request-id: a 403 still gets an id
+    app.before_request(enforce_password_change)
     from . import backup_guard
     backup_guard.install(app)  # 503 for writes while an HA backup runs
     _register_blueprints(app)
@@ -572,6 +573,7 @@ def _register_blueprints(app):
     from .api.stocktakes import bp as stocktakes_bp
     from .api.suggestions import bp as suggestions_bp
     from .api.tokens import bp as tokens_bp
+    from .api.trash import bp as trash_bp
     from .api.users import bp as users_bp
     from .api.vault import bp as vault_bp
 
@@ -593,6 +595,7 @@ def _register_blueprints(app):
         lookup_bp,
         checkout_bp,
         stocktakes_bp,
+        trash_bp,
         tokens_bp,
         reports_bp,
         chat_bp,

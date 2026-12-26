@@ -178,7 +178,7 @@ def lock():
 _RESET_WARNING = (
     "You cannot undo this. If you want to keep the hidden items, first make a Home Assistant or "
     "scripts/backup.py backup. The reset permanently deletes the hidden items, with their files, "
-    "QR codes and AI suggestions. It also deletes the passphrase and closes every open unlock. "
+    "QR codes and AI suggestions, and any that are in the Trash. It also deletes the passphrase and closes every open unlock. "
     "Visible items stored inside hidden items stay. In chat history, the reset overwrites each "
     "turn where the assistant looked up a hidden item or was asked to unlock. It also overwrites "
     "the later turns of that chat, except turns from a locked vault after the item was hidden. "

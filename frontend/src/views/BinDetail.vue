@@ -5,6 +5,7 @@ import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
@@ -20,6 +21,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const showCapture = ref(false)
 // The camera serves two things on this page — the BIN's own photo and a photo
@@ -233,17 +235,18 @@ async function remove() {
   if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`,
     // The same text for every bin. A bin with only vault items looks empty while the
     // vault is locked, and a text that changed for it would tell that they are there.
-    body: 'This also deletes the photos of the bin. HomeHoard does not delete items. Items in this bin stay, but lose their bin.',
+    body: 'The bin moves to the Trash for 30 days, with its photos. HomeHoard does not delete items. Items in this bin stay, but lose their bin.',
     confirmLabel: 'Delete bin', danger: true }))) return
+  let gone
   deleting = true
   try {
-    await api.del('/bins/' + id)
+    gone = await api.del('/bins/' + id)
   } catch (e) {
     deleting = false
     ui.error(e.message)
     return
   }
-  ui.toast('Bin deleted')
+  ui.toast('Bin moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/bins')
 }
 </script>

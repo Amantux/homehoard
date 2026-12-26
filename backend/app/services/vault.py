@@ -29,8 +29,9 @@ the in-app backup — not the box.
 import json
 import logging
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import groupby
+from types import SimpleNamespace
 
 from flask import g, has_request_context, request
 from passlib.hash import bcrypt
@@ -39,7 +40,8 @@ from ..auth import bcrypt_secret
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
 from ..models import (
-    AiSuggestion, ChatSession, Document, Group, Item, QrTag, VaultUnlock, hash_token, utcnow,
+    AiSuggestion, ChatSession, Document, Group, Item, QrTag, TrashEntry, VaultUnlock, hash_token,
+    utcnow,
 )
 from . import thumbnails
 
@@ -226,6 +228,12 @@ def visible(query, *, include_hidden=None):
     return query.filter(Item.hidden.is_(False))
 
 
+def visible_trash(query):
+    """`visible` for the Trash. An entry of a hidden item is as absent as the item was:
+    from the list, the count, and a restore or delete by its id."""
+    return query if is_unlocked() else query.filter(TrashEntry.hidden.is_(False))
+
+
 def readable(item) -> bool:
     """May this item be surfaced to the caller right now?
 
@@ -362,10 +370,22 @@ def served_trace(trace) -> list:
 
 def hidden_terms(gid) -> dict:
     """Every hidden item, as {id: (its name case-folded, when it was made)}. A blank name
-    is allowed, and matches nothing."""
+    is allowed, and matches nothing. Those in the Trash too: what a chat said about one
+    must not become readable when it goes there, as it can come back."""
     rows = (db.session.query(Item.id, Item.name, Item.created_at)
             .filter(Item.group_id == gid, Item.hidden.is_(True)).all())
+    rows += [(i.id, i.name, i.created_at) for i in _trashed_hidden(_hidden_trash(gid))]
     return {i: (name.strip().casefold(), made) for i, name, made in rows}
+
+
+def _hidden_trash(gid) -> list:
+    return db.session.query(TrashEntry).filter_by(group_id=gid, hidden=True).all()
+
+
+def _trashed_hidden(entries) -> list:
+    """The hidden items in the Trash, as far as the chat history needs to know them."""
+    return [SimpleNamespace(id=e.target_id, name=e.name, created_at=datetime.fromisoformat(
+                json.loads(e.payload)["item"]["created_at"])) for e in entries]
 
 
 def locked_terms(gid):
@@ -526,7 +546,10 @@ def destroy_hidden(group, expected=None):
     if expected is not None and len(hidden) != expected:
         db.session.rollback()
         return None
-    seal_chat(group.id, hidden)          # before the rows that key it are gone
+    # Read after the rows above are locked: one that moved to the Trash just before is here.
+    in_trash = _hidden_trash(group.id)
+    # Before the rows that key it are gone.
+    seal_chat(group.id, [*hidden, *_trashed_hidden(in_trash)])
     # A file outlives its attachment row, and a maintenance video hangs off its entry.
     docs = [a.document for i in hidden
             for a in (*i.attachments, *(a for e in i.maintenance_entries for a in e.attachments))
@@ -535,7 +558,9 @@ def destroy_hidden(group, expected=None):
     # can read it any more.
     docs += (db.session.query(Document)
              .filter(Document.group_id == group.id, ~Document.attachment.has()).all())
-    paths = [d.path for d in docs]
+    from . import trash  # local: it imports this module
+    # The Trash's are not in the count: a locked owner can't be told of them.
+    paths = [d.path for d in docs] + trash.destroy(in_trash)[1]
     ids = {i.id for i in hidden}
     # A categorize suggestion goes with its item (the FK cascades); a cluster holds its
     # members in JSON.

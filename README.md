@@ -307,6 +307,9 @@ The card reads the `recent`, `locations` and `items` attributes of the `total_it
 - **Locations** in a tree, and **labels** with color, icon and hierarchy.
 - **Bins** — an item is in a bin or directly in a location. An item in a bin takes the
   location of the bin. If you delete a bin, its items stay.
+- **Trash** — a deleted item, bin or location stays in **Utilities → Trash** for 30 days, with its
+  photos, codes and history. Select **Undo** in the message after a delete, or **Restore** in the
+  Trash. HomeHoard keeps up to 1000 entries for each household.
 - **Check in / out** — one tap checks an item out. You can then add a person, a due
   date and notes. `/checkouts` lists the items that are out and shows which are overdue.
 - **Search** — press `/` or use the top bar to find items, bins and locations with their
@@ -331,7 +334,8 @@ The card reads the `recent`, `locations` and `items` attributes of the `total_it
   what it found before it changes anything. To see the format, download the sample CSV.
 - **Households** (groups) with invitations, and statistics and reports for each one.
 - **Optional authentication** — sign in with a password, or turn authentication off
-  behind Home Assistant Ingress, which already identifies the user.
+  behind Home Assistant Ingress, which already identifies the user. For a forgotten password, see
+  [deployment](docs/deployment.md#forgotten-passwords).
 - **Maintenance actions** — add missing asset IDs and import refs, set the time fields
   to zero, and set primary photos.
 
@@ -480,6 +484,8 @@ person who has access to the machine.
 - **Places and labels:** anyone can delete a location, bin or label that a hidden item uses,
   because HomeHoard cannot tell them about the item. The item stays, and its notes record the
   deleted place.
+- **Trash:** a hidden item that you delete goes to the Trash. While the vault is locked, the Trash
+  does not show it or count it. A reset deletes it.
 - **CSV:** an export while locked omits hidden items. For a complete copy, unlock first. The
   `HB.hidden` column keeps them hidden when you import the file.
 
@@ -600,6 +606,16 @@ Vault (hidden items):
 
 To hide an item, use `PATCH /items/{id} {"hidden": true}`. `GET /items?onlyHidden=true` lists
 the hidden items while the vault is unlocked, and nothing while it is locked.
+
+Trash. Each `DELETE` of an item, bin or location answers `204` with the header
+`X-HomeHoard-Trash-Id`:
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/trash` | What was deleted, newest first |
+| POST | `/trash/{id}/restore` | Put it back with the same ids. `notices` says what could not go back as it was |
+| DELETE | `/trash/{id}` | Delete it for good |
+| POST | `/trash/empty` | Preview. With `{"confirm": true, "willDelete": <the preview's count>}`, delete everything for good. 409 if the count changed |
 
 Bin & QR extensions:
 

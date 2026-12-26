@@ -5,6 +5,7 @@ import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import { startStocktake } from '../composables/useStocktake'
 import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
@@ -19,6 +20,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const loc = ref(null)
 const path = ref([])
@@ -165,22 +167,23 @@ function deleteText() {
   const { items, bins, locations } = below.value.onDelete
   const inside = [locations && nOf(locations, 'sub-location'), bins && nOf(bins, 'bin')].filter(Boolean)
   return [
-    inside.length ? `This also deletes ${inside.join(' and ')}.` : '',
+    `The location moves to the Trash for 30 days${inside.length ? `, with ${inside.join(' and ')}` : ''}.`,
     items ? `${nOf(items, 'item')} will lose ${items === 1 ? 'its' : 'their'} place.` : '',
     'HomeHoard does not delete items. Items in this location stay, but lose their location.',
   ].filter(Boolean).join(' ')
 }
 async function remove() {
   if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: deleteText(), confirmLabel: 'Delete location', danger: true }))) return
+  let gone
   deleting = true
   try {
-    await api.del('/locations/' + id)
+    gone = await api.del('/locations/' + id)
   } catch (e) {
     deleting = false
     ui.error(e.message)
     return
   }
-  ui.toast('Location deleted')
+  ui.toast('Location moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/locations')
 }
 </script>

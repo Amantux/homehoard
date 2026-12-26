@@ -404,7 +404,10 @@ def change_password():
     ok, err = _password_ok(data.get("new", ""))
     if not ok:
         return err
+    if user.must_change_password and data["new"] == data["current"]:
+        return jsonify({"error": "Enter a password that is not the temporary one."}), 422
     user.password_hash = hash_password(data.get("new", ""))
+    user.must_change_password = False
     # Every JWT issued before this instant is now refused (see auth.py), which
     # includes the one on this request — hand back a fresh one so the caller
     # keeps its session while every other session is signed out.

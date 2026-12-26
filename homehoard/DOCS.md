@@ -19,7 +19,7 @@ so that Assist can answer *"where is my drill?"*.
 
 | Option | Default | Description |
 |---|---|---|
-| `disable_auth` | `true` | Skip the HomeHoard sign-in, because Ingress already identifies you. Set to `false` to sign in with a username and password. |
+| `disable_auth` | `true` | Skip the HomeHoard sign-in, because Ingress already identifies you. Set to `false` to sign in with a username and password. If a member forgets the password, an owner resets it on the **Household** page. An owner can always open HomeHoard from the Home Assistant sidebar. |
 | `allow_registration` | `false` | Let people make new accounts. Has an effect only while authentication is on. |
 | `enable_mcp` | `true` | Run the MCP server (SSE on port `7766`) for the Home Assistant MCP Client. |
 | `mcp_expose_external` | `false` | Let clients **outside** Home Assistant use the MCP server. You must first make an MCP or Full API key (MCP is recommended), or the server does not start. You must also map port `7766` in the Network tab. See "Reaching the MCP server from OUTSIDE Home Assistant". |
@@ -52,6 +52,8 @@ HomeHoard keeps its data (the SQLite database and attachments) in the add-on's p
   this bin**. Mark each item found, missing or a different quantity. Review the changes,
   then apply them in one step. Items that you did not count do not change. A missing item
   goes to 0 in that place and is not deleted. Your counts are under **Utilities → Stocktake**.
+- **Trash** — a deleted item, bin or location stays in **Utilities → Trash** for 30 days. Select
+  **Undo** in the message after a delete, or **Restore** in the Trash.
 - **Vault** — hide items behind a passphrase. See below.
 
 ![Find where something is](https://raw.githubusercontent.com/Amantux/homehoard/main/docs/screenshots/search.png)
@@ -114,6 +116,10 @@ The vault is **not encryption**.
   until you unlock. After a reset they are readable again, and can contain an earlier name of an item.
 - Anyone can delete a location, bin or label that a hidden item uses, because HomeHoard cannot tell
   them about the item. The item stays, and its notes record the deleted place.
+- A hidden item that you delete goes to the Trash. While the vault is locked, the Trash does not show
+  it or count it. A reset deletes it.
+- **Database → Download full backup** and **Move to PostgreSQL** do not copy the Trash. A Home
+  Assistant backup does.
 
 ## AI features
 
@@ -368,6 +374,22 @@ again with their usual password. API keys, hidden items and the vault passphrase
 (built-in SQLite only). Only an owner of the first household can do this, signed in as a person: API keys are refused. If you have
 hidden items, unlock the vault first, because the copy includes them. For a standalone Docker install, `scripts/backup.py` in the
 repository makes a similar copy (`python scripts/backup.py --data-dir /data --out <dir>`).
+
+## If an owner forgets the password
+
+You need this only if you set `disable_auth: false` and sign in with an email and a password. A member
+asks an owner, who selects **Reset password** on the **Household** page. An owner uses a command:
+
+1. Install the **Advanced SSH & Web Terminal** add-on. Turn off its **Protection mode**, because the
+   command needs access to Docker.
+2. Open its terminal and run this command. Replace the email.
+
+   ```bash
+   docker exec -w /app/backend "$(docker ps -qf 'name=_homehoard$')" python3 -m app.reset_password you@example.com
+   ```
+
+3. Sign in with the temporary password that the command shows. Then choose a new password.
+4. Turn on **Protection mode** again.
 
 ## Security notes
 

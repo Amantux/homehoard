@@ -8,6 +8,7 @@ import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useHidePassphrase } from '../composables/useHidePassphrase'
+import { useTrash } from '../composables/useTrash'
 import ItemCard from '../components/ItemCard.vue'
 import BulkBar from '../components/BulkBar.vue'
 import VaultPassphraseModal from '../components/VaultPassphraseModal.vue'
@@ -21,6 +22,7 @@ const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
 const { asking, answer, ensurePassphrase } = useHidePassphrase()
+const trash = useTrash()
 
 const items = ref([])
 const total = ref(0)
@@ -206,8 +208,8 @@ async function restoreScroll() {
 // --- Bulk actions ---------------------------------------------------------
 // The API has no batch endpoint; at home-inventory scale a handful of
 // sequential PATCH/DELETE calls is fine. We run them in order, then reload.
-// `undo(item)` returns the PATCH that puts one item back. It adds Undo to the toast.
-async function runBulk(label, fn, undo) {
+// `undo(targets)` returns the action that puts the items back. It adds Undo to the toast.
+async function runBulk(label, fn, undo = () => null) {
   const targets = selectedItems.value
   if (!targets.length || busy.value) return
   busy.value = true
@@ -218,8 +220,7 @@ async function runBulk(label, fn, undo) {
       await fn(it)
       ok++
     }
-    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`, 'success', undo
-      ? { action: { label: 'Undo', run: () => undoBulk(targets, undo) } } : undefined)
+    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`, 'success', { action: undo(targets) })
   } catch (e) {
     // Persistent error toast (see ui.toast): names how many succeeded so a
     // partial failure can't be missed. Successful items are reflected by the
@@ -239,11 +240,12 @@ async function runBulk(label, fn, undo) {
 
 // The page can be gone when Undo is selected (the toast outlives it), so this
 // touches only the API and the shared refresh signal.
-async function undoBulk(targets, undo) {
+const undoPatch = (before) => (targets) => ({ label: 'Undo', run: () => undoBulk(targets, before) })
+async function undoBulk(targets, before) {
   let ok = 0
   try {
     for (const it of targets) {
-      await api.patch('/items/' + it.id, undo(it))
+      await api.patch('/items/' + it.id, before(it))
       ok++
     }
     ui.toast(`Restored ${ok} item${ok === 1 ? '' : 's'}`)
@@ -275,12 +277,12 @@ async function archiveSelected() {
   if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}?`, body: 'Archived items do not show in the list unless you turn on Archived. This does not delete them.' }))
     return
   await runBulk('Archived', (it) => api.patch('/items/' + it.id, { archived: true }),
-    (it) => ({ archived: !!it.archived }))
+    undoPatch((it) => ({ archived: !!it.archived })))
 }
 
 async function insureSelected() {
   await runBulk('Marked as insured:', (it) => api.patch('/items/' + it.id, { insured: true }),
-    (it) => ({ insured: !!it.insured }))
+    undoPatch((it) => ({ insured: !!it.insured })))
 }
 
 async function hideSelected() {
@@ -349,8 +351,9 @@ async function deleteSelected() {
   // Name what is about to go: up to 5 items, then a count of the rest.
   const names = selectedItems.value.slice(0, 5).map((i) => i.name).join(', ')
   const more = n > 5 ? ` and ${n - 5} more` : ''
-  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. This also deletes their placements, photos, maintenance and checkout history. You cannot undo this.`, confirmLabel: 'Delete', danger: true }))) return
-  await runBulk('Deleted', (it) => api.del('/items/' + it.id))
+  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. The items move to the Trash for 30 days, with their photos and history. You can restore them from there.`, confirmLabel: 'Delete', danger: true }))) return
+  const gone = []
+  await runBulk('Deleted', async (it) => gone.push((await api.del('/items/' + it.id))?.trashId), () => trash.undo(gone))
 }
 
 // The URL follows the state with replace, so typing adds no history entries. Both

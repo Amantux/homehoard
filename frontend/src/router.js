@@ -30,6 +30,7 @@ const routes = [
   { path: '/duplicates', component: () => import('./views/Duplicates.vue'), meta: { title: 'Duplicates' } },
   { path: '/review', component: () => import('./views/Review.vue'), meta: { title: 'Review' } },
   { path: '/tools', component: () => import('./views/Tools.vue'), meta: { title: 'Tools' } },
+  { path: '/trash', component: () => import('./views/Trash.vue'), meta: { title: 'Trash' } },
   { path: '/database', component: () => import('./views/Database.vue'), meta: { title: 'Database' } },
   { path: '/household', component: () => import('./views/Household.vue'), meta: { title: 'Household' } },
   { path: '/report', component: () => import('./views/Report.vue'), meta: { title: 'Report' } },
@@ -39,6 +40,8 @@ const routes = [
   { path: '/scan', component: () => import('./views/ScanLaunch.vue'), meta: { title: 'Scan' } },
   { path: '/t/:token', component: () => import('./views/Scan.vue'), meta: { public: false, title: 'Scan result' } },
   { path: '/login', component: Login, meta: { public: true, title: 'Sign in' } },
+  // bare: no sidebar or top bar, as nothing they lead to works yet.
+  { path: '/new-password', component: () => import('./views/NewPassword.vue'), meta: { bare: true, title: 'New password' } },
   // Must stay last: anything unmatched lands on a real page, not a blank shell.
   { path: '/:pathMatch(.*)*', component: NotFound, meta: { title: 'Not found' } },
 ]
@@ -61,6 +64,11 @@ router.beforeEach(async (to) => {
   // Remember where the user was going; Login.vue returns there (via safeRedirect).
   if (!to.meta.public && !auth.isAuthed) return { path: '/login', query: { redirect: to.fullPath } }
   if (to.path === '/login' && auth.isAuthed) return '/'
+  // The server refuses everything else until a temporary password is replaced.
+  if (auth.mustChangePassword && to.path !== '/new-password') {
+    return { path: '/new-password', query: { redirect: to.fullPath } }
+  }
+  if (to.path === '/new-password' && !auth.mustChangePassword) return '/'
 })
 
 // Announce the new page: title for the tab/history, and focus the page heading
