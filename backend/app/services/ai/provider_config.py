@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from ...settings import FIELDS_BY_NAME
 from ..settings_store import get_overrides, set_values
-from .openai_models import shutdown_notice
+from .openai_models import default_model, shutdown_notice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def _base(config) -> dict:
         "OLLAMA_MODEL": (g("OLLAMA_MODEL") or _default("OLLAMA_MODEL")),
         "OLLAMA_API_KEY": (g("OLLAMA_API_KEY") or ""),
         "OPENAI_BASE_URL": (g("OPENAI_BASE_URL") or ""),
-        "OPENAI_MODEL": (g("OPENAI_MODEL") or _default("OPENAI_MODEL")),
+        "OPENAI_MODEL": (g("OPENAI_MODEL") or ""),
         "OPENAI_API_KEY": (g("OPENAI_API_KEY") or ""),
         "CLAUDE_MODEL": (g("CLAUDE_MODEL") or _default("CLAUDE_MODEL")),
         "ANTHROPIC_API_KEY": (g("ANTHROPIC_API_KEY") or ""),
@@ -273,6 +273,11 @@ def set_overrides(provider=None, base_url=None, model=None, api_key=None,
 
 
 # --- reads for the UI -----------------------------------------------------
+def openai_model(eff) -> str:
+    """The chosen model, or the default of the server the settings point at."""
+    return eff.OPENAI_MODEL or default_model(eff.OPENAI_BASE_URL)
+
+
 def _active_view(eff) -> dict:
     p = eff.AI_PROVIDER
     if p == "ollama":
@@ -282,7 +287,7 @@ def _active_view(eff) -> dict:
         return {"baseUrl": "", "model": eff.OLLAMA_CLOUD_MODEL,
                 "apiKeySet": bool(eff.OLLAMA_CLOUD_API_KEY)}
     if p == "openai":
-        return {"baseUrl": eff.OPENAI_BASE_URL, "model": eff.OPENAI_MODEL,
+        return {"baseUrl": eff.OPENAI_BASE_URL, "model": openai_model(eff),
                 "apiKeySet": bool(eff.OPENAI_API_KEY)}
     if p == "claude":
         return {"baseUrl": "", "model": eff.CLAUDE_MODEL,

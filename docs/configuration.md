@@ -80,7 +80,7 @@ docker compose run --rm -w /app/backend homehoard python3 -m app.config_check
 | `HBOX_ANTHROPIC_API_KEY` | string | `_(empty)_` | **yes** | — | API key for the claude provider. Supports `HBOX_ANTHROPIC_API_KEY_FILE`. |
 | `HBOX_CLAUDE_MODEL` | string | `claude-opus-4-8` | no | — | Model for the claude provider. |
 | `HBOX_OPENAI_API_KEY` | string | `_(empty)_` | **yes** | — | API key for the openai provider. Supports `HBOX_OPENAI_API_KEY_FILE`. |
-| `HBOX_OPENAI_MODEL` | string | `gpt-6-luna` | no | — | Model for the openai provider. |
+| `HBOX_OPENAI_MODEL` | string | `_(empty)_` | no | — | Model for the openai provider. Blank = gpt-6-luna at OpenAI, gpt-4o-mini at another OPENAI_BASE_URL. |
 | `HBOX_OPENAI_BASE_URL` | string | `_(empty)_` | no | — | Use a different base URL for the OpenAI API, for example a compatible gateway or a local server (LM Studio, vLLM, llama.cpp). |
 | `HBOX_OLLAMA_URL` | string | `http://localhost:11434` | no | — | Base URL of the Ollama server. |
 | `HBOX_OLLAMA_MODEL` | string | `llama3.1` | no | — | Model for the ollama provider. |

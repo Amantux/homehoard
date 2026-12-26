@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 
 from .base import AIProvider, ChatResult, ProviderError, ToolCall
-from .openai_models import DEFAULT_MODEL, asks_openai, chat_params, is_shut_down
+from .openai_models import (
+    DEFAULT_MODEL, asks_openai, chat_params, default_model, is_shut_down,
+)
 
 
 class OpenAIProvider(AIProvider):
@@ -17,9 +19,9 @@ class OpenAIProvider(AIProvider):
 
     def __init__(self, eff):
         self.api_key = eff.OPENAI_API_KEY
-        self.model = eff.OPENAI_MODEL
         self.timeout = float(eff.AI_TIMEOUT_SECONDS or 60)
         self.base_url = (eff.OPENAI_BASE_URL or "").rstrip("/") or None
+        self.model = eff.OPENAI_MODEL or default_model(self.base_url)
         self._client = None
 
     def available(self) -> bool:

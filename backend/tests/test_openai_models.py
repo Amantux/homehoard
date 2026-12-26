@@ -22,6 +22,8 @@ from app.services.ai.openai import OpenAIProvider
 from app.settings import FIELDS
 
 GATEWAY = "https://93.184.216.34/v1"
+EU = "https://eu.api.openai.com/v1"
+LOOKALIKE = "https://api.openai.com.evil.test/v1"
 OLD = "gpt-4o-mini"
 API = "/api/v1/settings/ai"
 TOOLS = [{"name": "t"}]
@@ -42,7 +44,7 @@ def vendor(monkeypatch):
         if body.get("model") in sent.gone:
             return sent.refusal or httpx.Response(404, json={"error": {
                 "message": "sk-echoed-secret", "code": "model_not_found"}})
-        if str(request.url).startswith("https://api.openai.com/") and (
+        if request.url.host in ("api.openai.com", "eu.api.openai.com") and (
                 "max_tokens" in body or (body["model"] == "gpt-6-luna" and body.get("tools")
                                          and body.get("reasoning_effort") != "none")):
             return httpx.Response(400, json={"error": {"code": "unsupported_parameter"}})
@@ -69,27 +71,58 @@ CALLS = [lambda p: p._complete("s", "u", 9),
          lambda p: list(p.chat_stream(ASK, tools=TOOLS, max_tokens=9))[-1]["result"].content]
 
 
-@pytest.mark.parametrize("url", ["", "https://api.openai.com/v1/", "https://API.openai.com:443/v1"])
-def test_openai_gets_the_new_names_in_every_call(vendor, url):
-    assert [call(_provider("gpt-6-luna", url)) for call in CALLS] == ["{}"] * 3
+@pytest.fixture(autouse=True)
+def _no_env_url(monkeypatch):
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+
+
+@pytest.mark.parametrize("url, own", [
+    ("", True), (None, True), ("https://api.openai.com/v1", True),
+    ("https://API.OpenAI.com:443/v1/", True),
+    *((f"https://{r}.api.openai.com/v1", True) for r in ("eu", "us", "au", "jp", "in")),
+    (LOOKALIKE, False), ("https://notapi.openai.com/v1", False), ("https://openai.com", False),
+    ("https://evil.test/?u=api.openai.com", False), ("https://x@evil.test/.api.openai.com", False),
+    ("https://[broken", False)])
+def test_which_servers_are_openai(url, own):
+    assert openai_models.asks_openai(url) is own
+
+
+@pytest.mark.parametrize("model", ["", "gpt-6-luna"])
+@pytest.mark.parametrize("url", ["", "https://api.openai.com/v1/", EU])
+def test_openai_gets_the_new_names_in_every_call(vendor, url, model):
+    assert [call(_provider(model, url)) for call in CALLS] == ["{}"] * 3
     for body in vendor:
+        assert body["model"] == "gpt-6-luna"
         assert body["max_completion_tokens"] == 9 and "max_tokens" not in body
         assert body["reasoning_effort"] == "none"
 
 
-@pytest.mark.parametrize("model", ["llama-3.3-70b", "gpt-4o-mini", "gpt-6-luna-healthcare"])
-@pytest.mark.parametrize("url", [GATEWAY, "http://api.openai.com/v1",
-                                 "https://api.openai.com.example.org/v1"])
+@pytest.mark.parametrize("model", ["", "llama-3.3-70b", "gpt-4o-mini", "gpt-6-luna",
+                                   "openai/gpt-6-luna"])
+@pytest.mark.parametrize("url", [GATEWAY, LOOKALIKE])
 def test_a_compatible_server_sees_no_change(vendor, model, url):
     assert [call(_provider(model, url)) for call in CALLS] == ["{}"] * 3
     for body in vendor:
         assert set(body) <= {"model", "max_tokens", "messages", "tools", "stream"}
-        assert body["max_tokens"] == 9
+        assert body["model"] == (model or OLD) and body["max_tokens"] == 9
 
 
-def test_the_new_model_behind_a_gateway_keeps_the_old_limit(vendor):
-    CALLS[1](_provider("openai/gpt-6-luna", GATEWAY))
-    assert vendor[0]["max_tokens"] == 9 and vendor[0]["reasoning_effort"] == "none"
+@pytest.mark.parametrize("model", ["gpt-5.5", "gpt-6-luna-healthcare"])
+def test_another_model_at_openai_is_not_told_how_to_reason(vendor, model):
+    CALLS[-1](_provider(model))
+    assert vendor[0]["max_completion_tokens"] == 9 and "reasoning_effort" not in vendor[0]
+
+
+@pytest.mark.parametrize("env, own", [(GATEWAY, False), (EU, True)])
+def test_a_blank_url_means_the_one_the_sdk_reads(vendor, monkeypatch, env, own):
+    """The SDK falls back to the environment, so that is the server to judge."""
+    monkeypatch.setenv("OPENAI_BASE_URL", env)
+    provider = _provider("")
+    assert CALLS[0](provider) == "{}"
+    assert str(provider._client.base_url).rstrip("/") == env
+    assert vendor[0]["model"] == ("gpt-6-luna" if own else OLD)
+    assert ("max_completion_tokens" in vendor[0]) is own
+    assert bool(openai_models.shutdown_notice(OLD, "")) is own
 
 
 # ---- a model that is gone ----
@@ -109,12 +142,20 @@ def test_a_shut_down_model_says_which_setting_to_change_and_to_what(vendor, call
 @pytest.mark.parametrize("url, status, answer, label", [
     (GATEWAY, 404, {"error": {"message": "The model `m` does not exist"}}, "The AI server"),
     (GATEWAY, 404, {"error": "model 'm' not found"}, "The AI server"),
+    (GATEWAY, 404, {"object": "error", "message": "The model `m` does not exist.",  # vLLM
+                    "type": "NotFoundError", "param": None, "code": 404}, "The AI server"),
+    (GATEWAY, 400, {"error": {"message": "/chat/completions: Invalid model name passed in "
+                              "model=m. Call `/v1/models` to view available models for your "
+                              "key.", "param": "model", "code": "400"}}, "The AI server"),  # LiteLLM
+    (GATEWAY, 404, {"error": {"code": "DeploymentNotFound", "message": "The API deployment for "
+                              "this resource does not exist."}}, "The AI server"),         # Azure
     ("", 403, {"error": {"code": "model_not_found"}}, "OpenAI")])
 def test_every_server_says_it_plainly(vendor, url, status, answer, label):
     vendor.gone, vendor.refusal = ("m",), httpx.Response(status, json=answer)
     for call in CALLS:
-        with pytest.raises(ModelNotFound, match=f"^{label} has no model “m”. It may be"):
+        with pytest.raises(ModelNotFound, match=f"^{label} has no model “m”. It may be") as e:
             call(_provider("m", url))
+        assert "exist" not in str(e.value) and "Call" not in str(e.value)  # nothing upstream wrote
 
 
 def test_claude_says_it_too():
@@ -132,6 +173,9 @@ def test_claude_says_it_too():
 
 
 @pytest.mark.parametrize("answer", [
+    httpx.Response(404, json={"error": {"code": None, "message":
+                   "Invalid URL (POST /v1/models/chat/completions)"}}),
+    httpx.Response(404, json={"error": "path /v1/model x not found"}),
     httpx.Response(404, json={"error": "path not found"}), httpx.Response(404, text="model?"),
     httpx.Response(404, json=["model"]), httpx.Response(400, json={"error": "bad model options"}),
     httpx.Response(500, json={"error": {"code": "model_not_found"}})])
@@ -210,14 +254,17 @@ def test_describing_one_item_still_falls_back_to_the_search_result(app, home):
 @pytest.mark.parametrize("model, url, warned", [
     ("gpt-4o-mini", "", True), ("gpt-4o", "", True), ("gpt-4.1", "", True),
     ("gpt-4.1-mini-2025-04-14", "https://api.openai.com/v1/", True),
+    ("gpt-4o-mini", EU, True), ("", GATEWAY, False), ("", "", False),
     ("gpt-6-luna", "", False), ("gpt-4o-mini", GATEWAY, False)])
 def test_settings_warn_about_a_saved_model_and_keep_it(auth_client, model, url, warned):
     got = auth_client.put(API, json={"provider": "openai", "model": model,
                                      "baseUrl": url}).get_json()
-    assert got["model"] == model
+    assert got["model"] == (model or (OLD if url else "gpt-6-luna"))
     assert bool(got["modelNotice"]) is warned
     if warned:
-        assert f"{model} down on 14 January 2027" in got["modelNotice"]["text"]
+        assert got["modelNotice"]["text"] == (
+            f"OpenAI's shutdown date for {model} is 14 January 2027. After that, AI "
+            "features that use it stop working.")
         assert got["modelNotice"]["use"] == "gpt-6-luna"
     auth_client.put(f"{API}/jobs", json={"enrich": {"model": model}})
     prefs = auth_client.get(f"{API}/jobs").get_json()
@@ -225,13 +272,29 @@ def test_settings_warn_about_a_saved_model_and_keep_it(auth_client, model, url, 
     assert prefs["enrich"]["model"] == model and prefs["organize"]["modelNotice"] is None
 
 
+@pytest.mark.parametrize("saved_url, area, warned", [
+    ("", dict(provider="openai"), True),                     # blank: the stored model
+    ("", dict(provider="openai", model="gpt-6-luna"), False),
+    ("", dict(provider="openai", baseUrl=GATEWAY), False), ("", dict(provider="claude", model=OLD), False),
+    (GATEWAY, dict(provider="openai", model=OLD), False),    # a saved gateway keeps the name
+    (GATEWAY, dict(provider="openai", model=OLD, baseUrl=EU), True), ("", dict(), False)])
+@pytest.mark.parametrize("chat", ["ollama", "openai"])
+def test_a_background_area_warns_about_the_model_it_ends_up_with(
+        auth_client, chat, saved_url, area, warned):
+    auth_client.put(API, json={"provider": "openai", "model": OLD, "baseUrl": saved_url})
+    auth_client.put(API, json={"provider": chat})
+    auth_client.put(f"{API}/jobs", json={"organize": area})
+    got = auth_client.get(f"{API}/jobs").get_json()["organize"]
+    assert bool(got["modelNotice"]) is warned and got["model"] == area.get("model", "")
+
+
 def test_no_warning_for_another_vendor(auth_client):
     got = auth_client.put(API, json={"provider": "claude", "model": OLD}).get_json()
     assert got["modelNotice"] is None
 
 
-def test_the_default_is_not_one_that_is_shut_down():
-    default = next(f for f in FIELDS if f.name == "OPENAI_MODEL").default
-    assert default == openai_models.DEFAULT_MODEL
-    assert not openai_models.is_shut_down(default, "")
+def test_the_setting_has_no_default_of_its_own():
+    """Blank has to stay blank until the server is known."""
+    assert next(f for f in FIELDS if f.name == "OPENAI_MODEL").default == ""
+    assert not openai_models.is_shut_down(openai_models.default_model(""), "")
     assert registry._REGISTRY["openai"] is OpenAIProvider
