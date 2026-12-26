@@ -142,6 +142,21 @@ class HomeHoardDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             {404: "not_found", 409: "no_longer_open"},
         )
 
+    async def digest_sent(self) -> dict:
+        """Report that a digest went out: the backend pings the group's
+        dead-man's-switch once, and answers 200 whether or not the ping fired.
+
+        The component only reports; whether a ping happens is the backend's
+        decision (inert while the group has no heartbeat URL stored).
+        """
+        return await self._write(
+            "POST",
+            "/api/v1/notifiers/heartbeat",
+            {},
+            "reported",
+            {},
+        )
+
     async def contents(self, name: str) -> dict:
         """List what's inside a named bin or location (voice: 'what's in X')."""
         results = await self.search(name, types="bin,location")

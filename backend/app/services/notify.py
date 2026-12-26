@@ -92,6 +92,42 @@ def _apprise_send(url: str, title: str, body: str) -> bool:
         return False
 
 
+def ping_heartbeat(group) -> None:
+    """Dead-man's-switch ping for the digest: one bounded GET to the group's
+    optional `heartbeat_url`, fired after a digest dispatch so an external
+    monitor can alert when the digest stops arriving.
+
+    Never raises: a dead heartbeat must never fail the dispatch that just sent
+    (or skipped) the digest. Empty/blank/NULL URL = feature off — fully inert,
+    no network, no log line. Like every notifier URL, this one carries the
+    monitor's token, so logs name the exception type and scheme only (same
+    redaction as _apprise_send). No success log on purpose: the external monitor
+    is the observability, and a daily ping would just be log noise."""
+    url = (getattr(group, "heartbeat_url", None) or "").strip()
+    if not url:
+        return
+    if not url_is_safe(url):
+        scheme = url.partition(":")[0] if ":" in url else ""
+        _LOGGER.warning("heartbeat URL blocked by the SSRF guard for a %s:// URL",
+                        scheme if scheme.isalnum() else "?")
+        return
+    try:
+        import httpx  # optional dependency, lazy like apprise in _apprise_send
+    except ImportError:
+        _LOGGER.warning("heartbeat ping skipped: httpx is not installed")
+        return
+    try:
+        # No follow_redirects on purpose: httpx's default of NOT following
+        # keeps the 302-to-internal residual (documented in url_is_safe) closed.
+        httpx.get(url, timeout=3.0)
+    except Exception as exc:
+        # Type + scheme only: the URL carries the monitor's token, and str(exc)
+        # can echo it back.
+        scheme = url.partition(":")[0] if ":" in url else ""
+        _LOGGER.warning("heartbeat ping failed (%s) for a %s:// heartbeat URL",
+                        type(exc).__name__, scheme if scheme.isalnum() else "?")
+
+
 def send_to_notifiers(notifiers, *, title, body, sender=None):
     """Send `title`/`body` to each active notifier, re-validating every URL at
     the point of use (config can bypass the API's save-time check). One dead or

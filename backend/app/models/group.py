@@ -1,3 +1,5 @@
+from typing import Optional
+
 from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -15,6 +17,11 @@ class Group(IDMixin, TimestampMixin, db.Model):
     # instance-global, and this is one household's secret.
     vault_passphrase_hash: Mapped[str] = mapped_column(
         String(255), default="", server_default="", nullable=False)
+    # Optional heartbeat URL for the digest dead-man's switch: one per-group
+    # URL pinged after a digest goes out (no ping -> the monitor alerts).
+    # Token-bearing like Notifier.url, hence String(2048), and NEVER echoed by
+    # group_out — the only surface is the redacted owner-only GET. NULL = off.
+    heartbeat_url: Mapped[Optional[str]] = mapped_column(String(2048), nullable=True)
 
     users = relationship("User", back_populates="group", cascade="all, delete-orphan")
     locations = relationship(

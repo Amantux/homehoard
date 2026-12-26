@@ -8,6 +8,7 @@ opening the app:
   - hoard:checkout:<item name or id> - check an item out
   - hoard:maintenance_done:<item_id>:<entry_id> - mark a maintenance entry done
   - hoard:restock:<item_id>:<quantity> - "I bought this many": add them to its stock
+  - hoard:digest_sent - report that a digest went out (dead-man's-switch ping)
 
 The action string is untrusted input. The Companion app fires this event through
 its mobile_app webhook, ANY Home Assistant user can register a device (admin or
@@ -43,6 +44,7 @@ ACTION_CHECKIN = "hoard:checkin:"
 ACTION_CHECKOUT = "hoard:checkout:"
 ACTION_MAINTENANCE_DONE = "hoard:maintenance_done:"
 ACTION_REORDER = "hoard:restock:"
+ACTION_DIGEST_SENT = "hoard:digest_sent"
 
 # Ids are UUIDs, so they never need more than this. The check is what keeps a
 # crafted "../../v1/tokens?x=" out of the URL: dot segments are normalised away
@@ -93,6 +95,11 @@ def _parse_reorder_action(action: str) -> tuple[str, str] | None:
     return None
 
 
+def _parse_digest_sent_action(action: str) -> bool:
+    """The digest report carries no payload: only the exact action matches."""
+    return action == ACTION_DIGEST_SENT
+
+
 def _route(
     action: str,
 ) -> tuple[Callable[..., Awaitable[None]], tuple[str, ...]] | None:
@@ -105,6 +112,8 @@ def _route(
         return _handle_maintenance_done, ids
     if restock := _parse_reorder_action(action):
         return _handle_reorder, restock
+    if _parse_digest_sent_action(action):
+        return _handle_digest_sent, ()
     return None
 
 
@@ -203,3 +212,14 @@ async def _handle_reorder(
     if "previousOnHand" in result:
         detail += f", on hand was {result['previousOnHand']}"
     await _finish(coordinator, f"Restock of item {item_id} ({detail})", result, "restocked")
+
+
+async def _handle_digest_sent(coordinator: HomeHoardDataUpdateCoordinator) -> None:
+    """Report that a digest went out, so the group's dead-man's-switch sees it.
+
+    No arguments and nothing to validate: the report says only "a digest was
+    sent", and the backend decides whether to ping (inert when the group has
+    no heartbeat URL stored).
+    """
+    result = await coordinator.digest_sent()
+    await _finish(coordinator, "Digest report", result, "reported")

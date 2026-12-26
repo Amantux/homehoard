@@ -58,6 +58,50 @@ def test_pre_alembic_db_is_adopted_and_data_survives(app):
         assert db.session.query(User).filter_by(email="a@x.com").count() == 1
 
 
+def test_heartbeat_url_added_on_fresh_and_legacy_adoption(app):
+    """groups.heartbeat_url (digest dead-man's-switch storage): a fresh DB gets
+    the column from the baseline's live-metadata create_all (0021's guard then
+    skips it), and a legacy DB that predates the delta gets it from 0021 on
+    adoption. Also pins the never-echo rule: group_out omits the column even
+    when a value is set — the URL is only ever shown redacted."""
+    from alembic import command
+    from app.schemas.serializers import group_out
+
+    def _group_columns():
+        return {c["name"] for c in inspect(db.engine).get_columns("groups")}
+
+    with app.app_context():
+        # Fresh migrate: column present, DB at head.
+        assert _revision() == _head()
+        assert "heartbeat_url" in _group_columns()
+
+        # Simulate an install that predates the delta: seed a group, roll back
+        # one revision (0021's downgrade drops the column), then drop the
+        # version marker — a pre-Alembic DB missing the column.
+        db.session.add(Group(name="H", currency="USD"))
+        db.session.commit()
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        assert "heartbeat_url" not in _group_columns()
+        with db.engine.begin() as conn:
+            conn.execute(text("DROP TABLE alembic_version"))
+
+        # Adoption: create_all no-op + stamp baseline + upgrade — 0021 adds it.
+        _run_migrations(app)
+
+        assert _revision() == _head()
+        assert "heartbeat_url" in _group_columns()
+        assert db.session.query(Group).filter_by(name="H").count() == 1
+
+        # Never echoed, even with a value set.
+        g = db.session.query(Group).filter_by(name="H").one()
+        g.heartbeat_url = "https://hb.example/x?t=***"
+        db.session.commit()
+        assert "heartbeat_url" not in group_out(g)
+
+
 def test_bare_config_resolves_the_env_database_url(monkeypatch, tmp_path):
     """`Config.sqlalchemy_uri()` called on Config itself — the branch
     migrations/env.py uses for the standalone `alembic` CLI. The subclass tests
