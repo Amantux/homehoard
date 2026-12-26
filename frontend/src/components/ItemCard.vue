@@ -60,15 +60,20 @@ function thumb() {
     border: none; border-radius: var(--radius-sm); font-size: 20px;
   }
   .item-row .thumb.no-photo { width: 36px; }
-  .item-row .body { min-width: 0; gap: 1px; padding: 8px 12px 8px 10px; }
-  .item-row .title { -webkit-line-clamp: 1; }
-  .facts { flex-direction: row; gap: 10px; }
+  /* Two lines: the name, then the place, quantity and labels. */
+  .item-row .body { min-width: 0; flex-flow: row wrap; align-items: center; gap: 1px 10px; padding: 8px 12px 8px 10px; }
+  .item-row .title { flex: 1 0 100%; max-width: 100%; -webkit-line-clamp: 1; }
+  .facts { flex: 1 1 0; min-width: 45%; flex-direction: row; gap: 10px; }
   .facts .sub:first-child { flex: 0 1 auto; }
-  .facts .qty { flex: 1 1 auto; }
-  /* One line of labels: the rest is on the item's own page. */
-  .item-row .labels { flex-wrap: nowrap; overflow: hidden; margin: 0; padding: 0; }
-  .item-row .labels:not(:empty) { padding-top: 2px; }
-  .item-row .labels > * { flex: none; }
+  .facts .qty { flex: none; max-width: 70%; }
+  .item-row .labels { flex: 0 1 auto; max-width: 50%; flex-wrap: nowrap; overflow: hidden; margin: 0; padding: 0; }
+  .item-row .labels > * {
+    flex: 0 1 auto; min-width: 0; display: block;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* The expiry badge must be readable, so it takes the place of the labels. */
+  .item-row .labels > :slotted(.badge) { flex: none; }
+  .item-row .labels:has(> .badge) > .chip { display: none; }
   .out { position: static; order: 1; margin-right: 10px; flex: none; }
 }
 </style>

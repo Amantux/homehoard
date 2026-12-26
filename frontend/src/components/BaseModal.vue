@@ -50,7 +50,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
   openStack.splice(openStack.indexOf(token), 1)
-  if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus()
+  if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus({ preventScroll: true })
 })
 </script>
 

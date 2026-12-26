@@ -108,6 +108,6 @@ async function submit() {
 <style scoped>
 .intro { margin: 0 0 12px; }
 .show { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 0.85rem; cursor: pointer; }
-.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .actions button { min-height: 44px; }
 </style>

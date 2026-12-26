@@ -45,7 +45,7 @@ async function remove(l) {
   <div v-if="loading" class="card-grid"><div v-for="i in 4" :key="i" class="skeleton" style="height:90px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <div v-else-if="labels.length" class="card-grid">
-    <div v-for="l in labels" :key="l.id" class="card" style="display:flex;flex-direction:column;gap:8px">
+    <div v-for="l in labels" :key="l.id" class="card label-card">
       <div class="row">
         <span class="color-dot" :style="{ background: l.color || 'var(--accent)' }"></span>
         <router-link class="label-link" :to="{ path: '/items', query: { label: l.id } }">
@@ -53,8 +53,8 @@ async function remove(l) {
           <span class="muted">{{ l.itemCount || 0 }} item{{ l.itemCount === 1 ? '' : 's' }} →</span>
         </router-link>
       </div>
-      <div class="muted" style="font-size:0.85rem;min-height:1.2em">{{ l.description }}</div>
-      <div class="row" style="gap:6px">
+      <div v-if="l.description" class="muted" style="font-size:0.85rem">{{ l.description }}</div>
+      <div class="row" style="gap:6px;margin-top:auto">
         <button class="secondary sm" @click="openEdit(l)">Edit</button>
         <button class="danger secondary sm" @click="remove(l)">Delete</button>
       </div>
@@ -77,8 +77,9 @@ async function remove(l) {
 </template>
 
 <style scoped>
-.label-link { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; }
-.label-link strong { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.label-card { margin: 0; display: flex; flex-direction: column; gap: 8px; } /* the grid sets the gap */
+.label-link { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.label-link strong { flex: 1 1 auto; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
 .label-link .muted { font-size: 0.85rem; white-space: nowrap; }
 .label-link:hover strong { color: var(--accent); }
 </style>

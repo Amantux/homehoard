@@ -30,14 +30,15 @@ async function toggleMenu() {
   await nextTick()
   // display:none (the Archive entry on a wide screen) is not focusable: skip it.
   for (const b of root.value.querySelectorAll('.bulk-menu button')) {
-    b.focus()
+    b.focus({ preventScroll: true })
     if (document.activeElement === b) break
   }
 }
 function closeMenu(returnFocus) {
   if (!menu.value) return
   menu.value = false
-  if (returnFocus) toggleBtn.value?.focus()
+  // Focus on a sticky element scrolls the page to its place at the end of the list.
+  if (returnFocus) toggleBtn.value?.focus({ preventScroll: true })
 }
 function choose(name) {
   closeMenu(true) // before the dialog opens, so focus returns to a button that exists
@@ -57,7 +58,7 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
             @click="emit('clear')">✕</button>
     <div class="grow"></div>
     <select :disabled="busy" aria-label="Move selected to" @change="pick($event, 'move')">
-      <option value="">Move to…</option>
+      <option value="">Move…</option>
       <optgroup label="Bins">
         <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ b.name }}</option>
       </optgroup>
@@ -67,7 +68,7 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
     </select>
     <select :disabled="busy || !labels.length" aria-label="Add label to selected"
             @change="pick($event, 'label')">
-      <option value="">Add label…</option>
+      <option value="">Label…</option>
       <option v-for="l in labels" :key="l.id" :value="l.id">🏷️ {{ l.name }}</option>
     </select>
     <button class="secondary wide-only" :disabled="busy" :title="ARCHIVE_HELP"
@@ -101,6 +102,7 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
   border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
 }
 .count { white-space: nowrap; }
+.grow { flex: 1; }
 .bulk-bar select { width: auto; min-width: 0; max-width: 190px; }
 .bulk-bar > button, .bulk-bar select, .more { min-height: 40px; }
 .dropdown-menu { top: auto; bottom: calc(100% + 14px); width: min(290px, calc(100vw - 28px)); }
@@ -125,6 +127,8 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
 </style>
 
 <style>
+/* A message (with its Undo) stands above the bar, not on top of its buttons. */
+body:has(.bulk-bar) .toast-wrap { bottom: calc(84px + env(safe-area-inset-bottom)); }
 /* On a phone the bar takes the whole width, so the chat button gives way while
    items are selected. An open chat keeps its button: that is how it closes. */
 @media (max-width: 720px) {

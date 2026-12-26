@@ -212,5 +212,7 @@ const tiles = () => [
 
 <style scoped>
 .price-hint { margin: 10px 0 0; }
-.price-hint a { display: inline-block; padding: 12px 0; }
+.price-hint a { padding: 12px 0; } /* a larger tap area; the line keeps its height */
+/* A five-figure total must fit half a phone screen. */
+@media (max-width: 480px) { .stat .value { font-size: 1.35rem; } }
 </style>

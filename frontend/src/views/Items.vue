@@ -582,7 +582,9 @@ watch(expiring, (on) => {
 
 @media (max-width: 720px) {
   .items-head { gap: 8px; margin-bottom: 12px; }
-  .items-head button { min-height: 44px; }
+  .items-head .grow { display: none; }
+  .items-head button { min-height: 44px; padding: 0 12px; }
+  .view-switch { margin-left: auto; }
   .view-switch { padding: 0; }
   .view-switch button { min-width: 44px; justify-content: center; }
   .items-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
@@ -593,6 +595,7 @@ watch(expiring, (on) => {
   .items-toolbar .chip { min-height: 0; justify-self: start; align-self: center; }
   .vault-row { margin-bottom: 4px; gap: 6px; }
   .vault-row button { min-height: 44px; }
+  .vault-row .muted { flex-basis: 110px; font-size: 0.75rem; line-height: 1.35; }
   .select-all { min-height: 44px; margin-bottom: 0; }
 
   /* The checkbox gets a column of its own: 44px wide, as high as the row. */
@@ -605,5 +608,8 @@ watch(expiring, (on) => {
 
   .items-table .wide-only { display: none; }
   .items-table th, .items-table td { padding: 11px 8px; }
+}
+@media (max-width: 374px) {
+  .items-table th, .items-table td { padding: 11px 4px; }
 }
 </style>
