@@ -1,16 +1,26 @@
 <script setup>
 // One placement in a count: found, missing or a different quantity, one-handed.
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { readDraft, writeDraft } from '../utils/stocktakeDrafts'
 
 const props = defineProps({
   row: { type: Object, required: true },
+  countId: { type: String, default: '' },
   busy: { type: Boolean, default: false },
   mark: { type: Function, required: true }, // (body) => a promise, truthy once saved
 })
 const emit = defineEmits(['clear'])
 
-const editing = ref(false)
-const quantity = ref('')
+// A typed quantity counts only after Save, but it must not get lost on the way: until
+// Save or Cancel it is kept, and its field is open again when this row comes back.
+const draft = readDraft(props.countId, props.row.holdingId)
+const editing = ref(draft !== null)
+const quantity = ref(draft ?? '')
+const present = () => String(props.row.line ? props.row.line.counted : props.row.recorded)
+watch([editing, quantity], () => {
+  writeDraft(props.countId, props.row.holdingId,
+    editing.value && String(quantity.value) !== present() ? String(quantity.value) : null)
+}, { flush: 'sync' })
 const field = ref(null)
 
 const line = computed(() => props.row.line)
@@ -28,7 +38,7 @@ const where = computed(() => [
 ].filter(Boolean).join(' · '))
 
 async function edit() {
-  quantity.value = String(line.value ? line.value.counted : props.row.recorded)
+  quantity.value = present()
   editing.value = true
   await nextTick()
   field.value?.focus()
@@ -67,8 +77,8 @@ async function save() {
       <button class="ghost" :disabled="busy" :aria-label="`Undo: ${row.name}`" @click="emit('clear')">Undo</button>
     </div>
     <div v-else class="acts">
-      <button v-if="row.recorded" class="secondary found" :disabled="busy" :aria-label="`Found: ${row.name}`"
-              @click="mark({ outcome: 'found' })">✓ Found</button>
+      <button v-if="row.recorded" class="secondary" :disabled="busy" :aria-label="`Found: ${row.name}`"
+              @click="mark({ outcome: 'found' })">Found</button>
       <button class="secondary" :disabled="busy" :aria-label="`${row.recorded ? 'Missing' : 'None here'}: ${row.name}`"
               @click="mark({ outcome: 'missing' })">{{ row.recorded ? 'Missing' : 'None here' }}</button>
       <button class="secondary" :disabled="busy" :aria-label="`Change quantity: ${row.name}`"
@@ -90,7 +100,6 @@ async function save() {
 /* 44px everywhere, not only on touch: this is worked through with a thumb. No
    double-tap zoom, so two quick taps stay two taps. */
 .acts button { min-height: 44px; min-width: 44px; justify-content: center; touch-action: manipulation; }
-.acts .found { color: var(--accent); border-color: var(--accent); }
 .acts input { width: 84px; min-height: 44px; text-align: center; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) {
   .who { flex-basis: 60%; }

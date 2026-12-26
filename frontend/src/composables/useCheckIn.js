@@ -4,7 +4,7 @@
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 
-export function useCheckIn(onChange) {
+export function useCheckIn(onChange, message = (name) => `Checked in “${name}”`) {
   const ui = useUI()
 
   async function undo(item) {
@@ -20,7 +20,7 @@ export function useCheckIn(onChange) {
   return async function checkIn({ id, name }) {
     try {
       const item = await api.post(`/items/${id}/checkin`, {})
-      ui.toast(`Checked in “${name}”`, 'success',
+      ui.toast(message(name), 'success',
         { action: { label: 'Undo', run: () => undo({ ...item, id, name }) } })
       await onChange(item)
     } catch (e) {

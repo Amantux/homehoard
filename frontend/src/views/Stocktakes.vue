@@ -56,7 +56,8 @@ async function start() {
   <template v-else>
     <div class="card">
       <h2>Count a place</h2>
-      <p class="muted" style="margin-top:0">Select a location or bin and count the items there. Then correct all the quantities in one step.</p>
+      <p class="muted" style="margin-top:0">Select a location or bin and count the items there. Then correct all the quantities in one step.
+        The count of a location includes its bins, but not its sub-locations.</p>
       <EmptyState v-if="!places.length" icon="📍" title="No locations or bins yet"
                   hint="Add a location and put items in it. Then you can count them.">
         <router-link to="/locations" class="btn">Go to locations</router-link>

@@ -7,6 +7,9 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { startStocktake } from '../composables/useStocktake'
+import { useCheckIn } from '../composables/useCheckIn'
+import { someNames } from '../utils/names'
+import { readDraft, writeDraft } from '../utils/stocktakeDrafts'
 import { count as nOf, dateTime, difference, placeLink, placeName } from '../utils/stocktake'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -165,16 +168,11 @@ function toggleScan() {
   scanned.value = []
 }
 
+const doCheckIn = useCheckIn(() => refresh(), (name) => `“${name}” is back. Count it now.`)
 async function checkIn(row) {
   working.value = true
-  try {
-    await write(() => api.post(`/items/${row.itemId}/checkin`, {}))
-    ui.toast(`${row.name} is back. Count it now.`)
-  } catch (e) {
-    ui.error(e.message)
-  } finally {
-    working.value = false
-  }
+  await write(() => doCheckIn({ id: row.itemId, name: row.name }))
+  working.value = false
   await refresh()
 }
 
@@ -182,12 +180,20 @@ async function checkIn(row) {
 // What would change is worked out by the server, on what is on record right now.
 watch(step, () => { scanning.value = false; reload().then(() => show('todo')) })
 const saving = computed(() => Object.keys(busy.value).length > 0) // a review must include the last tap
-const review = () => router.push({ query: { step: 'review' } })
+const countId = route.params.id
+// A quantity still open in its field is in no review: say so before one is shown.
+function review() {
+  const unsaved = here.value.filter((r) => readDraft(countId, r.holdingId) !== null)
+  if (unsaved.length) {
+    ui.toast(`A quantity is not saved: ${someNames(unsaved.map((r) => r.name))}. Select Save or Cancel there, then review.`, 'info')
+    return
+  }
+  router.push({ query: { step: 'review' } })
+}
 const back = () => router.push({ query: {} })
 
 const changes = computed(() => data.value.changes)
 const conflicts = computed(() => data.value.conflicts || [])
-const missing = computed(() => changes.value.filter((c) => c.to === 0).length)
 const matching = computed(() => done.value.length - changes.value.length
   - conflicts.value.filter((c) => done.value.some((r) => r.line.id === c.lineId)).length)
 
@@ -210,15 +216,18 @@ async function apply() {
   const reviewed = data.value.revision
   const name = place.value.name
   const untouched = left.value.length
-  const body = [
-    n ? `HomeHoard saves the listed quantities for ${name}.` : 'Your count matches the records, so no quantity changes.',
-    missing.value ? `The quantity of ${nOf(missing.value, 'missing item')} becomes 0 here. HomeHoard does not delete missing items.` : '',
-    untouched ? `${nOf(untouched, 'item')} that you did not count ${untouched === 1 ? 'does' : 'do'} not change.` : '',
-    n ? 'After this, Undo is not available. To correct a quantity later, change it on the page of the item.' : '',
-  ].filter(Boolean).join(' ')
+  const gone = changes.value.filter((c) => c.to === 0).map((c) => c.name)
+  const fixed = changes.value.filter((c) => c.to !== 0).map((c) => `${c.name} (${c.from} → ${c.to})`)
+  const points = [
+    n ? '' : 'Your count matches the records, so no quantity changes.',
+    gone.length ? `Quantity becomes 0 here: ${someNames(gone)}. HomeHoard does not delete ${gone.length === 1 ? 'it' : 'them'}.` : '',
+    fixed.length ? `New quantity here: ${someNames(fixed)}.` : '',
+    untouched ? `Not counted, no change: ${nOf(untouched, 'item')}.` : '',
+    n ? 'You cannot undo this.' : '',
+  ].filter(Boolean)
   const ok = await confirm({
     title: n ? `Apply ${nOf(n, 'change')} to ${name}?` : `Finish counting ${name}?`,
-    body, confirmLabel: n ? `Apply ${nOf(n, 'change')}` : 'Finish count',
+    points, confirmLabel: n ? `Apply ${nOf(n, 'change')}` : 'Finish count',
   })
   if (!ok) return
   working.value = true
@@ -249,13 +258,14 @@ async function discard() {
     await refresh()
     return
   }
+  rows.value.forEach((r) => writeDraft(countId, r.holdingId, null))
   ui.toast('Count discarded. No quantity changed.')
   router.push('/stocktakes')
 }
 
-async function countAgain() {
+async function countOther(kind, id) {
   try {
-    await startStocktake(router, place.value.kind, place.value.id)
+    await startStocktake(router, kind, id)
   } catch (e) {
     ui.error(e.message)
   }
@@ -282,7 +292,7 @@ async function countAgain() {
         <h1>{{ place.name }} counted</h1>
         <span class="badge ok">Applied {{ dateTime(data.finishedAt) }}</span>
         <div class="grow"></div>
-        <button class="secondary" @click="countAgain">Count again</button>
+        <button class="secondary" @click="countOther(place.kind, place.id)">Count again</button>
         <router-link class="btn" :to="placeLink(place)">Open {{ place.kind }}</router-link>
       </div>
       <div class="card">
@@ -368,6 +378,14 @@ async function countAgain() {
         <button class="secondary" :disabled="working" @click="discard">Discard</button>
       </div>
 
+      <div v-if="place.subLocations?.length" class="card subs">
+        <p>This count does not include {{ nOf(place.subLocations.length, 'sub-location') }}. Count each one separately:</p>
+        <div class="row wrap">
+          <button v-for="l in place.subLocations" :key="l.id" class="secondary" :aria-label="`Count ${l.name}`"
+                  @click="countOther('location', l.id)">📍 {{ l.name }}</button>
+        </div>
+      </div>
+
       <EmptyState v-if="!rows.length" icon="📭" title="Nothing to count here"
                   hint="Put items here first, then count them.">
         <router-link class="btn" :to="placeLink(place)">Open {{ place.name }}</router-link>
@@ -384,7 +402,7 @@ async function countAgain() {
 
         <StocktakeScanner v-if="scanning" :handle="onScan" :message="said" @close="toggleScan">
           <ul v-if="matched.length" class="list boxed">
-            <StocktakeRow v-for="r in matched" :key="r.holdingId" :row="r" :busy="!!busy[r.holdingId]"
+            <StocktakeRow v-for="r in matched" :key="r.holdingId" :count-id="countId" :row="r" :busy="!!busy[r.holdingId]"
                           :mark="(body) => mark(r, body)" @clear="clear(r)" />
           </ul>
         </StocktakeScanner>
@@ -398,7 +416,7 @@ async function countAgain() {
 
         <div v-if="listed.length" class="card card-flush">
           <ul class="list">
-            <StocktakeRow v-for="r in listed" :key="r.holdingId" :row="r" :busy="!!busy[r.holdingId]"
+            <StocktakeRow v-for="r in listed" :key="r.holdingId" :count-id="countId" :row="r" :busy="!!busy[r.holdingId]"
                           :mark="(body) => mark(r, body)" @clear="clear(r)" />
           </ul>
         </div>
@@ -447,6 +465,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 .conflicts .fill { flex-basis: 240px; }
 .conflicts { border-left: 3px solid var(--warning); }
 .lent { margin-top: 16px; }
+.subs { margin-bottom: 16px; padding: 12px 16px; }
+.subs p { margin: 0 0 8px; }
+.subs .row { gap: 8px; }
+.subs button { min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
 summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; }
 .names { padding: 0 0 8px 16px; }
 .names li { padding: 4px 0; }
