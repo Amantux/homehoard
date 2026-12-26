@@ -191,6 +191,13 @@ describe('the Items page vault controls', () => {
     expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
   })
 
+  it('gives no old count of hidden items while it hides more', async () => {
+    status = { configured: false, locked: true, hiddenCount: 1 }
+    vi.stubGlobal('prompt', () => 'open sesame')
+    const ui = await hideOne()
+    expect(ui.toasts.map((t) => t.message)).toEqual(['Vault passphrase set.', 'Hidden 1 item'])
+  })
+
   it('hides nothing if the passphrase step is cancelled, or if a member cannot set one', async () => {
     status = { configured: false, locked: true, hiddenCount: 0 }
     vi.stubGlobal('prompt', () => null)

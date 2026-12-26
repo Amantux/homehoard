@@ -213,7 +213,7 @@ async function hideSelected() {
       ui.error('Nothing was hidden, because there is no vault passphrase. Ask a household owner to set one on the Items page.')
       return
     }
-    if (!await setVaultPassphrase()) return
+    if (!await setVaultPassphrase({ hiding: true })) return
   }
   await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }))
   await loadVault()
@@ -238,7 +238,8 @@ async function unlockVault() {
   }
 }
 
-async function setVaultPassphrase() {
+// hiding: a step of a hide, whose own toast follows; a count here would be out of date.
+async function setVaultPassphrase({ hiding = false } = {}) {
   const changing = vault.value.configured
   const phrase = prompt(changing
     ? 'Enter the new vault passphrase:'
@@ -258,7 +259,7 @@ async function setVaultPassphrase() {
     await loadVault(); await load()
     const n = vault.value.hiddenCount
     ui.toast(changing ? 'Vault passphrase changed. The vault is now locked for everyone, you included.'
-      : n ? `Vault passphrase set. To see ${hiddenItems(n)}, select 🔒 ${n} hidden.` : 'Vault passphrase set.')
+      : n && !hiding ? `Vault passphrase set. To see ${hiddenItems(n)}, select 🔒 ${n} hidden.` : 'Vault passphrase set.')
     return true
   } catch (e) {
     // Both are 403 (a 401 would read as "signed out"); the server body tells
@@ -391,7 +392,7 @@ watch(expiring, (on) => {
          : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Lock vault' }}
     </button>
     <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
-            @click="setVaultPassphrase">Change passphrase</button>
+            @click="setVaultPassphrase()">Change passphrase</button>
     <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
             title="Use this if you forgot the passphrase. It deletes the hidden items."
             @click="resetVault">Reset vault</button>
