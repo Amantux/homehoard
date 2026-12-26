@@ -52,7 +52,8 @@ const menuOpen = ref(false)
 // idempotent, so a hot-reload or double-fire is harmless); stop it on logout.
 watch(() => auth.isAuthed && !auth.mustChangePassword, (ok) => { if (ok) ui.startLiveSync(api); else ui.stopLiveSync() })
 // Any successful local write refreshes the open views immediately.
-setWriteHook(() => ui.dataChanged())
+// A write that works also takes away the error of its last try.
+setWriteHook((action) => { ui.writeDone(action); ui.dataChanged() }, (action, message) => ui.writeFailed(action, message))
 // A 401 ends the session in place: no navigation, so the open view and any
 // unsaved input stay put; a banner offers sign-in and returns here afterwards.
 // expire() is false when there was no signed-in session (login form, bootstrap,

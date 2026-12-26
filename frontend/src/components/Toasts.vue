@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useUI } from '../stores/ui'
 const ui = useUI()
 
@@ -8,6 +8,11 @@ const ui = useUI()
 // its first toast is often read late or not at all. Errors go to the
 // assertive (role="alert") one; everything else to the polite one.
 const errors = computed(() => ui.toasts.filter((t) => t.type === 'error'))
+// A phone shows the newest two and a count: more would cover the page. The CSS decides,
+// so a wide screen shows them all.
+const older = computed(() => Math.max(0, errors.value.length - 2))
+const showOlder = ref(false)
+watch(older, (n) => { if (!n) showOlder.value = false })
 const notices = computed(() => ui.toasts.filter((t) => t.type !== 'error'))
 
 // Dismiss first so the action's own toasts (success or error) don't stack
@@ -27,8 +32,11 @@ function onFocusOut(e) {
 <template>
   <div class="toast-wrap" @mouseenter="ui.pauseToasts()" @mouseleave="ui.resumeToasts()"
        @focusin="ui.pauseToasts()" @focusout="onFocusOut">
-    <div class="toast-region" role="alert">
-      <div v-for="t in errors" :key="t.id" class="toast" :class="t.type">
+    <button v-if="older" type="button" class="secondary sm more-errors" :aria-expanded="showOlder"
+            @click="showOlder = !showOlder">
+      {{ showOlder ? 'Show fewer errors' : `Show ${older} more error${older === 1 ? '' : 's'}` }}</button>
+    <div class="toast-region" :class="{ all: showOlder }" role="alert">
+      <div v-for="(t, i) in errors" :key="t.id" class="toast" :class="[t.type, { older: i < older && !showOlder }]">
         <span>{{ t.message }}</span>
         <button v-if="t.action" class="secondary sm" @click="runAction(t)">
           {{ t.action.label }}
@@ -54,6 +62,12 @@ function onFocusOut(e) {
 .toast-wrap { gap: 0; }
 .toast-region { display: flex; flex-direction: column; gap: 10px; }
 .toast-region:not(:empty) + .toast-region:not(:empty) { margin-top: 10px; }
+.more-errors { display: none; }
+@media (max-width: 720px) {
+  .more-errors { display: inline-flex; align-self: flex-end; margin-bottom: 10px; box-shadow: var(--shadow-lg); }
+  .toast.older { display: none; }
+  .toast-region.all { max-height: 60vh; overflow-y: auto; }
+}
 /* Dismiss is the ✕ button now, not a click anywhere on the toast. */
 .toast { cursor: default; }
 </style>
