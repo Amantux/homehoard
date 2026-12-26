@@ -11,6 +11,14 @@ export function focusableIn(root) {
     .filter((el) => !el.hidden && el.getAttribute('aria-hidden') !== 'true')
 }
 
+// The page title: where the focus goes when the control that had it is gone.
+export function focusHeading() {
+  const h1 = document.querySelector('main h1')
+  if (!h1) return
+  h1.setAttribute('tabindex', '-1')
+  h1.focus({ preventScroll: true })
+}
+
 // Keep Tab / Shift+Tab inside `root`. Returns true when it moved focus itself.
 export function trapTab(event, root, active = document.activeElement) {
   if (event.key !== 'Tab' || !root) return false

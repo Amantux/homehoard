@@ -1,7 +1,8 @@
 import { nextTick } from 'vue'
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, isNavigationFailure, NavigationFailureType } from 'vue-router'
 import { useAuth } from './stores/auth'
 import { useUI } from './stores/ui'
+import { focusHeading } from './utils/focusTrap'
 
 import Dashboard from './views/Dashboard.vue'
 import Items from './views/Items.vue'
@@ -12,7 +13,13 @@ import Locations from './views/Locations.vue'
 import Login from './views/Login.vue'
 import NotFound from './views/NotFound.vue'
 
+// An address that a person types. Without this, "new" would be read as an id.
+const NEW = { '/items/new': 'item', '/bins/new': 'bin', '/locations/new': 'location' }
+const newRecord = (path) => ({
+  path, component: NotFound, beforeEnter: () => ({ path: path.replace('/new', ''), replace: true }) })
+
 const routes = [
+  ...Object.keys(NEW).map(newRecord),
   { path: '/', component: Dashboard, meta: { title: 'Dashboard' } },
   { path: '/items', component: Items, meta: { title: 'Items' } },
   { path: '/items/:id', component: ItemDetail, meta: { title: 'Item' } },
@@ -75,6 +82,9 @@ router.beforeEach(async (to) => {
 // so screen-reader and keyboard users start on the new content rather than on
 // the link they activated. The tabindex is set here, once, not in every view.
 router.afterEach((to, from, failure) => {
+  // From the list itself, the redirect goes nowhere: "duplicated" is not a failure here.
+  const kind = NEW[to.redirectedFrom?.path]
+  if (kind && (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated))) useUI().openCreate(kind)
   if (failure) return
   document.title = (to.meta.title ? to.meta.title + ' · ' : '') + 'HomeHoard'
   if (to.path === from.path) return
@@ -82,12 +92,7 @@ router.afterEach((to, from, failure) => {
   useUI().clearErrorToasts()
   // Initial load: the browser already starts at the top of the document.
   if (!from.matched.length) return
-  nextTick(() => {
-    const h1 = document.querySelector('main h1')
-    if (!h1) return
-    h1.setAttribute('tabindex', '-1')
-    h1.focus({ preventScroll: true })
-  })
+  nextTick(focusHeading)
 })
 
 export default router
