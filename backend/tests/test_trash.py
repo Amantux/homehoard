@@ -314,6 +314,31 @@ def test_the_orphan_sweep_leaves_the_files_of_the_trash(app, api):
     assert len(_files(app)) == 2
 
 
+@pytest.mark.parametrize("meanwhile", ["delete", "restore"])
+def test_a_file_that_moves_while_the_sweep_looks_is_kept(meanwhile, app, api, monkeypatch):
+    """From its row to the Trash, or back, between two of the sweep's reads."""
+    item = api.post("/items", name="Lamp")["id"]
+    api.upload(f"/items/{item}/attachments")
+    trash_id = api.delete(f"/items/{item}") if meanwhile == "restore" else None
+    folder = app.config["attachments_dir"]()
+    for name in os.listdir(folder):
+        os.utime(os.path.join(folder, name), (1, 1))
+    real, calls = trash.trashed_files, []
+
+    def look():
+        calls.append(1)
+        if meanwhile == "restore" and len(calls) == 2:
+            api.restore(trash_id)
+        found = real()
+        if meanwhile == "delete" and len(calls) == 1:
+            api.delete(f"/items/{item}")
+        return found
+    monkeypatch.setattr(trash, "trashed_files", look)
+    with app.app_context():
+        assert thumbnails.sweep_orphans(folder)["removed"] == 0
+    assert len(_files(app)) == 2 and len(calls) == 2
+
+
 def test_a_file_goes_only_after_the_commit(app, api, monkeypatch):
     item = api.post("/items", name="Lamp")["id"]
     api.upload(f"/items/{item}/attachments")
