@@ -8,9 +8,19 @@ the dispatcher import `url_is_safe` so there is a single definition.
 import ipaddress
 import logging
 import socket
+import threading
 from urllib.parse import urlparse
 
 _LOGGER = logging.getLogger("homehoard.notify")
+
+# Hard deadline for ONE outbound send. Apprise notify() does blocking network
+# I/O with no per-call timeout parameter, so a black-holed endpoint would pin
+# the request thread (and its gunicorn worker) indefinitely without this.
+SEND_TIMEOUT_SECONDS = 10
+
+# Returned by _send_with_timeout when the send outlived its deadline. Distinct
+# object: the sender's own results are True/False, so no result can collide.
+_TIMEOUT = object()
 
 # Fail-safe design: the authority of these Apprise schemes is an ID/TOKEN, not a
 # network host, so their "hostname" must NOT be DNS-resolved (it isn't a host).
@@ -92,10 +102,47 @@ def _apprise_send(url: str, title: str, body: str) -> bool:
         return False
 
 
+def _send_with_timeout(send, url, title, body, timeout):
+    """Run ``send(url, title, body)`` under a hard deadline; return its result,
+    or the module-level ``_TIMEOUT`` sentinel if it is still running after
+    ``timeout`` seconds.
+
+    The send runs on a fresh daemon thread per call — deliberately NOT a pool:
+    a hung send must be able to neither delay container shutdown/restart nor
+    hold up the next send. If the sender raises, the exception is re-raised on
+    the calling thread, so behavior matches a direct ``send(...)`` call (the
+    default sender never raises; injected senders might).
+
+    At-most-once semantics: a send that blew its deadline may still complete
+    afterwards — if the endpoint answers late, a duplicate notification is
+    possible. For alerts that is the safe direction (a late duplicate beats a
+    lost alert), and there is deliberately no retry queue: the app has no
+    scheduler or broker by design (docs/monitoring.md).
+    """
+    box = {}
+
+    def _run():
+        try:
+            box["result"] = send(url, title, body)
+        except Exception as exc:
+            box["error"] = exc
+
+    worker = threading.Thread(target=_run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        return _TIMEOUT
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
 def send_to_notifiers(notifiers, *, title, body, sender=None):
     """Send `title`/`body` to each active notifier, re-validating every URL at
-    the point of use (config can bypass the API's save-time check). One dead or
-    blocked notifier is recorded and skipped, never fatal to the rest.
+    the point of use (config can bypass the API's save-time check). One dead,
+    blocked, or timed-out notifier is recorded and skipped, never fatal to the
+    rest. Every send is bounded by SEND_TIMEOUT_SECONDS: an endpoint that
+    stops answering yields a "timeout" result instead of pinning the caller.
 
     `sender(url, title, body) -> bool` is injectable so the loop is testable
     without Apprise or a live network."""
@@ -107,7 +154,12 @@ def send_to_notifiers(notifiers, *, title, body, sender=None):
             results.append({"id": getattr(n, "id", None), "ok": False,
                             "error": "blocked"})
             continue
-        ok = bool(send(url, title, body))
+        sent = _send_with_timeout(send, url, title, body, SEND_TIMEOUT_SECONDS)
+        if sent is _TIMEOUT:
+            results.append({"id": getattr(n, "id", None), "ok": False,
+                            "error": "timeout"})
+            continue
+        ok = bool(sent)
         results.append({"id": getattr(n, "id", None), "ok": ok,
                         "error": None if ok else "send failed"})
     return results

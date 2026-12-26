@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Notification sends are now bounded in time.** A notifier endpoint that stops answering can no longer hang the app: both the alert-digest dispatch and the notifiers Test button run every send under a hard deadline, and an endpoint that does not answer is recorded as a timeout instead of tying up the server.
+
 - **See what is due back before it is overdue.** An item checked out with a due
   date in the next three days now shows a **Due soon** badge with that date on
   the **Checkouts** page, and the daily digest (and so its Home Assistant

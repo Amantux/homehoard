@@ -5,8 +5,11 @@ from ..models import Notifier
 from ..auth import login_required, current_group, current_user
 from ..schemas.serializers import notifier_out
 # The SSRF guard lives in the service so the API and the dispatcher share one
-# definition and both validate at the point of use.
-from ..services.notify import url_is_safe as _url_is_safe
+# definition and both validate at the point of use. The bounded-send helper is
+# shared for the same reason: the Test button must not be able to hang longer
+# than the digest dispatch may.
+from ..services.notify import (SEND_TIMEOUT_SECONDS, _send_with_timeout,
+                               url_is_safe as _url_is_safe)
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 
@@ -124,10 +127,17 @@ def test_notifier():
         import apprise  # optional dependency
 
         ap = apprise.Apprise()
-        ok = ap.add(url) and ap.notify(
-            body="HomeHoard test notification", title="HomeHoard"
-        )
-        return ("", 204) if ok else (jsonify({"error": "notify failed"}), 400)
+
+        def _sender(send_url, send_title, send_body):
+            return bool(ap.add(send_url)
+                        and ap.notify(body=send_body, title=send_title))
+
+        # Bounded send: Apprise notify() blocks with no per-call timeout, so a
+        # black-holed endpoint must not pin this request past the deadline.
+        ok = _send_with_timeout(_sender, url, "HomeHoard",
+                                "HomeHoard test notification",
+                                SEND_TIMEOUT_SECONDS)
+        return ("", 204) if ok is True else (jsonify({"error": "notify failed"}), 400)
     except ImportError:
         # Apprise not installed; accept syntactically plausible URLs.
         if "://" in url:
