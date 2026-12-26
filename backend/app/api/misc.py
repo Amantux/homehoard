@@ -46,12 +46,16 @@ def change_cursor():
     so it is safe alongside the vault (a hidden item's edit moves the cursor,
     but a timestamp is not contents).
     """
-    from ..models import Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake
+    from ..models import (Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake,
+                          TrashEntry)
     gid = current_group().id
     parts = []
     for model in (Item, Bin, Location, Label, ItemHolding, Stocktake):
         parts.append(db.session.query(db.func.max(model.updated_at))
                      .filter(model.group_id == gid).scalar())
+    # A delete leaves no row of its own to move the cursor.
+    parts.append(db.session.query(db.func.max(TrashEntry.deleted_at))
+                 .filter(TrashEntry.group_id == gid).scalar())
     # maintenance has no group_id — join through the item
     parts.append(db.session.query(db.func.max(MaintenanceEntry.updated_at))
                  .join(Item, Item.id == MaintenanceEntry.item_id)
@@ -692,6 +696,6 @@ def migrate_postgres():
                                  "target database or write to it. Check the URL and the "
                                  "credentials. Details are in the HomeHoard log.",
                         "requestId": request_id_var.get()}), 400
-    report["next"] = ("The data was copied. To use the new database, set "
+    report["next"] = ("The data was copied, without what is in the Trash. To use the new database, set "
                       "HBOX_DATABASE_URL to this Postgres URL and restart HomeHoard.")
     return jsonify(report)

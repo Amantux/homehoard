@@ -572,6 +572,7 @@ def _register_blueprints(app):
     from .api.stocktakes import bp as stocktakes_bp
     from .api.suggestions import bp as suggestions_bp
     from .api.tokens import bp as tokens_bp
+    from .api.trash import bp as trash_bp
     from .api.users import bp as users_bp
     from .api.vault import bp as vault_bp
 
@@ -593,6 +594,7 @@ def _register_blueprints(app):
         lookup_bp,
         checkout_bp,
         stocktakes_bp,
+        trash_bp,
         tokens_bp,
         reports_bp,
         chat_bp,

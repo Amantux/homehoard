@@ -126,7 +126,7 @@ def _coerce_non_null(table, rows):
                 row[c.name] = _non_null_fallback(c)
 
 
-def copy_database(source_url: str, target_url: str) -> dict:
+def copy_database(source_url: str, target_url: str, skip: tuple = ()) -> dict:
     """Copy every table from ``source_url`` into ``target_url`` (which must be
     EMPTY). Returns ``{"ok": True, "tables": {name: count}, "total": n}``.
 
@@ -134,7 +134,7 @@ def copy_database(source_url: str, target_url: str) -> dict:
     ``SourceUnreadable`` if the source can't be read, ``DbCopyError`` on a
     post-copy row-count mismatch. ``alembic_version`` is not part of the model
     metadata, so it isn't copied — the target is stamped to baseline by the normal
-    startup adoption path on first boot.
+    startup adoption path on first boot. ``skip`` names tables to leave empty.
     """
     from .. import models  # noqa: F401 - ensure every table is registered on db.metadata
 
@@ -162,7 +162,8 @@ def copy_database(source_url: str, target_url: str) -> dict:
         # then insert in FK order inside one transaction — all-or-nothing.
         try:
             with source.connect() as sconn:
-                data = {t.name: [dict(r) for r in sconn.execute(select(t)).mappings()]
+                data = {t.name: [] if t.name in skip else
+                        [dict(r) for r in sconn.execute(select(t)).mappings()]
                         for t in tables}
         except Exception as exc:  # noqa: BLE001
             # Raw driver text stays in the server log (redacted); the caller gets a
@@ -232,7 +233,9 @@ def rebuild_target_url(url: str) -> str:
 
 
 def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
-    """``copy_database`` with the SQLite -> Postgres policy enforced."""
+    """``copy_database`` with the SQLite -> Postgres policy enforced. Without the Trash,
+    like the backup download: a hidden item in there would leave with it, and refusing
+    because of one would say that it is there."""
     norm = Config._normalize_db_url(target_url.strip())
     if not source_url.startswith("sqlite"):
         raise DbCopyError("The migration source must be the built-in SQLite database.")
@@ -241,4 +244,4 @@ def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
             "The migration target must be a postgresql:// URL "
             "(e.g. postgresql+psycopg://user:pass@host:5432/dbname)"
         )
-    return copy_database(source_url, rebuild_target_url(norm))
+    return copy_database(source_url, rebuild_target_url(norm), skip=("trash_entries",))

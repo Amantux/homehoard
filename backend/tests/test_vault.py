@@ -28,9 +28,9 @@ from app.extensions import db
 from app.integration_token import ensure_integration_token
 from app.models import (
     AiSuggestion, Attachment, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag,
-    Stocktake, StocktakeLine, VaultUnlock,
+    Stocktake, StocktakeLine, User, VaultUnlock,
 )
-from app.services import vault
+from app.services import trash, vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
 
 
@@ -541,6 +541,7 @@ _SHOWN_WHEN_UNLOCKED = {
     "/api/v1/search",
     "/api/v1/stocktakes/<stocktake_id>",
     "/api/v1/suggestions",
+    "/api/v1/trash",
     "/api/v1/videos/<attachment_id>/stream",
 }
 
@@ -676,8 +677,17 @@ def _vault_world(c, app):
         row = db.session.get(Item, sid)
         row.sold_to, row.sold_notes, row.search_text, row.import_ref = MARK, MARK, MARK, MARK
         db.session.commit()
+        # And two that are in the Trash: a hidden item can be deleted while the vault is open.
+        trashed = []
+        for n in (1, 2):
+            old = Item(name=f"{MARK} Trashed {n}", group_id=gid, hidden=True)
+            db.session.add(old)
+            db.session.flush()
+            trashed.append(trash.trash_item(old, db.session.query(User).first())[0].id)
+        db.session.commit()
     _hide(app, sid)
     return SimpleNamespace(
+        trashed=trashed[0], also_trashed=trashed[1],
         secret=sid, asset=secret["assetId"], barcode=secret["barcode"],
         asset_number=int(secret["assetId"].replace("-", "")),
         child_of_secret=child["id"], parent_of_secret=parent["id"],
@@ -1055,11 +1065,13 @@ def test_no_other_credential_reads_a_hidden_item_while_locked(auth_client, app):
 def _write_args(w):
     return {"item_id": w.secret, "attachment_id": w.file, "entry_id": w.entry,
             "holding_id": w.holding, "tag_id": w.item_tag, "sugg_id": w.categorize,
-            "document_id": w.photo_doc, "line_id": w.line}
+            "document_id": w.photo_doc, "line_id": w.line, "trash_id": w.trashed}
 
 
 def _write_rule_args(w):
     return {"/api/v1/videos/<attachment_id>": {"attachment_id": w.video},
+            # Another one: the restore takes the first out of the Trash.
+            "/api/v1/trash/<trash_id>": {"trash_id": w.also_trashed},
             # The bin the hidden item's primary placement is in, or it isn't in that bin.
             "/api/v1/bins/<bin_id>/items/<item_id>": {"bin_id": w.lockbox},
             "/api/v1/bins/<bin_id>/attachments/<attachment_id>": {"bin_id": w.bin},
@@ -1102,7 +1114,7 @@ def test_no_write_route_answers_to_a_hidden_rows_id(auth_client, app):
     moves its hidden child too."""
     w = _vault_world(auth_client, app)
     writes = _write_paths(app, w)
-    hidden_rows = [*_write_args(w).values(), w.video]
+    hidden_rows = [*_write_args(w).values(), w.video, w.also_trashed]
     absent = str(uuid.uuid4())
 
     def answer(method, path):
@@ -1223,6 +1235,9 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /suggestions/<sugg_id>/reject
     POST            /tokens
     DELETE          /tokens/<token_id>
+    POST            /trash/empty
+    DELETE          /trash/<trash_id>
+    POST            /trash/<trash_id>/restore
     PUT             /users/change-password
     POST            /users/login
     POST            /users/logout

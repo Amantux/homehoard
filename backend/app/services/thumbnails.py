@@ -135,7 +135,8 @@ def sweep_orphans(directory: str, min_age: float = 600.0) -> dict:
     that predate HH-19). Before HH-19 deleting an item removed its Attachment rows
     but kept their Document rows, so a Document no Attachment points at is itself an
     orphan: those rows (older than ``min_age``) are deleted first, then their files
-    go with the scan below. A thumbnail belongs to its original's row.
+    go with the scan below. A thumbnail belongs to its original's row. The files of what
+    is in the Trash have no row at all, and stay until the entry goes.
 
     Files are matched by NAME, not full path: stored names are uuid-prefixed and
     unique, and a data dir restored or moved to another path must not make every
@@ -159,8 +160,13 @@ def sweep_orphans(directory: str, min_age: float = 600.0) -> dict:
         db.session.delete(doc)
     db.session.commit()
 
-    # Every row left: the attached ones, and any too young to judge.
-    known = {os.path.basename(p) for (p,) in db.session.query(Document.path) if p}
+    from .trash import trashed_files  # local: it imports this module
+
+    # Every row left: the attached ones, and any too young to judge. The Trash is read
+    # before AND after, as a delete or a restore meanwhile moves a file from one to the other.
+    known = trashed_files()
+    known |= {os.path.basename(p) for (p,) in db.session.query(Document.path) if p}
+    known |= trashed_files()
     removed = kept = 0
     now = time.time()
     with os.scandir(directory) as it:
