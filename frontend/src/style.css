@@ -362,7 +362,8 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 .dropdown-menu button:hover { background: var(--surface-2); }
 
 /* ---------- Toasts ---------- */
-.toast-wrap { position: fixed; bottom: 22px; right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 200; }
+/* Above the floating chat button (56px + 24px inset), like the chat panel. */
+.toast-wrap { position: fixed; bottom: calc(92px + env(safe-area-inset-bottom)); right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 200; }
 .toast {
   background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent);
   border-radius: var(--radius-sm); padding: 12px 16px; box-shadow: var(--shadow-lg);
@@ -376,7 +377,8 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
 
 /* ---------- Auth ---------- */
-.center-screen { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+/* minmax(0, …): an auto column takes the card's 380px and widens a phone page. */
+.center-screen { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 20px; }
 .auth-card { width: 380px; max-width: 100%; }
 
 /* ---------- Misc ---------- */

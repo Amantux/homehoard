@@ -57,6 +57,21 @@ describe('Toasts', () => {
     expect(ui.toasts.map((t) => t.message)).toEqual(['Saved'])
   })
 
+  it('the same message again replaces the toast, and does not stack', async () => {
+    ui.error('Broke')
+    const first = ui.toasts[0].id
+    ui.error('Broke')
+    ui.toast('Broke', 'info')
+    expect(ui.toasts.map((t) => t.type)).toEqual(['error', 'info'])
+    expect(ui.toasts[0].id).not.toBe(first) // a new toast: it is announced again
+  })
+
+  it('two toasts with an action stay apart: each Undo is its own', () => {
+    ui.toast('Deleted', 'success', { action: { label: 'Undo', run: () => {} } })
+    ui.toast('Deleted', 'success', { action: { label: 'Undo', run: () => {} } })
+    expect(ui.toasts).toHaveLength(2)
+  })
+
   it('the dismiss button removes its own toast', async () => {
     ui.error('One')
     ui.error('Two')
