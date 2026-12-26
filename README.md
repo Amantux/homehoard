@@ -462,8 +462,8 @@ person who has access to the machine.
   or a backup can read them, locked or not. After a reset, the text stays in the file until
   SQLite uses the space again.
 - **Full copies:** **Database → Download full backup** and **Move to PostgreSQL** copy
-  hidden items too. While you have hidden items, unlock the vault first. If you forgot the
-  passphrase, a reset lets you use both again. API keys cannot use either one.
+  hidden items too. If the vault has a passphrase, unlock it first, also when nothing is
+  hidden. If you forgot the passphrase, a reset lets you use both again. API keys cannot use either one.
 - **Many households:** those two functions copy the whole install, with the hidden items of
   all households. Only an owner of the first household can use them (on a standalone
   install, the person who registered first).
