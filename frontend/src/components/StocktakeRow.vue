@@ -59,7 +59,7 @@ async function save() {
 <template>
   <li class="st-row" :class="{ counted: line }">
     <div class="who">
-      <strong>{{ row.name }}</strong>
+      <strong>{{ row.name }}</strong> <span v-if="row.hidden" class="badge">🔒 Hidden</span>
       <div class="muted txt-sm">{{ where }}</div>
     </div>
     <span v-if="result && !editing" class="badge" :class="result.tone">{{ result.text }}</span>

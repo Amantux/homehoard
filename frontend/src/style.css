@@ -393,8 +393,6 @@ body:has(.modal-backdrop) .toast-wrap { bottom: calc(22px + env(safe-area-inset-
 .toast > span { flex: 1; }
 .toast .toast-close { width: 22px; height: 22px; padding: 0; font-size: 0.8rem; margin: -2px -6px 0 0; }
 .toast.error { border-left-color: var(--danger); }
-/* No chat button in the corner of a phone. */
-@media (max-width: 720px) { .toast-wrap { bottom: calc(22px + env(safe-area-inset-bottom)); } }
 .toast.success { border-left-color: var(--success); }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
 

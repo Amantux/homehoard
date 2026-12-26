@@ -104,7 +104,7 @@ describe('Dashboard', () => {
     wrapper = mount(Dashboard, { global: { plugins: [router] }, attachTo: document.body })
     await flushPromises()
     expect(wrapper.findAll('.brief a').map((a) => a.findAll('span').at(-1).text())).toEqual([
-      'Lawn mower (Oil)', 'Flour, Olive oil, Plasters and 22 more', 'Laptop'])
+      'Maintenance: Lawn mower (Oil)', 'Flour, Olive oil, Plasters and 22 more', 'Warranty: Laptop'])
   })
 
   it('renders a plain-language severity label next to every colored attention badge', () => {

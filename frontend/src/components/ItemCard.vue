@@ -13,7 +13,7 @@ function thumb() {
 
 <template>
   <!-- A picture card on a wide screen, a compact row on a phone (the style below). -->
-  <div class="item-card item-row">
+  <div class="item-card item-row" :class="{ split: item.quantityHere !== undefined && item.placementCount > 1 }">
     <div class="thumb" :class="{ 'no-photo': !item.imageId }">
       <img v-if="item.imageId" :src="thumb()" alt="" @error="$event.target.style.display='none'" />
       <span v-else aria-hidden="true">📦</span>
@@ -31,7 +31,7 @@ function thumb() {
         </div>
         <div class="sub qty" v-if="item.quantityHere !== undefined">
           Qty here: {{ item.quantityHere }}
-          <span v-if="item.placementCount > 1" class="muted">· of {{ item.quantity }} in {{ item.placementCount }} places</span>
+          <span v-if="item.placementCount > 1" class="muted">of {{ item.quantity }}<span class="in-places"> in {{ item.placementCount }} places</span></span>
         </div>
         <div class="sub qty" v-else-if="Number(item.quantity) !== 1 || item.placementCount > 1">
           Qty: {{ item.quantity }}
@@ -66,6 +66,7 @@ function thumb() {
   .item-row .body { min-width: 0; flex-flow: row wrap; align-items: center; gap: 1px 10px; padding: 8px 12px 8px 10px; }
   .item-row .title { flex: 1 0 100%; max-width: 100%; -webkit-line-clamp: 1; }
   .facts { flex: 1 1 0; min-width: 45%; flex-direction: row; gap: 10px; }
+  .in-places { display: none; } /* the name of this place needs the width */
   .facts .sub:first-child { flex: 0 1 auto; }
   .facts .qty { flex: none; max-width: 70%; }
   .item-row .labels { flex: 0 1 auto; max-width: 50%; flex-wrap: nowrap; overflow: hidden; margin: 0; padding: 0; }
@@ -76,6 +77,8 @@ function thumb() {
   /* The expiry badge must be readable, so it takes the place of the labels. */
   .item-row .labels > .badge, .item-row .labels > :slotted(.badge) { flex: none; }
   .item-row .labels:has(> .badge) > .chip { display: none; }
+  /* On the page of a place, which part of a split item is here matters more. */
+  .split .labels > .chip { display: none; }
   .out { position: static; order: 1; margin-right: 10px; flex: none; }
 }
 </style>

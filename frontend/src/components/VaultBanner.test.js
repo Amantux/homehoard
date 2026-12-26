@@ -39,6 +39,19 @@ describe('VaultBanner', () => {
     expect(w.text()).toBe('')
   })
 
+  it('takes hidden items off a page when another tab locked the vault', async () => {
+    await show()
+    const before = useUI().dataVersion
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(useUI().dataVersion).toBe(before)
+    status = { configured: true, locked: true, hiddenCount: null, unlockedUntil: null }
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(useUI().dataVersion).toBeGreaterThan(before)
+    expect(w.text()).toBe('')
+  })
+
   it('refreshes the page when the unlock ends', async () => {
     await show()
     const before = useUI().dataVersion

@@ -4174,8 +4174,12 @@ def test_a_hidden_item_is_marked_for_the_session_that_can_see_it(auth_client, ap
     _item(auth_client, "Plain Hammer", binId=crate, minQuantity=5)
     _unlock(auth_client)
 
-    for path in ("items", f"bins/{crate}", "restock"):
-        rows = auth_client.get(f"/api/v1/{path}").get_json()["items"]
+    count = auth_client.post("/api/v1/stocktakes", json={"binId": crate}).get_json()["id"]
+
+    for path, key in (("items", "items"), (f"bins/{crate}", "items"), ("restock", "items"),
+                      ("search?q=e", "results"), (f"stocktakes/{count}", "rows")):
+        rows = [r for r in auth_client.get(f"/api/v1/{path}").get_json()[key]
+                if r.get("type", "item") == "item"]
         assert {r["name"]: r["hidden"] for r in rows} == {"Secret Telescope": True,
                                                          "Plain Hammer": False}, path
     out = auth_client.patch(f"/api/v1/items/{secret['id']}", json={"hidden": False}).get_json()

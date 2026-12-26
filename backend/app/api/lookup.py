@@ -154,6 +154,7 @@ def _search_items(gid, q, limit):
     rows = [
         {
             "type": "item",
+            "hidden": bool(i.hidden),
             "id": i.id,
             "name": i.name,
             "where": item_where(i),

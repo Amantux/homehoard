@@ -143,7 +143,7 @@ const tiles = () => [
         </router-link>
         <router-link v-if="attention.maintOverdue" to="/maintenance" class="row" style="gap:8px;align-items:center">
           <span class="badge danger">{{ severityLabel('maintenanceOverdue') }}</span>
-          <span>{{ someNames(attention.maintNames, attention.maintOverdue) }}</span>
+          <span>Maintenance: {{ someNames(attention.maintNames, attention.maintOverdue) }}</span>
         </router-link>
         <router-link v-if="attention.restock" to="/restock" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ severityLabel('runningLow') }}</span>
@@ -151,7 +151,7 @@ const tiles = () => [
         </router-link>
         <router-link v-if="attention.warranty30" to="/report" class="row" style="gap:8px;align-items:center">
           <span class="badge warn">{{ severityLabel('warrantyExpiringSoon') }}</span>
-          <span>{{ someNames(attention.warrantyNames, attention.warranty30) }}</span>
+          <span>Warranty: {{ someNames(attention.warrantyNames, attention.warranty30) }}</span>
         </router-link>
         <!-- Two groups, so an item that expires later never stands under "Expired".
              Like the lends above: each named item carries, under it, the rule that

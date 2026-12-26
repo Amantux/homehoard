@@ -161,5 +161,6 @@ async function removeHolding(h) {
 .choices p { margin: 4px 0 0; }
 form p { margin: 0 0 12px; }
 .buttons { justify-content: flex-end; }
+@media (max-width: 374px) { .placement { flex-wrap: wrap; } .where { flex-basis: 100%; } }
 @media (pointer: coarse) { button, .qty { min-height: 44px; } }
 </style>

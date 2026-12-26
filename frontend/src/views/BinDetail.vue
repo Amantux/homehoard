@@ -348,8 +348,10 @@ async function remove() {
         <div v-for="i in bin.items" :key="i.id" class="item-card">
           <div class="body">
             <router-link class="title" :to="'/items/'+i.id">{{ i.name }}</router-link>
-            <div class="sub">Qty: {{ i.quantity }}</div>
-            <div class="labels"><button class="secondary sm" @click.stop="removeItem(i)">Remove</button></div>
+            <div class="sub">{{ i.placementCount > 1 ? `Qty here: ${i.quantityHere} of ${i.quantity}` : `Qty: ${i.quantity}` }}</div>
+            <div class="labels"><span v-if="i.archived" class="badge warn">Archived</span>
+              <span v-if="i.hidden" class="badge">🔒 Hidden</span>
+              <button class="secondary sm" @click.stop="removeItem(i)">Remove</button></div>
           </div>
         </div>
       </div>

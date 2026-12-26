@@ -93,6 +93,7 @@ async function saveDue() {
             @click="router.push('/items/' + r.id)">
           <td class="what">
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+            <span v-if="r.hidden" class="badge">🔒 Hidden</span>
             <!-- Only an overdue lend nags, so only it (or one already snoozed)
                  offers a snooze. @click.stop: acting must not also navigate. -->
             <div v-if="r.overdue || isSnoozed(r.snoozedUntil)" @click.stop>

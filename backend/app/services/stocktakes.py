@@ -183,6 +183,7 @@ def progress(stocktake) -> dict:
     codes = _codes(holdings.values())
     rows = [{
         "holdingId": h.id, "itemId": h.item_id, "name": h.item.name,
+        "hidden": bool(h.item.hidden),
         "bin": h.bin.name if h.bin and not stocktake.bin_id else None,
         "recorded": num(h.quantity),
         "lentOut": h.item.checked_out,

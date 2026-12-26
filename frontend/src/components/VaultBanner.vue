@@ -10,9 +10,25 @@ const vault = useVault()
 const busy = ref(false)
 
 const load = () => vault.load().catch(() => { /* the next change asks again */ })
-onMounted(load)
-// The chat, another tab and the Items page can open or lock the vault too.
+// The chat and the Items page can open or lock the vault too: those are writes.
 watch(() => ui.dataVersion, load)
+// Another tab or device can too, and nothing tells this page. So ask when it is looked at
+// again, and load the page if the answer changed.
+async function check() {
+  if (document.hidden) return
+  const was = vault.locked
+  await load()
+  if (vault.locked !== was) ui.dataChanged()
+}
+onMounted(() => {
+  load()
+  window.addEventListener('focus', check)
+  document.addEventListener('visibilitychange', check)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', check)
+  document.removeEventListener('visibilitychange', check)
+})
 
 const until = computed(() => {
   if (!vault.unlockedUntil) return ''
