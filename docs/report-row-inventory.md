@@ -181,7 +181,7 @@ target if target > threshold else threshold + 1`; `suggestedQuantity =
 round(max(goal - on_hand, 1), 4)`.
 
 `restock_suggestions(gid, *, include_hidden=None) -> [{id, name, onHand, threshold,
-target, suggestedQuantity}]` — `isLow` stripped before returning; sorted by
+target, suggestedQuantity, where}]` — `isLow` stripped before returning; sorted by
 `(onHand, name.lower())`.
 
 Surfaces that emit/project the same rows:
@@ -310,12 +310,12 @@ Source: `backend/app/api/groups.py`.
 
 | Tool / agent tool | Backing | Returns |
 |---|---|---|
-| MCP `inventory_value` | `GET /reports/inventory` | `{currency, totalValue, insuredValue, uninsuredValue, itemCount, byLocation, byLabel, warranty}` |
+| MCP `inventory_value` | `GET /reports/inventory` | `{currency, totalValue, insuredValue, uninsuredValue, itemCount, byLocation, byLabel, warranty, purchasesByMonth, purchasesNote}`; the months come from `/groups/statistics/purchase-price` |
 | MCP `inventory_statistics` | `GET /ha/summary` | `{...totals, warrantiesExpiring30d, maintenanceOverdue}` |
-| MCP `warranties_expiring` | `GET /ha/summary` | `warrantiesExpiring.items[]` |
+| MCP `warranties_expiring` | `GET /ha/summary` | `warrantiesExpiring.items[]` as `{id, name, expires}` |
 | MCP `maintenance_due` | `GET /ha/summary` | `maintenance.entries[]` |
-| MCP `list_checkouts` | `GET /checkouts` | `[{name, to, overdue}]` |
-| MCP `whats_running_low` | `GET /restock` | restock rows |
+| MCP `list_checkouts` | `GET /checkouts` | `[{id, name, to, since, due, overdue, dueSoon}]` |
+| MCP `whats_running_low` | `GET /restock` | restock rows without `reason` |
 | MCP `get_item` / agent `get_item` / `where_is` | item serializers / `_item_brief` | `{id, name, description, quantity, manufacturer, modelNumber, labels, placements[]}` |
 | MCP `get_bin_contents` / `get_location_contents` | `/bins` `/locations` | contents rows |
 | MCP `list_hidden` / agent `list_hidden` | `/items?onlyHidden=true` | `[{id, name}]` |

@@ -141,7 +141,7 @@ def summary():
     # Expired or expiring within the digest window — the same helper the
     # notifier digest calls, so the dashboard/HA can never disagree with it.
     expiring = _expiring_items(gid, today)
-    expiring_rows = [_expiring_row(i, today) for i in expiring]
+    expiring_rows = [{**_expiring_row(i, today), "where": item_where(i)} for i in expiring]
 
     maint = _open_maintenance(gid)
     maint_rows = [_maintenance_row(m, today)
