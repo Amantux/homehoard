@@ -16,7 +16,9 @@ const form = ref({ name: '', description: '', color: '#0d9488' })
 const editing = ref(null)
 const opened = ref('') // the form as it was when the sheet opened
 const dirty = computed(() => JSON.stringify(form.value) !== opened.value)
-function openForm() { opened.value = JSON.stringify(form.value); showModal.value = true }
+const formError = ref('')
+const busy = ref(false)
+function openForm() { formError.value = '';  opened.value = JSON.stringify(form.value); showModal.value = true }
 
 // useLoader: a failed load previously left `loading` true forever — the
 // permanent-skeleton failure the frontend rules exist to prevent.
@@ -28,13 +30,24 @@ function openNew() { editing.value = null; form.value = { name: '', description:
 function openEdit(l) { editing.value = l.id; form.value = { name: l.name, description: l.description, color: l.color || '#0d9488' }; openForm() }
 
 async function submit() {
-  if (editing.value) await api.put('/labels/' + editing.value, form.value)
-  else await api.post('/labels', form.value)
+  if (busy.value) return
+  if (!form.value.name.trim()) { formError.value = 'Enter a name for the label.'; return }
+  busy.value = true
+  try {
+    if (editing.value) await api.put('/labels/' + editing.value, form.value)
+    else await api.post('/labels', form.value)
+  } catch (e) {
+    formError.value = e.message || 'Cannot save the label. Try again.'
+    return
+  } finally {
+    busy.value = false
+  }
   ui.toast('Label saved'); showModal.value = false; await load()
 }
 async function remove(l) {
   if (!(await confirm({ title: `Delete label "${l.name}"?`, body: 'This removes the label from every item that has it. It does not delete the items.', confirmLabel: 'Delete label', danger: true }))) return
-  await api.del('/labels/' + l.id); ui.toast('Label deleted'); await load()
+  try { await api.del('/labels/' + l.id) } catch (e) { ui.error(e.message); return }
+  ui.toast('Label deleted'); await load()
 }
 </script>
 
@@ -75,9 +88,10 @@ async function remove(l) {
       <label class="field"><span>Name</span><input v-model="form.name" autofocus @keyup.enter="submit" /></label>
       <label class="field"><span>Description</span><input v-model="form.description" /></label>
       <label class="field"><span>Color</span><input type="color" v-model="form.color" /></label>
+      <p v-if="formError" class="field-error" role="alert" style="margin:0 0 12px">{{ formError }}</p>
       <div class="row" style="justify-content:flex-end">
         <button class="secondary" @click="close">Cancel</button>
-        <button :disabled="!form.name" @click="submit">Save</button>
+        <button :disabled="busy" @click="submit">{{ busy ? 'Saving…' : 'Save' }}</button>
       </div>
   </BaseModal>
 </template>
