@@ -98,9 +98,9 @@ def _phrase(data, key="phrase") -> str:
 def status():
     """Whether a vault exists and whether THIS session is open.
 
-    Reports a COUNT, never the contents: the UI needs to show that a vault
-    exists (otherwise a user cannot discover the feature) without that being a
-    way to read what is in it."""
+    Never the contents, and while a vault with a passphrase is locked not even the
+    number of items in it (``hiddenCount`` is null, with items in it or not).
+    ``unlockedUntil`` is when this session's unlock ends by itself."""
     return jsonify(vault.status(current_group()))
 
 
@@ -175,26 +175,36 @@ def lock():
     return jsonify(vault.status(group))
 
 
-_RESET_WARNING = (
-    "You cannot undo this. If you want to keep the hidden items, first make a Home Assistant or "
-    "scripts/backup.py backup. The reset permanently deletes the hidden items, with their files, "
-    "QR codes and AI suggestions. It also deletes the passphrase and closes every open unlock. "
-    "Visible items stored inside hidden items stay. In chat history, the reset overwrites each "
+# What a reset does, in the order that matters: the Items page shows these as a list, and
+# the chat history behind "Details". `warning` is all of it as one text.
+_RESET_POINTS = (
+    "This permanently deletes every item that is hidden when you confirm, with its files, QR codes "
+    "and AI suggestions. It also deletes hidden items that are in the Trash.",
+    "You cannot undo this. To keep hidden items, first make a Home Assistant or "
+    "scripts/backup.py backup.",
+    "This deletes the passphrase and closes every open unlock.",
+    "Visible items stay, also those stored inside a hidden item.",
+)
+_RESET_NO_COUNT = ("The vault is locked, so HomeHoard does not tell you if there are hidden "
+                   "items, or how many.")
+_RESET_DETAILS = (
+    "In chat history, the reset overwrites each "
     "turn where the assistant looked up a hidden item or was asked to unlock. It also overwrites "
     "the later turns of that chat, except turns from a locked vault after the item was hidden. "
-    "Older chats do not record this, so the reset overwrites all their later turns. For privacy, "
-    "this message does not show the names of the hidden items."
+    "Older chats do not record this, so the reset overwrites all their later turns."
 )
 
 
 def _reset_preview(group) -> dict:
-    return {"willDestroy": vault.hidden_count(group.id), "confirmed": False,
-            "warning": _RESET_WARNING}
+    count = vault.shown_count(group)
+    points = [*_RESET_POINTS, *([_RESET_NO_COUNT] if count is None else [])]
+    return {"willDestroy": count, "confirmed": False, "points": points,
+            "details": _RESET_DETAILS, "warning": " ".join([*points, _RESET_DETAILS])}
 
 
 def _previewing() -> bool:
-    """Is this reset request a preview? It counts what GET /vault/status already says, and
-    the Items page asks for one each time its dialog opens."""
+    """Is this reset request a preview? The Items page asks for one each
+    time its dialog opens."""
     data = request.get_json(silent=True) if request.is_json else None
     return not (isinstance(data, dict) and data.get("confirm") is True)
 
@@ -211,13 +221,16 @@ def reset():
 
     Two-step, like every destructive operation here — a call without
     ``{"confirm": true}`` previews and changes nothing. The confirm repeats the
-    preview's ``willDestroy``, and a vault that no longer holds that many is a 409:
-    any member can hide something while the owner is reading the warning.
+    preview's ``willDestroy``.
 
-    The preview reports a COUNT and never the names. The house rule is that a
-    destructive preview must name exactly what is lost, and this is the one
-    place that rule inverts: naming them would hand the vault's contents to
-    someone who has just demonstrated they cannot open it.
+    The house rule is that a destructive preview must name exactly what is lost, and
+    this is the one place that rule inverts: naming them would hand the vault's contents
+    to someone who has just demonstrated they cannot open it. So a locked session's
+    preview has no count either (``willDestroy`` is null), its answer after the confirm
+    has none (``destroyed`` is null), and no confirm is refused over a count: that would
+    make this a way to ask for it. The reset then takes whatever is hidden at that moment.
+    An unlocked session gets the count, and a vault that no longer holds that many is a
+    409: any member can hide something while the owner is reading.
 
     Wiping is deliberate, not a shortcut. If a reset merely re-keyed the vault,
     any owner could re-key their way into reading it, and the passphrase would
@@ -231,8 +244,15 @@ def reset():
     if not request.is_json or json_body().get("confirm") is not True:
         return jsonify(_reset_preview(group))
     expected = json_body().get("willDestroy")
-    if type(expected) is not int:           # True is an int too
-        return jsonify({"error": "Send willDestroy with the count from the preview."}), 422
+    locked = vault.configured(group) and not vault.is_unlocked(group)
+    if locked and "willDestroy" in json_body():
+        if expected is not None:
+            # Whatever the number is: the vault was open for the preview, and has locked.
+            return jsonify({"error": "Nothing was deleted, because the vault is locked now. "
+                                     "Read the warning again, then confirm.",
+                            **_reset_preview(group)}), 409
+    elif type(expected) is not int:           # True is an int too
+        return jsonify({"error": "Send willDestroy with the value from the preview."}), 422
 
     if not vault.configured(group):
         # No passphrase to forget: setting one opens whatever a member has hidden, so a
@@ -251,5 +271,5 @@ def reset():
     count, files_left = done
     _LOGGER.info("vault reset for group %s by user %s: %s item(s) destroyed",
                  group.id, current_user().id, count)
-    return jsonify({"destroyed": count, "filesLeft": files_left, "confirmed": True,
+    return jsonify({"destroyed": None if locked else count, "filesLeft": files_left, "confirmed": True,
                     **vault.status(group)})

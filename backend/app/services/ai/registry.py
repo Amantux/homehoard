@@ -34,8 +34,7 @@ def get_provider(config=None) -> AIProvider:
     name = _configured_name(eff)
     if not name:
         raise ProviderError(
-            "No AI provider is set. Select one in Tools → AI provider, or set "
-            "HBOX_AI_PROVIDER (ollama, ollama_cloud, openai, or claude).")
+            "No AI provider is set. Select one in Tools → AI provider.")
     if name not in _REGISTRY:
         raise ProviderError(f"Unknown AI provider '{name}'.")
     provider = _REGISTRY[name](eff)

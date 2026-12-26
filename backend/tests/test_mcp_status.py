@@ -121,6 +121,22 @@ def test_status_down_with_curated_reason(auth_client, app, tmp_path):
     assert "mcp_expose_external" in r["fix"] and "restart" in r["fix"]
 
 
+@pytest.mark.parametrize("code", [Refusal.KEY_CHECK_FAILED, Refusal.EXTERNAL_NEEDS_KEY,
+                                  Refusal.KEYLESS_BIND])
+def test_status_wording_fits_how_the_app_runs(auth_client, app, code):
+    _settings(app, MCP_ENABLED=True, MCP_PORT=_free_port())
+    mcp_state.record_refusal(app.config["DATA_DIR"], code)
+    app.config["UNDER_SUPERVISOR"] = False
+    body = auth_client.get(f"{H}/mcp/status").get_json()
+    assert body["addon"] is False
+    assert "add-on" not in body["refusal"]["message"] + body["refusal"]["fix"]
+    app.config["UNDER_SUPERVISOR"] = True
+    body = auth_client.get(f"{H}/mcp/status").get_json()
+    assert body["addon"] is True
+    if code is not Refusal.KEYLESS_BIND:  # standalone only
+        assert "restart the add-on" in body["refusal"]["fix"]
+
+
 def test_status_never_echoes_state_file_text(auth_client, app):
     _settings(app, MCP_ENABLED=True, MCP_PORT=_free_port())
     (open(os.path.join(app.config["DATA_DIR"], ".mcp_state.json"), "w")

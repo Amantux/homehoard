@@ -489,9 +489,12 @@ def test_opening_the_reset_dialog_does_not_use_up_the_reset(limited_client):
         assert limited_client.post("/api/v1/vault/reset", json={},
                                    headers=headers).status_code == 200
 
+    # The first one resets; with no vault left the others have nothing to do.
+    first = limited_client.post("/api/v1/vault/reset", headers=headers,
+                                json={"confirm": True, "willDestroy": None})
     confirm = {"confirm": True, "willDestroy": 0}
-    assert [limited_client.post("/api/v1/vault/reset", json=confirm, headers=headers).status_code
-            for _ in range(6)] == [200] * 5 + [429]
+    assert [first.status_code] + [limited_client.post("/api/v1/vault/reset", json=confirm, headers=headers).status_code
+            for _ in range(5)] == [200] * 5 + [429]
 
 
 def test_each_relayed_mcp_caller_has_its_own_unlock_attempts(limited_client):

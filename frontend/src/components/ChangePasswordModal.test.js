@@ -76,4 +76,12 @@ describe('ChangePasswordModal', () => {
     const fields = wrapper.findAll('label.field')
     expect(fields[1].text()).toContain('password must be at least 8 characters')
   })
+
+  it('asks before it drops a typed password', async () => {
+    const { useUI } = await import('../stores/ui')
+    await wrapper.findAll('input[type="password"]')[0].setValue('secret')
+    await wrapper.findAll('button').find((b) => b.text() === 'Cancel').trigger('click')
+    expect(useUI().confirmRequest?.title).toBe('Discard the new password?')
+    expect(wrapper.emitted('close')).toBeUndefined()
+  })
 })

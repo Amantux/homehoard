@@ -12,8 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
 from ..models import Group, Item, User
-from ..services import vault
-from ..services.csv_io import CsvImportError, export_items, import_items
+from ..logsafe import scrub
+from ..services import thumbnails, trash, vault
+from ..services.csv_io import (CsvImportError, export_items, import_items, preview_items,
+                               sample_csv)
 from ._validation import json_body
 
 bp = Blueprint("misc", __name__)
@@ -46,12 +48,16 @@ def change_cursor():
     so it is safe alongside the vault (a hidden item's edit moves the cursor,
     but a timestamp is not contents).
     """
-    from ..models import Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake
+    from ..models import (Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake,
+                          TrashEntry)
     gid = current_group().id
     parts = []
     for model in (Item, Bin, Location, Label, ItemHolding, Stocktake):
         parts.append(db.session.query(db.func.max(model.updated_at))
                      .filter(model.group_id == gid).scalar())
+    # A delete leaves no row of its own to move the cursor.
+    parts.append(db.session.query(db.func.max(TrashEntry.deleted_at))
+                 .filter(TrashEntry.group_id == gid).scalar())
     # maintenance has no group_id — join through the item
     parts.append(db.session.query(db.func.max(MaintenanceEntry.updated_at))
                  .join(Item, Item.id == MaintenanceEntry.item_id)
@@ -189,7 +195,8 @@ def mcp_status():
     (nothing from the sidecar's own text or any exception is returned)."""
     from .. import mcp_state
     settings = current_app.config["SETTINGS"]
-    out = {"enabled": bool(settings.MCP_ENABLED), "running": False,
+    addon = bool(current_app.config["UNDER_SUPERVISOR"])
+    out = {"enabled": bool(settings.MCP_ENABLED), "running": False, "addon": addon,
            # What the sidecar's guard enforces: a key on every request when
            # exposed externally or required, and a token whenever one is set.
            "keyRequired": bool(settings.mcp_key_required
@@ -204,7 +211,7 @@ def mcp_status():
     except OSError:
         code = mcp_state.read_refusal(current_app.config["DATA_DIR"])
         if code is not None:
-            out["refusal"] = mcp_state.describe(code, settings.MCP_PORT)
+            out["refusal"] = mcp_state.describe(code, settings.MCP_PORT, addon=addon)
     return jsonify(out)
 
 
@@ -460,10 +467,19 @@ def export():
     )
 
 
-@bp.post("/items/import")
+@bp.get("/items/import/sample")
 @login_required
-@limiter.limit("6 per minute")
-def do_import():
+def import_sample():
+    """A small file that shows the columns and imports as it is."""
+    return Response(
+        sample_csv(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=homehoard-sample.csv"},
+    )
+
+
+def _with_uploaded_csv(handle, status=200):
+    """Run ``handle(group_id, text)`` on the uploaded CSV; every refusal is a 422."""
     file = request.files.get("csv") or request.files.get("file")
     if file:
         try:
@@ -478,14 +494,56 @@ def do_import():
     if not text:
         return jsonify({"error": "There is no CSV data to import."}), 422
     try:
-        count = import_items(current_group().id, text)
+        return jsonify(handle(current_group().id, text)), status
     except CsvImportError as exc:
-        # CsvImportError messages are curated validation strings (see
-        # csv_io.py) with no file content or internals, so they're safe to
-        # return to the client. Still log for observability.
-        current_app.logger.warning("CSV import validation failed: %s", exc)
-        return jsonify({"error": str(exc)}), 422
-    return jsonify({"imported": count}), 201
+        # CsvImportError messages are curated validation strings (see csv_io.py), safe
+        # to return. They can quote the file's headers, hence scrub() for the log.
+        current_app.logger.warning("CSV import validation failed: %s", scrub(exc))
+        return jsonify({"error": str(exc), **exc.report}), 422
+
+
+@bp.post("/items/import/preview")
+@login_required
+@limiter.limit("20 per minute")
+def preview_import():
+    """What POST /items/import would do with this file. Changes nothing."""
+    return _with_uploaded_csv(preview_items)
+
+
+@bp.post("/items/import")
+@login_required
+@limiter.limit("6 per minute")
+def do_import():
+    return _with_uploaded_csv(import_items, 201)
+
+
+_UNDO_BATCH = 100
+
+
+@bp.post("/items/import/undo")
+@login_required
+@limiter.limit("60 per minute")
+def undo_import():
+    """Move items of an import to the Trash: ``{"itemIds": [...]}``, as the import returned
+    them, some at a time, so that a big one does not hold the database for long. One that
+    is gone, or that this session may not see, is left out of ``moved`` without a word, as a
+    DELETE of it would be a 404."""
+    ids = json_body().get("itemIds")
+    if (not isinstance(ids, list) or not 0 < len(ids) <= _UNDO_BATCH
+            or not all(isinstance(i, str) for i in ids)):
+        return jsonify({"error": f"Send itemIds with 1 to {_UNDO_BATCH} item IDs."}), 422
+    moved, paths = 0, []
+    for item_id in dict.fromkeys(ids):
+        item = db.session.get(Item, item_id)
+        if item is None or item.group_id != current_group().id or not vault.readable(item):
+            continue
+        done = trash.trash_item(item, g.current_user, make_room=False)
+        if done:
+            moved += 1
+            paths += done[1]
+    db.session.commit()
+    thumbnails.unlink_files(paths)
+    return jsonify({"moved": moved})
 
 
 # --- Reporting -----------------------------------------------------------
@@ -637,21 +695,27 @@ def _whole_database_denied():
     """For the routes that hand over the whole database: every household's rows are in
     it, so `owner_required` isn't enough, and so are hidden rows, and a locked vault
     returns nothing. Returns a 403 response tuple unless the caller is the instance
-    admin and, while their household has hidden items, this session is unlocked. Only
+    admin and this session is unlocked. A vault with a passphrase refuses while it is
+    locked with or without something in it, as the difference would tell. Only
     their own vault counts: if another household's could stop this, anyone could turn
     off the operator's backup by registering."""
     denied = _instance_admin_or_403()
     if denied:
         return denied
     group = current_group()
-    if vault.hidden_count(group.id) and not vault.is_unlocked(group):
-        how = ("Unlock the vault on the Items page, then try again. If you forgot the passphrase, "
-               "Items > Reset vault deletes the hidden items. A" if vault.configured(group)
-               else "Set a vault passphrase on the Items page, unlock the vault, then try again. A")
-        return jsonify({"error": f"This copy includes hidden items, so the vault must be unlocked. {how} Home "
-                                 "Assistant or scripts/backup.py backup still includes "
-                                 "everything."}), 403
-    return None
+    if vault.is_unlocked(group):
+        return None
+    if vault.configured(group):
+        why = ("The vault is locked, and this copy would include any hidden items. Unlock the vault "
+               "on the Items page, then try again. If you forgot the passphrase, Items > Reset vault "
+               "deletes every hidden item and the passphrase.")
+    elif vault.hidden_count(group.id):  # hidden before a passphrase was necessary
+        why = ("This copy includes hidden items, so the vault must be unlocked. Set a vault "
+               "passphrase on the Items page, unlock the vault, then try again.")
+    else:
+        return None
+    return jsonify({"error": f"{why} A Home Assistant or scripts/backup.py backup still includes "
+                             "everything."}), 403
 
 
 @bp.post("/migrate/postgres")
@@ -692,6 +756,6 @@ def migrate_postgres():
                                  "target database or write to it. Check the URL and the "
                                  "credentials. Details are in the HomeHoard log.",
                         "requestId": request_id_var.get()}), 400
-    report["next"] = ("The data was copied. To use the new database, set "
+    report["next"] = ("The data was copied, without what is in the Trash. To use the new database, set "
                       "HBOX_DATABASE_URL to this Postgres URL and restart HomeHoard.")
     return jsonify(report)

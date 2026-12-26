@@ -41,7 +41,9 @@ onMounted(load)
     </template>
     <p v-else style="margin:6px 0 0">
       Voice and Assist cannot reach HomeHoard until MCP runs. HomeHoard has no
-      record of the cause. Check the add-on log, then restart the add-on.
+      record of the cause.
+      <template v-if="status.addon">Check the add-on log, then restart the add-on.</template>
+      <template v-else>Check the server log, then restart the container or <code>mcp_server.py</code>.</template>
     </p>
     <div style="margin-top:10px">
       <button class="secondary sm" @click="load">Check again</button>
@@ -55,7 +57,7 @@ onMounted(load)
   </p>
 
   <p v-else-if="status" class="muted" data-testid="mcp-off" style="margin:0 0 16px;font-size:0.88rem">
-    MCP is turned off (<code>enable_mcp</code>).
+    MCP is turned off (<code>{{ status.addon ? 'enable_mcp' : 'HBOX_MCP_ENABLED' }}</code>).
   </p>
 </template>
 
@@ -64,7 +66,7 @@ onMounted(load)
 .info-card.warn { border-left-color: var(--danger); background: var(--danger-soft); }
 .load-error {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  color: var(--danger); font-size: 0.88rem;
+  color: var(--danger-text); font-size: 0.88rem;
   background: var(--danger-soft); border: 1px solid var(--danger);
   border-radius: var(--radius-sm); padding: 10px 12px;
 }

@@ -42,6 +42,14 @@ describe('McpStatusCard', () => {
     expect(w.get('[data-testid="mcp-down"]').text()).toContain('HomeHoard has no record of the cause')
   })
 
+  it('gives the restart steps for the way HomeHoard runs', async () => {
+    let w = await mountWith({ ...base, running: false, addon: true })
+    expect(w.text()).toContain('Check the add-on log, then restart the add-on.')
+    w = await mountWith({ ...base, running: false, addon: false })
+    expect(w.text()).not.toContain('add-on')
+    expect(w.text()).toContain('Check the server log, then restart the container or mcp_server.py.')
+  })
+
   it('is quiet when running, and says whether keys are required', async () => {
     let w = await mountWith(base)
     expect(w.find('[data-testid="mcp-down"]').exists()).toBe(false)

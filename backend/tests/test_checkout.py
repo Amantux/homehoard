@@ -129,3 +129,74 @@ def test_checkouts_overdue_with_aware_now(auth_client):
     for r in rows.values():
         assert iso_utc.match(r["checkedOutAt"]), r["checkedOutAt"]
         assert iso_utc.match(r["checkoutDue"]), r["checkoutDue"]
+
+
+H = "/api/v1/items"
+
+
+def _lent(c, **details):
+    item = c.post(H, json={"name": "Drill"}).get_json()
+    return c.post(f"{H}/{item['id']}/checkout", json=details).get_json()
+
+
+def test_undo_check_in_restores_person_date_due_and_history(auth_client):
+    out = _lent(auth_client, person="Sam", due="2999-01-01", notes="for the deck")
+    back = auth_client.post(f"{H}/{out['id']}/checkin", json={}).get_json()
+
+    r = auth_client.post(f"{H}/{out['id']}/checkin/undo",
+                         json={"entryId": back["checkoutHistory"][0]["id"]})
+
+    assert r.status_code == 200, r.get_data(as_text=True)
+    again = r.get_json()
+    assert again["checkedOut"] is True
+    assert again["checkedOutTo"] == "Sam"
+    assert again["checkedOutAt"][:19] == out["checkedOutAt"][:19]
+    assert again["checkoutDue"] == out["checkoutDue"]
+    assert again["checkoutHistory"] == out["checkoutHistory"], "the check-in must leave the history"
+    assert [r["name"] for r in auth_client.get("/api/v1/checkouts").get_json()["items"]] == ["Drill"]
+
+
+def test_a_late_undo_never_touches_another_round(auth_client):
+    out = _lent(auth_client, person="Sam")
+    url = f"{H}/{out['id']}"
+    first = auth_client.post(f"{url}/checkin", json={}).get_json()["checkoutHistory"][0]["id"]
+
+    def undo(entry_id):
+        return auth_client.post(f"{url}/checkin/undo", json={"entryId": entry_id})
+
+    assert undo(None).status_code == 409, "without the check-in's id there is nothing to match"
+    auth_client.post(f"{url}/checkout", json={"person": "Bo"})
+    assert undo(first).status_code == 409  # lent out again
+    second = auth_client.post(f"{url}/checkin", json={}).get_json()["checkoutHistory"][0]["id"]
+    assert undo(first).status_code == 409  # that check-in is not the last one
+    assert auth_client.get(url).get_json()["checkedOut"] is False
+    assert undo(second).get_json()["checkedOutTo"] == "Bo"
+    assert undo(second).status_code == 409  # twice
+
+
+def test_a_new_due_day_ends_the_checkout_snooze_and_the_same_day_keeps_it(auth_client):
+    """Extend a loan that was snoozed as overdue: the old snooze must not mask the
+    new due date going past. A changed name alone keeps it."""
+    from datetime import date, timedelta
+    out = _lent(auth_client, person="Sam", due="2020-01-01")
+    url = f"{H}/{out['id']}/checkout"
+    day = (date.today() + timedelta(days=30)).isoformat()
+    auth_client.post(f"{url}/snooze", json={"until": day})
+
+    same = auth_client.patch(url, json={"person": "Bo", "due": "2020-01-01"}).get_json()
+    assert same["checkoutSnoozedUntil"].startswith(day)
+    moved = auth_client.patch(url, json={"due": "2020-02-01"}).get_json()
+    assert moved["checkoutSnoozedUntil"] is None
+
+
+def test_an_item_says_that_its_loan_is_overdue_as_the_list_does(auth_client):
+    from datetime import date, timedelta
+    item = auth_client.post("/api/v1/items", json={"name": "Drill"}).get_json()
+    assert item["overdue"] is False and item["dueSoon"] is False
+    url = f"/api/v1/items/{item['id']}/checkout"
+    auth_client.post(url, json={})
+    for days, flags in ((-1, (True, False)), (0, (False, True)), (60, (False, False))):
+        due = (date.today() + timedelta(days=days)).isoformat()
+        out = auth_client.patch(url, json={"due": due}).get_json()
+        row = auth_client.get("/api/v1/checkouts").get_json()["items"][0]
+        assert (out["overdue"], out["dueSoon"]) == (row["overdue"], row["dueSoon"]) == flags, days

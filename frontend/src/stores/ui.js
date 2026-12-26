@@ -12,6 +12,8 @@ let onVisible = null
 // Kept off reactive state so Toasts.vue can pause them on hover/focus.
 const toastTimers = new Map()
 let toastsPaused = false
+// The last write that failed: { action, message }. An error toast with that message is about it.
+let lastFailure = null
 
 function armToastTimer(store, id, ms) {
   // First toast into an empty stack: nothing can be hovered or focused, and a
@@ -38,6 +40,9 @@ export const useUI = defineStore('ui', {
     // Pending in-app confirmation ({title, body, confirmLabel, cancelLabel,
     // danger}); App.vue renders ConfirmDialog while set. See useConfirm().
     confirmRequest: null,
+    // What the last CSV import added, with its Undo. Here and not in the Database page,
+    // because the user leaves that page to look at the items. See Database.vue.
+    importResult: null,
     // Set when a 401 ended a signed-in session; App.vue shows a sign-in banner
     // over the still-mounted view. Cleared on the next successful login.
     sessionExpired: false,
@@ -132,8 +137,15 @@ export const useUI = defineStore('ui', {
     // enough time to read, decide and click — but still auto-dismiss: the
     // action is a convenience, not a modal decision.
     toast(message, type = 'success', { action = null } = {}) {
+      // The same message again replaces the old toast: a second tap must not
+      // stack a copy, but it is a new event, so it is shown and announced anew.
+      if (!action) {
+        const same = this.toasts.find((t) => t.message === message && t.type === type && !t.action)
+        if (same) this.dismiss(same.id)
+      }
       const id = ++toastId
-      this.toasts.push({ id, message, type, action })
+      const failed = type === 'error' && lastFailure?.message === message ? lastFailure.action : null
+      this.toasts.push({ id, message, type, action, failed })
       // Errors persist until dismissed; success/info auto-dismiss.
       if (type !== 'error') armToastTimer(this, id, action ? 8000 : 3200)
     },
@@ -161,6 +173,15 @@ export const useUI = defineStore('ui', {
     // Success/info toasts (e.g. "Deleted" after a navigating delete) stay.
     clearErrorToasts() {
       this.toasts = this.toasts.filter((t) => t.type !== 'error')
+    },
+    writeFailed(action, message) {
+      lastFailure = { action, message }
+    },
+    // The same action worked now, so its old error is wrong.
+    writeDone(action) {
+      if (!action) return
+      if (lastFailure?.action === action) lastFailure = null
+      this.toasts = this.toasts.filter((t) => t.failed !== action)
     },
     error(message) {
       this.toast(message, 'error')

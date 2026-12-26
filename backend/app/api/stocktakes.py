@@ -8,7 +8,7 @@ from ..extensions import db
 from ..models import Bin, Location, Stocktake
 from ..schemas.serializers import iso
 from ..services import stocktakes
-from ..utils_validation import to_quantity
+from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body
 from .lookup import location_path_str
@@ -30,7 +30,11 @@ def _summary(s) -> dict:
 
 
 def _out(s) -> dict:
-    return _summary(s) | stocktakes.progress(s)
+    out = _summary(s) | stocktakes.progress(s)
+    # A location's count covers its bins, not its sub-locations: the page names them.
+    subs = sorted(s.location.children, key=lambda c: c.name.lower()) if s.location else []
+    out["place"]["subLocations"] = [{"id": c.id, "name": c.name} for c in subs]
+    return out
 
 
 @bp.get("/stocktakes")
@@ -94,6 +98,8 @@ def count_row(stocktake_id):
                      "outcome must be found, missing or quantity")
     counted = {"found": None, "missing": to_quantity(0)}.get(outcome)
     if outcome == "quantity":
+        if quantity_too_large(data.get("quantity")):
+            abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
         counted = to_quantity(data.get("quantity"))
         if counted is None or counted < 0:
             abort_fields({"quantity": "Enter 0 or more, with at most 3 decimal places."},

@@ -6,9 +6,12 @@ export const useAuth = defineStore('auth', {
     user: null,
     authDisabled: false,
     ready: false,
+    // Kept in memory only, from a sign-in to the page that replaces it.
+    temporaryPassword: '',
   }),
   getters: {
     isAuthed: (s) => !!s.user || s.authDisabled,
+    mustChangePassword: (s) => !!s.user?.mustChangePassword,
   },
   actions: {
     async bootstrap() {
@@ -29,7 +32,13 @@ export const useAuth = defineStore('auth', {
       setToken(res.token)
       const self = await api.get('/users/self')
       this.user = self.item
-      await this.loadHa()
+      this.temporaryPassword = this.mustChangePassword ? password : ''
+      if (!this.mustChangePassword) await this.loadHa()
+    },
+    passwordChanged() {
+      this.user = { ...this.user, mustChangePassword: false }
+      this.temporaryPassword = ''
+      return this.loadHa()
     },
     // /users/self has no password-user flag; /me says whether this is
     // an HA-linked user (no password here). Unknown stays undefined, so the
@@ -76,6 +85,7 @@ export const useAuth = defineStore('auth', {
       api.post('/users/logout', {}).catch(() => {})
       setToken(null)
       this.user = null
+      this.temporaryPassword = ''
       location.hash = '#/login'
     },
   },

@@ -24,15 +24,16 @@ export function reportEnvelope(report) {
 
 // Load one registered report by id through the backend registry
 // (GET /api/v1/reports/<id>). The response carries the shared envelope.
-export async function loadReport(id) {
-  return api.getReport(id)
+// ``query`` ('?location=…&label=…') narrows a filterable report.
+export async function loadReport(id, query = '') {
+  return query ? api.getReport(id, query) : api.getReport(id)
 }
 
-// Export a registered report's CSV (GET /api/v1/reports/<id>.csv -> text/csv) by
-// turning the response into a browser download. The filename comes from the
-// response's Content-Disposition, falling back to one derived from the id.
-export async function downloadReportCsv(id) {
-  const res = await fetch(apiUrl('/reports/' + encodeURIComponent(id) + '.csv'), {
+// Download a file the API builds (a report, an export, the sample CSV) as a browser
+// download. The filename comes from the response's Content-Disposition, falling back
+// to ``fallbackName``.
+export async function downloadFile(path, fallbackName) {
+  const res = await fetch(apiUrl(path), {
     headers: getToken() ? { Authorization: getToken() } : {},
   })
   if (!res.ok) throw new Error('failed')
@@ -41,7 +42,12 @@ export async function downloadReportCsv(id) {
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')
   a.href = url
-  a.download = m ? m[1] : 'homehoard-' + id + '-report.csv'
+  a.download = m ? m[1] : fallbackName
   a.click()
   URL.revokeObjectURL(url)
+}
+
+// Export a registered report's CSV (GET /api/v1/reports/<id>.csv).
+export async function downloadReportCsv(id, query = '') {
+  await downloadFile('/reports/' + encodeURIComponent(id) + '.csv' + query, 'homehoard-' + id + '-report.csv')
 }

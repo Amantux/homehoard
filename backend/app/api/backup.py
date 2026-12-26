@@ -20,6 +20,20 @@ from .misc import _whole_database_denied
 bp = Blueprint("backup", __name__)
 
 
+def _drop_trash(snapshot) -> None:
+    """Take what was deleted out of the copy, free pages and all. A hidden item in the
+    Trash would leave with it, and refusing because of one would say that it is there."""
+    conn = sqlite3.connect(snapshot)
+    try:
+        conn.execute("PRAGMA secure_delete=ON")      # or the text stays in the free pages
+        conn.execute("DELETE FROM trash_entries")
+        conn.commit()
+    except sqlite3.DatabaseError:
+        current_app.logger.exception("full backup: can't take the Trash out of a damaged copy")
+    finally:
+        conn.close()
+
+
 def _attached_files(snapshot, att_dir) -> set:
     """The files this snapshot's attachments name, with their thumbnails. Only those: a
     file can outlive its row (a delete leaves it, and a reset removes it after committing),
@@ -103,6 +117,8 @@ def download_backup():
                     dst.close()
         finally:
             src.close()
+
+        _drop_trash(snap_path)
 
         # 2) Zip the snapshot + attachments. Written to a temp file (not RAM)
         #    so a large photo library doesn't balloon the worker.

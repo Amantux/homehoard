@@ -109,9 +109,10 @@ _REGISTERED = {"message": "You are registered. Sign in to continue."}
 @bp.get("/users/register/status")
 def register_status():
     """Public, for the sign-in page: whether registering now needs the setup code
-    (a standalone install with no account yet: see app/setup_code.py). Nothing
-    else, and never the code."""
-    return jsonify({"setupCodeRequired": bool(setup_code.required())})
+    (a standalone install with no account yet: see app/setup_code.py), and the
+    password rule that register() applies. Nothing else, and never the code."""
+    return jsonify({"setupCodeRequired": bool(setup_code.required()),
+                    "minPasswordLength": current_app.config["MIN_PASSWORD_LENGTH"]})
 
 
 _SETUP_CODE_WRONG = {
@@ -403,7 +404,10 @@ def change_password():
     ok, err = _password_ok(data.get("new", ""))
     if not ok:
         return err
+    if user.must_change_password and data["new"] == data["current"]:
+        return jsonify({"error": "Enter a password that is not the temporary one."}), 422
     user.password_hash = hash_password(data.get("new", ""))
+    user.must_change_password = False
     # Every JWT issued before this instant is now refused (see auth.py), which
     # includes the one on this request — hand back a fresh one so the caller
     # keeps its session while every other session is signed out.

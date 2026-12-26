@@ -23,6 +23,9 @@ const aiModels = ref([])
 const aiSaving = ref(false)
 const aiLoadingModels = ref(false)
 const canEditAi = ref(false)
+// Only an owner can start a background task, so only an owner sees the buttons.
+const isOwner = ref(false)
+onMounted(async () => { try { isOwner.value = !!(await api.get('/me')).isOwner } catch { /* the buttons stay hidden */ } })
 const aiLoadError = ref('')
 
 // Ollama + OpenAI point at a server (base URL); Claude + Ollama Cloud are hosted
@@ -398,7 +401,7 @@ const actions = [
           : (aiForm.provider === 'ollama_cloud' ? 'ollama.com API key (required)' : 'provider API key')"
         class="input-block" />
       <span v-if="ai.apiKeySet" class="muted" style="font-size:0.78rem">A key is saved. Leave this blank to keep it.
-        <a href="#" style="color:var(--danger)" @click.prevent="clearAiKey">Delete saved key</a></span>
+        <a href="#" style="color:var(--danger-text)" @click.prevent="clearAiKey">Delete saved key</a></span>
     </label>
     <label class="field-narrow">
       <span class="muted txt-sm">Ollama web search key (for AI descriptions)</span>
@@ -494,12 +497,12 @@ const actions = [
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI descriptions</h2>
     <p class="muted">HomeHoard looks online (Ollama web search) for each item that has no description and saves a
       short description. Search
-      then uses this description too. This needs an Ollama web search key in the AI provider settings, the
-      add-on options or <code>HBOX_OLLAMA_SEARCH_KEY</code>. You can leave this page while the task
+      then uses this description too. This needs an “Ollama web search key”. Enter it in AI provider on
+      this page. You can leave this page while the task
       runs. For one item, use ✨ Describe on the item page.</p>
     <div v-if="!enrichActive">
       <label style="display:block;max-width:520px;margin-bottom:8px">
@@ -533,7 +536,7 @@ const actions = [
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI organize</h2>
     <p class="muted">The AI finds labels for items that have none, and proposes groupings. If the AI is
       confident and the label exists, HomeHoard adds the label itself. You review all the others. The
@@ -567,10 +570,10 @@ const actions = [
   </div>
 
   <div class="card">
-    <h2>QR label sheet</h2>
+    <h2>QR stickers</h2>
     <p class="muted">Print the HomeHoard QR codes of your items, bins and locations on one sheet. There are
-      three label sizes: address (3 in a row), small (4 in a row) and large (2 in a row).</p>
-    <router-link to="/labels/print"><button class="secondary">🖨️ Print sheet…</button></router-link>
+      three label sizes: standard (3 in a row), small (4 in a row) and large (2 in a row).</p>
+    <router-link to="/labels/print"><button class="secondary">🖨️ Print QR stickers</button></router-link>
   </div>
 
   <div class="card">

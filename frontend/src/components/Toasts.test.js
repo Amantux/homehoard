@@ -57,6 +57,47 @@ describe('Toasts', () => {
     expect(ui.toasts.map((t) => t.message)).toEqual(['Saved'])
   })
 
+  it('the same message again replaces the toast, and does not stack', async () => {
+    ui.error('Broke')
+    const first = ui.toasts[0].id
+    ui.error('Broke')
+    ui.toast('Broke', 'info')
+    expect(ui.toasts.map((t) => t.type)).toEqual(['error', 'info'])
+    expect(ui.toasts[0].id).not.toBe(first) // a new toast: it is announced again
+  })
+
+  it('the error of an action goes when the same action works, and no other error goes', async () => {
+    ui.writeFailed('PUT /items/1', 'Too large.')
+    ui.error('Too large.')
+    ui.writeFailed('POST /qr-tags', 'Taken.')
+    ui.error('HomeHoard created the record, but cannot link the code: Taken.')
+    ui.writeDone('POST /qr-tags')
+    ui.writeDone('POST /items')
+    expect(ui.toasts).toHaveLength(2)
+    ui.writeDone('PUT /items/1')
+    expect(ui.toasts.map((t) => t.message)).toEqual(['HomeHoard created the record, but cannot link the code: Taken.'])
+  })
+
+  it('all but the newest two errors go behind a count', async () => {
+    ui.error('One')
+    ui.error('Two')
+    await nextTick()
+    expect(w.find('.more-errors').exists()).toBe(false)
+    ui.error('Three')
+    await nextTick()
+    const older = () => w.findAll('.toast.older').map((t) => t.find('span').text())
+    expect(older()).toEqual(['One'])
+    expect(w.get('.more-errors').text()).toBe('Show 1 more error')
+    await w.get('.more-errors').trigger('click')
+    expect(older()).toEqual([])
+  })
+
+  it('two toasts with an action stay apart: each Undo is its own', () => {
+    ui.toast('Deleted', 'success', { action: { label: 'Undo', run: () => {} } })
+    ui.toast('Deleted', 'success', { action: { label: 'Undo', run: () => {} } })
+    expect(ui.toasts).toHaveLength(2)
+  })
+
   it('the dismiss button removes its own toast', async () => {
     ui.error('One')
     ui.error('Two')

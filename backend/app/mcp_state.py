@@ -44,6 +44,18 @@ _COPY = {
         "Find the cause in the add-on log, then restart the add-on."),
 }
 
+# The same fixes for an app that does not run as an add-on: it has no add-on log
+# and no add-on options.
+_STANDALONE_COPY = {
+    Refusal.EXTERNAL_NEEDS_KEY: (
+        "MCP did not start. HBOX_MCP_EXPOSE_EXTERNAL is on, but there is no MCP API key.",
+        "Create an API key with scope MCP below, then restart the container or "
+        "mcp_server.py."),
+    Refusal.KEY_CHECK_FAILED: (
+        _COPY[Refusal.KEY_CHECK_FAILED][0],
+        "Find the cause in the server log, then restart the container or mcp_server.py."),
+}
+
 
 def _path(data_dir: str) -> str:
     return os.path.join(data_dir, _FILENAME)
@@ -82,6 +94,7 @@ def read_refusal(data_dir: str) -> Refusal | None:
         return None
 
 
-def describe(code: Refusal, port: int = 7766) -> dict:
-    what, fix = (t.replace("{port}", str(port)) for t in _COPY[code])
+def describe(code: Refusal, port: int = 7766, *, addon: bool = True) -> dict:
+    copy = _COPY[code] if addon else _STANDALONE_COPY.get(code, _COPY[code])
+    what, fix = (t.replace("{port}", str(port)) for t in copy)
     return {"code": code.value, "message": what, "fix": fix}

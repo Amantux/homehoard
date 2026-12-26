@@ -98,7 +98,7 @@ def test_the_first_account_needs_the_code_and_uses_it_up(make_app, capsys):
     assert not any(code in line for line in seen.lines)
     assert stat.S_IMODE(os.stat(_code_file(app)).st_mode) == 0o600
 
-    assert c.get(_STATUS).get_json() == {"setupCodeRequired": True}
+    assert c.get(_STATUS).get_json() == {"setupCodeRequired": True, "minPasswordLength": 8}
     assert c.post(_REG, json=_body()).status_code == 403
     r = c.post(_REG, json=_body(setupCode="AAAA-AAAA-AAAA-AAAA"))
     assert r.status_code == 403 and "setupCode" in r.get_json()["fields"]
@@ -110,7 +110,7 @@ def test_the_first_account_needs_the_code_and_uses_it_up(make_app, capsys):
     assert c.post(_REG, json=_body(setupCode=typed)).status_code == 201
     assert not [f for f in os.listdir(app.config["DATA_DIR"])
                 if f.startswith(setup_code.FILENAME)], "no copy of the code is left behind"
-    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False}
+    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False, "minPasswordLength": 8}
     assert c.post("/api/v1/users/login",
                   json={"username": "o@o.com", "password": "password"}).status_code == 200
 
@@ -238,7 +238,7 @@ def test_as_a_home_assistant_add_on_nothing_changes(make_app, monkeypatch):
     _announce(app)
     assert not os.path.exists(_code_file(app))
     c = app.test_client()
-    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False}
+    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False, "minPasswordLength": 8}
     assert c.post(_REG, json=_body()).status_code == 201
     assert not os.path.exists(_code_file(app))
 
@@ -248,5 +248,5 @@ def test_in_open_mode_nothing_changes(make_app):
     _announce(app)
     assert not os.path.exists(_code_file(app))
     c = app.test_client()
-    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False}
+    assert c.get(_STATUS).get_json() == {"setupCodeRequired": False, "minPasswordLength": 8}
     assert c.get("/api/v1/users/self").status_code == 200

@@ -19,7 +19,7 @@ so that Assist can answer *"where is my drill?"*.
 
 | Option | Default | Description |
 |---|---|---|
-| `disable_auth` | `true` | Skip the HomeHoard sign-in, because Ingress already identifies you. Set to `false` to sign in with a username and password. |
+| `disable_auth` | `true` | Skip the HomeHoard sign-in, because Ingress already identifies you. Set to `false` to sign in with a username and password. If a member forgets the password, an owner resets it on the **Household** page. An owner can always open HomeHoard from the Home Assistant sidebar. |
 | `allow_registration` | `false` | Let people make new accounts. Has an effect only while authentication is on. |
 | `enable_mcp` | `true` | Run the MCP server (SSE on port `7766`) for the Home Assistant MCP Client. |
 | `mcp_expose_external` | `false` | Let clients **outside** Home Assistant use the MCP server. You must first make an MCP or Full API key (MCP is recommended), or the server does not start. You must also map port `7766` in the Network tab. See "Reaching the MCP server from OUTSIDE Home Assistant". |
@@ -52,6 +52,8 @@ HomeHoard keeps its data (the SQLite database and attachments) in the add-on's p
   this bin**. Mark each item found, missing or a different quantity. Review the changes,
   then apply them in one step. Items that you did not count do not change. A missing item
   goes to 0 in that place and is not deleted. Your counts are under **Utilities → Stocktake**.
+- **Trash** — a deleted item, bin or location stays in **Utilities → Trash** for 30 days. Select
+  **Undo** in the message after a delete, or **Restore** in the Trash.
 - **Vault** — hide items behind a passphrase. See below.
 
 ![Find where something is](https://raw.githubusercontent.com/Amantux/homehoard/main/docs/screenshots/search.png)
@@ -62,12 +64,14 @@ While the vault is locked, a **hidden** item does not show anywhere: not in list
 counts, totals, exports, QR codes, photos, files, Home Assistant sensors, notifications,
 chat history or assistant answers. Home Assistant sensors, the calendar and notifications
 never name a hidden item, even while the vault is unlocked, because their history stays.
+A locked vault also does not say if it contains items, or how many.
 
 - **Set it up:** Items → **🔑 Set vault passphrase** (household owner only).
-- **Hide:** select items → **Hide**, or tell the assistant "hide the telescope".
-- **Unlock:** click **🔒 N hidden**, or tell the assistant "unhide my items" and enter the
+- **Hide:** select items, or open one, → **More actions** → **Hide in vault**, or tell the assistant "hide the telescope".
+- **Take out of the vault:** unlock it. Then select items, or open one, → **Remove from the vault**.
+- **Unlock:** Items → **🔒 Unlock vault**, or tell the assistant "unhide my items" and enter the
   phrase when it asks.
-- **Lock:** lock it yourself, or wait 12 hours. A passphrase change also closes all unlocks,
+- **Lock:** select **Lock now** in the banner on each page, or wait 12 hours. A passphrase change also closes all unlocks,
   yours too.
 
 How you open HomeHoard sets who an unlock applies to:
@@ -87,7 +91,8 @@ owner can select **Reset vault** on the Items page.
 > **Warning: a reset permanently deletes all hidden items**, with their files, QR codes and AI
 > suggestions, and removes the passphrase. To keep them, make a Home Assistant backup first.
 
-- The button shows a count and asks you to confirm.
+- The button shows what the reset deletes and asks you to confirm. It cannot tell you how many items
+  are hidden, because the vault is locked.
 - The reset also overwrites each chat turn where the assistant looked up a hidden item or was
   asked to unlock, and the later turns of that chat. Turns that ran locked after the item was
   hidden stay. In older chats, all later turns go.
@@ -101,8 +106,8 @@ The vault is **not encryption**.
 - Hidden items are plain text in the database. Anyone with the database file or a Home Assistant
   backup can read them, locked or not. After a reset, the text stays in the file until SQLite uses
   the space again.
-- **Database → Download full backup** and **Move to PostgreSQL** copy hidden items. While you
-  have hidden items, unlock the vault first. If you forgot the passphrase, a reset lets you use both
+- **Database → Download full backup** and **Move to PostgreSQL** copy hidden items. If
+  the vault has a passphrase, unlock it first, also when nothing is hidden. If you forgot the passphrase, a reset lets you use both
   again. An API key cannot use them or reset the vault.
 - When the assistant asks for the passphrase, your answer goes directly to the vault. A passphrase
   in your first message goes to your LLM provider, but not into the history. To prevent this, unlock
@@ -110,10 +115,14 @@ The vault is **not encryption**.
 - What you enter in a chat while the vault is locked stays readable in that chat, even the name of a
   hidden item. To withhold it would confirm a correct guess. Only the person who started a chat can
   open it. Owners can also open old chats with no recorded starter.
-- Older chats have no record of what they showed. While any item is hidden, they show a placeholder
-  until you unlock. After a reset they are readable again, and can contain an earlier name of an item.
+- Older chats have no record of what they showed. While the vault is locked, they show a
+  placeholder. After a reset they are readable again, and can contain an earlier name of an item.
 - Anyone can delete a location, bin or label that a hidden item uses, because HomeHoard cannot tell
   them about the item. The item stays, and its notes record the deleted place.
+- A hidden item that you delete goes to the Trash. While the vault is locked, the Trash does not show
+  it or count it. A reset deletes it.
+- **Database → Download full backup** and **Move to PostgreSQL** do not copy the Trash. A Home
+  Assistant backup does.
 
 ## AI features
 
@@ -275,15 +284,15 @@ port to your host or LAN**: only the internal Home Assistant network can reach i
 http://<slug>-homehoard:7766/sse
 ```
 
-Assist can then find items, list checkouts, check items in or out, and change or move them. To turn the server off, use the
-`enable_mcp` option.
+Assist can then find items, list checkouts, check items in or out, add new items, record purchases, and
+change or move items. To turn the server off, use the `enable_mcp` option.
 
 <!-- mcp-tools:start -->
 <!-- Generated by tools/gen_mcp_docs.py from the tool registry. Do not edit. -->
-**26 tools** in six families:
+**28 tools** in six families:
 
 - **Find** — `where_is`, `search_inventory`, `get_item`, `get_bin_contents`, `get_location_contents`
-- **Place & stock** — `suggest_placement`, `move_item`, `add_item_placement`, `whats_running_low`
+- **Place & stock** — `suggest_placement`, `move_item`, `add_item_placement`, `record_purchase`, `create_item`, `whats_running_low`
 - **Checkouts** — `list_checkouts`, `check_out_item`, `check_in_item`, `set_checkout_details`
 - **Reports & upkeep** — `inventory_statistics`, `inventory_value`, `warranties_expiring`, `maintenance_due`, `items_expiring`
 - **Vault** — `hide_item`, `unhide_items`, `lock_items`, `list_hidden`
@@ -292,7 +301,7 @@ Assist can then find items, list checkouts, check items in or out, and change or
 For what each tool does and which tools a read-only key can call, see the [MCP tool reference](https://github.com/Amantux/homehoard/blob/main/docs/mcp-tools.md).
 <!-- mcp-tools:end -->
 
-You cannot add or delete items over MCP. Do that in the app. If a name has more than one possible match, the tool changes
+You cannot delete items over MCP. Do that in the app. If a name has more than one possible match, the tool changes
 nothing and asks which one you mean.
 
 **If MCP stops answering:**
@@ -368,6 +377,22 @@ again with their usual password. API keys, hidden items and the vault passphrase
 (built-in SQLite only). Only an owner of the first household can do this, signed in as a person: API keys are refused. If you have
 hidden items, unlock the vault first, because the copy includes them. For a standalone Docker install, `scripts/backup.py` in the
 repository makes a similar copy (`python scripts/backup.py --data-dir /data --out <dir>`).
+
+## If an owner forgets the password
+
+You need this only if you set `disable_auth: false` and sign in with an email and a password. A member
+asks an owner, who selects **Reset password** on the **Household** page. An owner uses a command:
+
+1. Install the **Advanced SSH & Web Terminal** add-on. Turn off its **Protection mode**, because the
+   command needs access to Docker.
+2. Open its terminal and run this command. Replace the email.
+
+   ```bash
+   docker exec -w /app/backend "$(docker ps -qf 'name=_homehoard$')" python3 -m app.reset_password you@example.com
+   ```
+
+3. Sign in with the temporary password that the command shows. Then choose a new password.
+4. Turn on **Protection mode** again.
 
 ## Security notes
 

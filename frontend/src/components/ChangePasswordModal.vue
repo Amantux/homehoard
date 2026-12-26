@@ -2,7 +2,7 @@
 // Change the signed-in user's password. The server signs out every other
 // session and hands back a fresh token for this one, which must be stored or
 // this tab's next request would 401 too.
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api, setToken, ApiError } from '../api'
 import { useUI } from '../stores/ui'
 import { useAuth } from '../stores/auth'
@@ -18,6 +18,7 @@ const next = ref('')
 const confirm = ref('')
 const fieldErrors = ref({})
 const busy = ref(false)
+const dirty = computed(() => !!(current.value || next.value || confirm.value))
 
 async function submit() {
   if (busy.value) return
@@ -44,10 +45,10 @@ async function submit() {
 </script>
 
 <template>
-  <BaseModal width="420px" @close="emit('close')" v-slot="{ titleId }">
+  <BaseModal width="420px" :dirty="dirty" discard-title="Discard the new password?" @close="emit('close')" v-slot="{ titleId, close }">
     <div class="modal-head">
       <h2 :id="titleId">Change password</h2>
-      <button aria-label="Close" class="ghost icon-btn" @click="emit('close')">✕</button>
+      <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button>
     </div>
     <form @submit.prevent="submit">
       <input type="text" name="username" class="visually-hidden" autocomplete="username"
@@ -62,7 +63,7 @@ async function submit() {
         <input v-model="confirm" type="password" autocomplete="new-password" required
                :aria-invalid="fieldErrors.confirm ? 'true' : undefined" /></Field>
       <div class="row" style="justify-content:flex-end;gap:8px;margin-top:6px">
-        <button type="button" class="secondary" @click="emit('close')">Cancel</button>
+        <button type="button" class="secondary" @click="close">Cancel</button>
         <button type="submit" :disabled="busy">{{ busy ? 'Changing…' : 'Change password' }}</button>
       </div>
     </form>

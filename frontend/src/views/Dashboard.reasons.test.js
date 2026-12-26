@@ -99,7 +99,7 @@ describe('Dashboard attention', () => {
   it('still compresses the list past three lends', async () => {
     await mountWith([1, 2, 3, 4].map((n) => overdue(n, `Ladder ${n}`, null, '2026-12-04', 5)))
     const link = wrapper.find('a[href="/checkouts"]')
-    expect(link.text()).toContain('…')
+    expect(link.text()).toContain('and 1 more')
     expect(link.text()).not.toContain('Ladder 4')
     expect(link.findAll('.row-reason')).toHaveLength(3)
   })

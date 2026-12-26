@@ -223,7 +223,8 @@ def test_bought_refuses_a_quantity_that_is_not_a_purchase(auth_client, bad):
     r = _bought(auth_client, it["id"], json={"quantity": bad})
 
     assert r.status_code == 422, bad
-    assert "positive number" in r.get_json()["error"]
+    # Over the maximum breaks no sign or decimal rule, so it gets its own message.
+    assert ("too large" if bad == 1e12 else "positive number") in r.get_json()["error"]
     assert _quantities(auth_client, it["id"]) == (2, [2])
 
 

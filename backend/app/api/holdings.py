@@ -13,7 +13,7 @@ from ._validation import json_body
 from ..schemas.serializers import holding_out, item_out
 from ..services.holdings import lock_item, resync_item
 from ..services import vault
-from ..utils_validation import to_quantity
+from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 
 bp = Blueprint("holdings", __name__)
 
@@ -56,6 +56,9 @@ def _positive_qty(value):
     # Exact Decimal (the column is Numeric(12, 3)) so 0.1 + 0.2 sums to 0.3.
     # to_quantity refuses NaN/Infinity (they pass `<= 0` and slip the over-move
     # check, corrupting stock), > 3 decimal places and > 999999999.999.
+    if quantity_too_large(value):
+        return None, (jsonify({"error": QTY_TOO_LARGE,
+                               "fields": {"quantity": QTY_TOO_LARGE}}), 422)
     qty = to_quantity(value)
     if qty is None or qty <= 0:
         return None, (jsonify({"error": "quantity must be a positive number with "

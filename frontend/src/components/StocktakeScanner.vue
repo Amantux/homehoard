@@ -59,6 +59,6 @@ function submit() {
   align-items: center; justify-content: center; padding: 16px; text-align: center; color: #fff;
 }
 .said { margin: 10px 0; font-weight: 600; }
-.said.bad { color: var(--danger); }
+.said.bad { color: var(--danger-text); }
 form button, form input { min-height: 44px; }
 </style>

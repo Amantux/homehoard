@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import Combobox from '../components/Combobox.vue'
+import CheckoutSheet from '../components/CheckoutSheet.vue'
+import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -13,6 +15,8 @@ const state = ref('resolving') // resolving | unknown | action
 const code = ref('')
 const kind = ref('item')
 const targetId = ref('')
+const targetText = ref('') // typed, not selected yet
+const targetBox = ref(null)
 const targets = ref({ bin: [], location: [] })
 // Items are searched server-side (no full preload): the list can exceed any page size.
 const itemMatches = ref([])
@@ -20,7 +24,7 @@ let searchTimer = null
 let searchSeq = 0
 // Picked option is kept in the list so the combobox can still show it after a new search.
 const itemOptions = computed(() => itemMatches.value
-  .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' })))
+  .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt })))
 function searchItems(term) {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(async () => {
@@ -76,16 +80,17 @@ async function resolve() {
   }
   state.value = 'unknown'
   const [bins, locs] = await Promise.all([api.get('/bins'), api.get('/locations')])
-  targets.value = { bin: bins, location: locs }
+  targets.value = {
+    bin: bins.map((b) => ({ id: b.id, name: binLabel(b) })),
+    location: locationOptions(locs).map((l) => ({ id: l.id, name: l.path })),
+  }
 }
 
-async function checkOut() {
-  busy.value = true
-  try {
-    await api.post(`/items/${item.value.id}/checkout`, {})
-    ui.toast('Checked out ' + item.value.name)
-    router.replace('/items/' + item.value.id)
-  } catch (e) { ui.error(e.message); busy.value = false }
+const checkingOut = ref(false) // the check out sheet is open
+function onCheckedOut() {
+  checkingOut.value = false
+  ui.toast('Checked out ' + item.value.name)
+  router.replace('/items/' + item.value.id)
 }
 async function checkIn() {
   busy.value = true
@@ -133,6 +138,7 @@ async function addItemHere() {
 }
 
 async function linkExisting() {
+  if (kind.value === 'item' && !targetBox.value.resolve()) return
   if (!targetId.value) return
   busy.value = true
   try {
@@ -152,6 +158,7 @@ onMounted(resolve)
 </script>
 
 <template>
+  <CheckoutSheet v-if="checkingOut" :item="item" @close="checkingOut = false" @done="onCheckedOut" />
   <div class="center-screen">
     <div class="card" style="width:460px;max-width:100%">
       <h1 class="visually-hidden">Scan result</h1>
@@ -166,10 +173,11 @@ onMounted(resolve)
           {{ item.bin?.name || item.location?.name || 'Unassigned' }}
           <span v-if="item.checkedOut" class="badge danger" style="margin-left:6px">📤 Checked out{{ item.checkedOutTo ? ' to ' + item.checkedOutTo : '' }}</span>
           <span v-else class="badge ok" style="margin-left:6px">✅ Here</span>
+          <span v-if="item.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
         </p>
 
         <div class="row" style="gap:8px">
-          <button v-if="!item.checkedOut" :disabled="busy" @click="checkOut">📤 {{ busy ? 'Checking out…' : 'Check out' }}</button>
+          <button v-if="!item.checkedOut" :disabled="busy" @click="checkingOut = true">📤 Check out</button>
           <button v-else :disabled="busy" @click="checkIn">📥 {{ busy ? 'Checking in…' : 'Check in' }}</button>
           <button class="secondary" @click="router.replace('/items/' + item.id)">Open</button>
           <button class="ghost" @click="router.push('/')">Cancel</button>
@@ -190,6 +198,7 @@ onMounted(resolve)
         <ul v-if="(container.items || []).length" style="margin:0 0 12px;padding-left:18px;max-height:220px;overflow:auto">
           <li v-for="i in container.items" :key="i.id">
             {{ i.name }}<span v-if="i.checkedOut" class="badge danger" style="margin-left:6px">out</span>
+            <span v-if="i.hidden" class="badge">🔒 Hidden</span>
           </li>
         </ul>
         <p v-else class="muted">There are no items here.</p>
@@ -228,13 +237,13 @@ onMounted(resolve)
 
         <p class="muted" style="font-size:0.85rem">Or link this code to something in the inventory:</p>
         <div class="row">
-          <select aria-label="Record type" v-model="kind" @change="targetId=''" style="width:auto">
+          <select aria-label="Record type" v-model="kind" @change="targetId=''; targetText=''" style="width:auto">
             <option value="item">Item</option>
             <option value="bin">Bin</option>
             <option value="location">Location</option>
           </select>
           <div v-if="kind === 'item'" style="flex:1;min-width:0">
-            <Combobox v-model="targetId" :options="itemOptions" remote
+            <Combobox ref="targetBox" v-model="targetId" v-model:text="targetText" :options="itemOptions" remote
                       placeholder="Search items…" aria-label="Record"
                       @search="searchItems" />
           </div>
@@ -242,7 +251,7 @@ onMounted(resolve)
             <option value="">Select…</option>
             <option v-for="t in targets[kind]" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
-          <button class="secondary" :disabled="!targetId || busy" @click="linkExisting">Link</button>
+          <button class="secondary" :disabled="(!targetId && !targetText.trim()) || busy" @click="linkExisting">Link</button>
         </div>
 
         <div class="row" style="justify-content:flex-end;margin-top:14px">

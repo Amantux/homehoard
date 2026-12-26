@@ -36,12 +36,12 @@ def _token(auth_client):
 
 def test_simultaneous_checkouts_only_one_wins(app, auth_client, monkeypatch):
     item = auth_client.post(f"{H}/items", json={"name": "Drill"}).get_json()
-    real = checkout_api._parse_dt
+    real = checkout_api.parse_due
 
-    def slow(v):
+    def slow(*a):
         time.sleep(0.4)
-        return real(v)
-    monkeypatch.setattr(checkout_api, "_parse_dt", slow)
+        return real(*a)
+    monkeypatch.setattr(checkout_api, "parse_due", slow)
 
     codes = _two(app, _token(auth_client),
                  [("post", f"/items/{item['id']}/checkout", {"person": "A"}),

@@ -48,6 +48,15 @@ describe('GettingStartedChecklist', () => {
     expect(wrapper.findAll('.gs-step')).toHaveLength(0)
   })
 
+  it('gives a member who joined no step that somebody else did, and names the household', () => {
+    const { wrapper: w } = mountIt({ joined: true, householdName: 'Olga’s Group' })
+    wrapper = w
+    expect(wrapper.findAll('.gs-step')).toHaveLength(2)
+    expect(wrapper.text()).not.toContain('Create your household')
+    expect(wrapper.text()).toContain('0 of 2 steps done')
+    expect(wrapper.text()).toContain('You joined the household “Olga’s Group”')
+  })
+
   it('derives step completion from props and local report state', async () => {
     const { wrapper: w, router } = mountIt({ householdReady: true, itemCount: 0 })
     wrapper = w

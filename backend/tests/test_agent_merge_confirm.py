@@ -153,3 +153,15 @@ def test_ambiguous_with_confirm_still_refuses(auth_client, app, gid):
     assert actions_from_trace([{"tool": "merge_duplicate_items", "result": out}]) == []
     names = {i["name"] for i in auth_client.get("/api/v1/items").get_json()["items"]}
     assert names == {"Toolbox", "Drill press", "Drill bits"}
+
+
+def test_a_hide_with_no_vault_passphrase_waits_for_the_user(auth_client, app, gid):
+    """Only a person can set the first passphrase: the chat panel offers it, then hides."""
+    item = _item(auth_client, "Laptop")
+    with app.app_context():
+        out = execute_tool(gid, "hide_item", {"name_or_id": "Laptop"})
+        db.session.commit()
+        assert not db.session.get(Item, item["id"]).hidden
+    acts = actions_from_trace([{"tool": "hide_item", "args": {}, "result": out}])
+    assert [(a["pending"], a["confirm"]) for a in acts] == [
+        (True, {"op": "hide_item", "itemId": item["id"]})]

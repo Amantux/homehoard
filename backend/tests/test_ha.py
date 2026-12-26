@@ -63,9 +63,11 @@ def test_summary_lists_items_expiring_within_the_digest_window(auth_client):
     assert rows["count"] == 2 and rows["expired"] == 1
     assert rows["items"] == [
         {"id": yogurt["id"], "name": "Yogurt", "expires": passed, "expired": True,
+         "where": "Unassigned",
          "reason": {"rule": "item_expired",
                     "params": {"expires": passed, "daysExpired": 2}}},
         {"id": milk["id"], "name": "Milk", "expires": in_window, "expired": False,
+         "where": "Unassigned",
          "reason": {"rule": "item_expiring_soon",
                     "params": {"days": 30, "expires": in_window}}},
     ]

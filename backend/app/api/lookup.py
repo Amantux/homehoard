@@ -9,7 +9,8 @@ from sqlalchemy.orm import selectinload
 from ..extensions import db
 from ..models import Item, Bin, Location, Label
 from ..auth import login_required, current_group
-from ..schemas.serializers import item_summary, item_out, bin_out, location_out, num
+from ..schemas.serializers import (_fmt_asset, bin_out, iso, item_out, item_summary, location_out,
+                                   num)
 from ..services import resolve
 from ..services import vault
 
@@ -129,25 +130,43 @@ def _word_filter(columns, q):
     return db.and_(*conds)
 
 
+def item_word_match(q):
+    """The item clause of the search palette: every WORD must match somewhere (any
+    order, any column, labels too), and each word also matches its crude stem so
+    battery/batteries/batterys agree. GET /items falls back to it when its own
+    search finds nothing (?similar=true), so the two can never disagree."""
+    cols = [Item.name, Item.description, Item.search_text, Item.manufacturer,
+            Item.model_number, Item.serial_number, Item.barcode, Item.notes]
+    conds = []
+    for variants in _token_stems(q):
+        ors = []
+        for v in variants:
+            like = f"%{v}%"
+            ors.extend(col.ilike(like) for col in cols)
+            ors.append(Item.labels.any(Label.name.ilike(like)))
+        conds.append(db.or_(*ors))
+    return db.and_(*conds)
+
+
+# How many of the items in a bin or location a search row names.
+_CONTENTS_SHOWN = 3
+
+
+def _contents(place) -> dict:
+    """How many items a place holds and the names of the first few, by what may be read."""
+    items = vault.readable_items(place.items)
+    return {"count": len(items),
+            "contents": sorted((i.name for i in items), key=str.casefold)[:_CONTENTS_SHOWN]}
+
+
 def _search_items(gid, q, limit):
     query = vault.visible(db.session.query(Item).filter_by(group_id=gid))
     if q:
-        # Every WORD must match somewhere (any order, any column); each word
-        # also matches its crude stem so battery/batteries/batterys agree.
-        cols = [Item.name, Item.description, Item.search_text, Item.manufacturer,
-                Item.model_number, Item.serial_number, Item.barcode, Item.notes]
-        conds = []
-        for variants in _token_stems(q):
-            ors = []
-            for v in variants:
-                like = f"%{v}%"
-                ors.extend(col.ilike(like) for col in cols)
-                ors.append(Item.labels.any(Label.name.ilike(like)))
-            conds.append(db.or_(*ors))
-        query = query.filter(db.and_(*conds))
+        query = query.filter(item_word_match(q))
     rows = [
         {
             "type": "item",
+            "hidden": bool(i.hidden),
             "id": i.id,
             "name": i.name,
             "where": item_where(i),
@@ -158,6 +177,11 @@ def _search_items(gid, q, limit):
             "description": i.description or "",
             "notes": i.notes or "",
             "imageId": next((a.document_id for a in i.attachments if a.primary), None),
+            "assetId": _fmt_asset(i.asset_id) if i.asset_id else None,
+            "createdAt": iso(i.created_at),
+            "checkedOut": i.checked_out,
+            "checkedOutTo": i.checked_out_to or "",
+            "checkoutDue": iso(i.checkout_due),
         }
         for i in query.options(
             selectinload(Item.attachments),
@@ -180,7 +204,7 @@ def _search_bins(gid, q, limit):
             "id": b.id,
             "name": b.name,
             "where": location_path_str(b.location) if b.location else "",
-            "count": len(vault.readable_items(b.items)),
+            **_contents(b),
             "description": b.description or "",
         }
         for b in query.order_by(Bin.name.asc()).limit(_RANK_POOL).all()
@@ -198,7 +222,7 @@ def _search_locations(gid, q, limit):
             "id": loc.id,
             "name": loc.name,
             "where": location_path_str(loc.parent) if loc.parent else "",
-            "count": len(vault.readable_items(loc.items)),
+            **_contents(loc),
             "description": loc.description or "",
         }
         for loc in query.order_by(Location.name.asc()).limit(_RANK_POOL).all()
@@ -206,10 +230,44 @@ def _search_locations(gid, q, limit):
     return _rank(rows, q, limit)
 
 
+def _near(gid, q, types) -> list[dict]:
+    """Things with a name like ``q`` spelled wrong. Items go through the vault like any
+    other read, so a hidden one is never suggested. Names first, then the places of
+    only the few that are left."""
+    models = {"item": Item, "bin": Bin, "location": Location}
+    rows = []
+    for kind, model in models.items():
+        if kind in types:
+            query = db.session.query(model.id, model.name).filter(model.group_id == gid)
+            if kind == "item":
+                query = vault.visible(query)
+            rows += [{"type": kind, "id": i, "name": name} for i, name in query]
+    out = resolve.near(q, rows)
+    for row in out:
+        obj = db.session.get(models[row["type"]], row["id"])
+        place = obj.location if row["type"] == "bin" else getattr(obj, "parent", None)
+        row["where"] = item_where(obj) if row["type"] == "item" else location_path_str(place)
+    return out
+
+
+def _understood(q, find):
+    """``(rows, the words they answer)`` for a query or a question. ``find`` runs one search.
+    The words as they are win if a name has them ("The Hobbit"). If not, a question is
+    asked again without its question words, which can only find more."""
+    rows = find(q)
+    core = resolve.without_question(q)
+    if core == q or any(r["matchedOn"] == "name" for r in rows):
+        return rows, q
+    return find(core), core
+
+
 @bp.get("/search")
 @login_required
 def search():
-    """Find items, bins, and locations and where they are."""
+    """Find items, bins, and locations and where they are.
+
+    ``?near=true``: when nothing matches, ``near`` lists up to 3 things whose name is a
+    likely typo away, for "did you mean …?"."""
     q = (request.args.get("q") or "").strip()
     # Bound it defensively: a non-numeric ?limit 500'd, and a negative limit
     # slices ranked[:-n] and silently drops the BEST matches.
@@ -221,14 +279,16 @@ def search():
     gid = current_group().id
 
     types = request.args.get("types", "item,bin,location").split(",")
-    results = []
-    if "item" in types:
-        results += _search_items(gid, q, limit)
-    if "bin" in types:
-        results += _search_bins(gid, q, limit)
-    if "location" in types:
-        results += _search_locations(gid, q, limit)
-    return jsonify({"results": results, "total": len(results)})
+    finders = {"item": _search_items, "bin": _search_bins, "location": _search_locations}
+
+    def find(words):
+        return [row for kind, finder in finders.items() if kind in types
+                for row in finder(gid, words, limit)]
+    results, q = _understood(q, find)
+    out = {"results": results, "total": len(results)}
+    if request.args.get("near", "").lower() == "true":
+        out["near"] = _near(gid, q, types) if q and not results else []
+    return jsonify(out)
 
 
 @bp.get("/resolve")
@@ -269,7 +329,7 @@ def resolve_one():
 
     finder = {"item": _search_items, "bin": _search_bins,
               "location": _search_locations}[kind]
-    decision = resolve.decide(finder(gid, q, 100), q)
+    decision = resolve.decide(*_understood(q, lambda words: finder(gid, words, 100)))
     if decision["confidence"] == "high":
         row = decision["match"]
         obj = db.session.get(model, row["id"])

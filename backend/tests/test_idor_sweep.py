@@ -70,6 +70,8 @@ def _ids(app, client, a):
                 json={"holdingId": count["rows"][0]["holdingId"], "outcome": "found",
                       "recorded": count["rows"][0]["recorded"]})
     invitation = post("/groups/invitations", json={"uses": 1})
+    gone = post("/items", json={"name": "Old saw"})
+    deleted = client.delete(f"{H}/items/{gone['id']}", headers={"Authorization": a})
     # Jobs, chat sessions and suggestions are created by worker/AI flows; insert
     # the rows directly in A's group.
     uid = client.get(f"{H}/users/self", headers={"Authorization": a}).get_json()["item"]["id"]
@@ -95,6 +97,7 @@ def _ids(app, client, a):
         "notifier_id": notifier["id"], "asset_id": item["assetId"],
         "stocktake_id": count["id"], "line_id": line["id"],
         "inv_id": invitation["id"], "user_id": uid,
+        "trash_id": deleted.headers["X-HomeHoard-Trash-Id"],
     }
 
 

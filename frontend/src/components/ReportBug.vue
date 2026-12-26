@@ -23,6 +23,8 @@ const route = useRoute()
 const type = ref(props.initial?.type || 'bug') // 'bug' | 'feature'
 const title = ref('')
 const description = ref(props.initial?.description || '')
+const dirty = computed(() => !fallbackUrl.value
+  && !!(title.value.trim() || description.value !== (props.initial?.description || '')))
 const includeDiag = ref(true)
 const diagText = ref('')
 const loading = ref(true)
@@ -103,10 +105,11 @@ async function submit() {
 </script>
 
 <template>
-  <BaseModal width="540px" @close="emit('close')" v-slot="{ titleId }">
+  <BaseModal width="540px" :dirty="dirty" discard-title="Discard this report?"
+             @close="emit('close')" v-slot="{ titleId, close }">
       <div class="modal-head">
         <h2 :id="titleId" style="flex:1">🐞 Report a bug</h2>
-        <button class="ghost icon-btn" aria-label="Close" @click="emit('close')">✕</button>
+        <button class="ghost icon-btn" aria-label="Close" @click="close">✕</button>
       </div>
 
       <div class="row wrap" role="group" aria-label="Report type" style="gap:6px;margin-bottom:12px">
@@ -157,10 +160,10 @@ async function submit() {
       </div>
 
       <div class="divider"></div>
-      <div class="row" style="gap:8px;align-items:center">
+      <div class="row wrap" style="gap:8px;align-items:center">
         <button class="ghost sm" @click="searchExisting">🔍 Search existing issues</button>
         <div class="grow"></div>
-        <button class="secondary" @click="emit('close')">Cancel</button>
+        <button class="secondary" @click="close()">Cancel</button>
         <button :disabled="!canSubmit" @click="submit">Open GitHub issue ↗</button>
       </div>
   </BaseModal>

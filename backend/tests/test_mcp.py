@@ -26,8 +26,7 @@ def test_mcp_tools_registered():
         "describe_item",
     ):
         assert expected in tools
-    # Adding and deleting items are intentionally NOT exposed to Home Assistant.
-    assert "create_item" not in tools
+    # Deleting items is intentionally NOT exposed to Home Assistant.
     assert "delete_item" not in tools
 
 

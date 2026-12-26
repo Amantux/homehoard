@@ -77,6 +77,36 @@ describe('Dashboard', () => {
     expect(live.text()).toBe('Attention digest: 4 items need attention')
   })
 
+  it('has no value hint when every item has a value', () => {
+    expect(wrapper.find('.price-hint').exists()).toBe(false)
+  })
+
+  it('says that items without a value make the total too low, and links to them', async () => {
+    wrapper.unmount()
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation(async (url) => (url === '/groups/statistics'
+      ? { ...await get(url), itemsWithoutValue: 3 } : get(url)))
+    wrapper = mount(Dashboard, { global: { plugins: [router] }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.find('.price-hint').text()).toContain('3 items have no value')
+    expect(wrapper.find('.price-hint a').attributes('href')).toContain('/items?missing=value')
+  })
+
+  it('names the items of each line, up to 3', async () => {
+    wrapper.unmount()
+    const get = api.get.getMockImplementation()
+    api.get.mockImplementation(async (url) => (url !== '/ha/summary' ? get(url) : {
+      checkedOutItems: [],
+      warrantiesExpiring: { days30: 1, days90: 2, items: [{ id: 'w1', name: 'Laptop' }, { id: 'w2', name: 'Phone' }] },
+      maintenance: { overdue: 1, entries: [{ name: 'Clean', itemName: 'Blender', overdue: false }, { name: 'Oil', itemName: 'Lawn mower', overdue: true }] },
+      restock: { count: 25, items: ['Flour', 'Olive oil', 'Plasters', 'Salt'].map((name, i) => ({ id: 'r' + i, name })) },
+    }))
+    wrapper = mount(Dashboard, { global: { plugins: [router] }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.findAll('.brief a').map((a) => a.findAll('span').at(-1).text())).toEqual([
+      'Maintenance: Lawn mower (Oil)', 'Flour, Olive oil, Plasters and 22 more', 'Warranty: Laptop'])
+  })
+
   it('renders a plain-language severity label next to every colored attention badge', () => {
     const badges = wrapper.findAll('.badge')
     const texts = badges.map((b) => b.text())
@@ -146,14 +176,23 @@ describe('Dashboard expired / expiring row', () => {
     expect(wrapper.find('[aria-live="polite"]').text()).toBe('Attention digest: 2 items need attention')
   })
 
-  it('goes danger and says expired once anything has expired', async () => {
-    await mountWith({ count: 4, expired: 1, items: ['A', 'B', 'C', 'D'].map((n) => ({ id: n, name: n })) })
-    const link = wrapper.find('a[href$="/items?expiring=true"]')
-    expect(link.find('.badge').classes()).toContain('danger')
-    expect(link.find('.badge').text()).toBe('Expired')
-    for (const n of ['A', 'B', 'C']) expect(link.text()).toContain(n)
-    expect(link.text()).not.toContain('D')
-    expect(link.text()).toContain('…')
+  it('puts expired and expiring items in separate groups', async () => {
+    await mountWith({ count: 6, expired: 1, items: ['A', 'B', 'C', 'D', 'E', 'F'].map((n) => ({ id: n, name: n, expired: n === 'A' })) })
+    const [expired, soon] = wrapper.findAll('a[href$="/items?expiring=true"]')
+    expect(expired.find('.badge').classes()).toContain('danger')
+    expect(expired.find('.badge').text()).toBe('Expired')
+    expect(expired.text()).toContain('A')
+    expect(expired.text()).not.toMatch(/B|…/)
+    expect(soon.find('.badge').classes()).toContain('warn')
+    expect(soon.find('.badge').text()).toBe('Expiring soon')
+    for (const n of ['B', 'C', 'D']) expect(soon.text()).toContain(n)
+    expect(soon.text()).not.toContain('F')
+    expect(soon.text()).toContain('and 2 more')
+  })
+
+  it('shows the count when the summary has no rows for a group', async () => {
+    await mountWith({ count: 25, expired: 21, items: Array.from({ length: 20 }, (_, n) => ({ id: n, name: 'x' + n, expired: true })) })
+    expect(wrapper.findAll('a[href$="/items?expiring=true"]')[1].text()).toContain('4 items')
   })
 
   it('stays calm when nothing is expiring', async () => {

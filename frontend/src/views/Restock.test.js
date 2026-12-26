@@ -115,6 +115,52 @@ describe('Restock one-tap Bought', () => {
     expect(restockGets()).toBeGreaterThan(before)
   })
 
+  // ---- another amount than the suggestion --------------------------------------
+
+  const amount = (name) => wrapper.find(`input[aria-label="Amount bought of ${name}"]`)
+
+  it('starts at the suggestion and records the amount the user enters', async () => {
+    api.post.mockImplementation(writes({ ...BAGS_BOUGHT, onHand: 3.5, bought: 2.5, isLow: true }))
+    list = [{ ...BAGS, onHand: 3.5 }, BATTERIES, CUPS]
+    expect(amount('Bags').element.value).toBe('6')
+    await amount('Bags').setValue('2.5')
+    expect(button('Bags').text()).toBe('Bought 2.5')
+    expect(button('AA batteries').text()).toBe('Bought 4')
+
+    await tap('Bags')
+
+    expect(api.post).toHaveBeenCalledWith('/restock/b/restocked', { quantity: 2.5 })
+    expect(amount('Bags').exists()).toBe(false)
+    expect(button('Bags').text()).toBe('Undo')
+    expect(router.currentRoute.value.path).toBe('/restock')
+  })
+
+  it('a refresh of the list does not wipe an entered amount', async () => {
+    await amount('Bags').setValue('9')
+    ui.dataChanged()
+    await flushPromises()
+    expect(amount('Bags').element.value).toBe('9')
+  })
+
+  it.each(['', '0', '-2', '1.2345'])('does not record %j, and says what to enter', async (text) => {
+    await amount('Bags').setValue(text)
+    expect(button('Bags').text()).toBe('Bought')
+    await tap('Bags')
+    expect(api.post).not.toHaveBeenCalled()
+    expect(errors()[0]).toContain('Enter how many of “Bags” you bought.')
+    expect(document.activeElement).toBe(amount('Bags').element)
+  })
+
+  it('Enter in the field buys once and leaves focus on the button', async () => {
+    api.post.mockImplementation(writes(BAGS_BOUGHT))
+    amount('Bags').element.focus()
+    await amount('Bags').trigger('keydown.enter')
+    await button('Bags').trigger('click') // the same key press, now on the button
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(button('Bags').element)
+  })
+
   // ---- the row under the pointer is the row that was aimed at -----------------
 
   it('a double-click records once, and its second click touches nothing else', async () => {

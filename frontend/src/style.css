@@ -12,6 +12,7 @@
   --text: #0f172a;
   --muted: #64748b;
   --danger: #dc2626;
+  --danger-text: #b91c1c; /* red words: 4.5:1 or more on every surface, also on --danger-soft */
   --danger-soft: rgba(220, 38, 38, 0.1);
   --warning: #d97706;
   --success: #16a34a;
@@ -30,6 +31,7 @@
   --border: #24314a;
   --text: #e2e8f0;
   --muted: #94a3b8;
+  --danger-text: #fca5a5;
   --accent-soft: rgba(20, 184, 166, 0.16);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 16px 50px rgba(0, 0, 0, 0.55);
@@ -110,11 +112,21 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
   color: var(--muted); pointer-events: none;
 }
 .topbar .grow { flex: 1; }
-/* The floating chat button (56px + 24px inset) sits over the bottom-right
-   corner, so the page keeps enough room below its last row to scroll clear. */
+/* The floating chat button (56px + 24px inset, not on a phone) sits over the
+   bottom-right corner, so the page keeps enough room below its last row to scroll clear. */
 .content { padding: 26px 28px calc(104px + env(safe-area-inset-bottom)); max-width: 1240px; width: 100%; }
 .page-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 .page-head .grow { flex: 1; }
+/* A long name without spaces wraps; it must not widen the page or a dialog. */
+.page-head h1, .breadcrumb > *, .modal-head h2, .toast > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* The header of a detail page. What does not fit beside the name goes to the next
+   line; without the wrap the name shrinks to one letter per line. */
+.detail-head { flex-wrap: wrap; row-gap: 10px; }
+.detail-head .head-actions { margin-left: auto; }
+
+/* The buttons of a detail page header, with HeadMenu last. */
+.head-actions { display: flex; align-items: center; gap: 14px; }
 
 /* ---------- Buttons ---------- */
 button, .btn {
@@ -135,12 +147,15 @@ button.ghost { background: transparent; color: var(--text); }
 button.ghost:hover { background: var(--surface-2); }
 button.danger { background: var(--danger); }
 button.danger:hover { background: #b91c1c; }
+button.danger.secondary { background: var(--surface); color: var(--danger-text); border-color: var(--danger-text); }
+button.danger.secondary:hover { background: var(--danger-soft); }
 button.icon-btn { padding: 8px; width: 38px; height: 38px; justify-content: center; }
-button.sm { padding: 5px 10px; font-size: 0.82rem; }
+button.sm, .btn.sm { padding: 5px 10px; font-size: 0.82rem; }
 /* Touch screens: 44px minimum hit area (WCAG 2.5.5). Desktop sizes unchanged. */
 @media (pointer: coarse) {
   button.icon-btn { width: 44px; height: 44px; }
   button.sm, .btn.sm { min-height: 44px; min-width: 44px; justify-content: center; }
+  .tab, .page-head button, .modal button { min-height: 44px; }
 }
 
 /* ---------- Cards ---------- */
@@ -191,7 +206,13 @@ label.field > span {
 /* Inline validation message under a field (Field.vue). Beats the label-span rule above. */
 label.field > span.field-error, .field-error {
   display: block; font-size: 0.8rem; font-weight: 500;
-  color: var(--danger); margin: 4px 0 0;
+  color: var(--danger-text); margin: 4px 0 0;
+}
+
+/* Something to look at before a save, that does not stop it. */
+.warn-note {
+  margin: 0 0 14px; padding: 10px 12px; overflow-wrap: anywhere; font-size: 0.9rem;
+  background: var(--surface-2); border-left: 3px solid var(--warning); border-radius: var(--radius-sm);
 }
 
 /* ---------- Layout helpers ---------- */
@@ -290,7 +311,7 @@ label.field > span.field-error, .field-error {
 }
 .badge.warn { color: var(--warning); border-color: var(--warning); background: transparent; }
 .badge.ok { color: var(--success); }
-.badge.danger { color: var(--danger); }
+.badge.danger { color: var(--danger-text); }
 
 /* ---------- Tables ---------- */
 table { width: 100%; border-collapse: collapse; }
@@ -301,7 +322,9 @@ th { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-
 tbody tr { transition: background 0.1s; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr.clickable { cursor: pointer; }
-tbody tr.clickable:hover td { background: var(--accent-soft); }
+/* On the row, not its cells: on a phone a row is a card, with room between the cells.
+   Only with a pointer that hovers: after a tap the colour would stay. */
+@media (hover: hover) { tbody tr.clickable:hover { background: var(--accent-soft); } }
 
 /* ---------- Tabs ---------- */
 /* The bar scrolls on a phone. The line is a shadow, not a border, because a
@@ -341,7 +364,7 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
   backdrop-filter: blur(2px); display: grid; place-items: center; z-index: 100; padding: 20px;
 }
 .modal {
-  width: min(520px, 100%); max-height: 88vh; overflow: auto;
+  width: min(520px, 100%); max-height: 88vh; max-height: var(--sheet-h, 88dvh); overflow: auto;
   box-shadow: var(--shadow-lg); animation: pop 0.14s ease-out;
 }
 @keyframes pop { from { transform: scale(0.96); opacity: 0; } }
@@ -362,7 +385,16 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 .dropdown-menu button:hover { background: var(--surface-2); }
 
 /* ---------- Toasts ---------- */
-.toast-wrap { position: fixed; bottom: 22px; right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 200; }
+/* Above the floating chat button (56px + 24px inset), like the chat panel. */
+.toast-wrap { position: fixed; bottom: calc(92px + env(safe-area-inset-bottom)); right: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 200; }
+/* Over a sheet the chat button is behind the backdrop, and higher up the toast
+   would cover the sheet's own buttons. */
+body:has(.modal-backdrop) .toast-wrap { bottom: calc(22px + env(safe-area-inset-bottom)); }
+/* On a phone the Create sheet keeps its buttons at the lower edge, and the keyboard is
+   there too: the toasts go to the top, away from "Save & add another". */
+@media (max-width: 720px) {
+  body:has(.create-foot) .toast-wrap { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
+}
 .toast {
   background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent);
   border-radius: var(--radius-sm); padding: 12px 16px; box-shadow: var(--shadow-lg);
@@ -376,7 +408,8 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
 
 /* ---------- Auth ---------- */
-.center-screen { display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+/* minmax(0, …): an auto column takes the card's 380px and widens a phone page. */
+.center-screen { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; min-height: 100vh; padding: 20px; }
 .auth-card { width: 380px; max-width: 100%; }
 
 /* ---------- Misc ---------- */
@@ -387,14 +420,6 @@ tbody tr.clickable:hover td { background: var(--accent-soft); }
 .kv dd { margin: 0; }
 
 /* ---------- Bulk selection ---------- */
-.bulk-bar {
-  position: sticky; top: var(--topbar-h); z-index: 15;
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 14px; margin-bottom: 16px;
-  background: var(--accent-soft); border: 1px solid var(--accent);
-  border-radius: var(--radius-sm); box-shadow: var(--shadow);
-}
-.bulk-bar select { background: var(--surface); }
 .select-all {
   display: inline-flex; align-items: center; gap: 8px;
   font-size: 0.82rem; color: var(--muted); margin-bottom: 12px; cursor: pointer;
@@ -416,7 +441,7 @@ tbody tr.row-selected td { background: var(--accent-soft); }
 
 /* Mobile-only chrome (hamburger, drawer scrim): hidden on desktop where the
    sidebar is always visible. */
-.only-mobile, .only-narrow { display: none; }
+.only-mobile, .only-narrow, .only-narrowest { display: none; }
 
 @media (max-width: 720px) {
   /* The sidebar becomes an off-canvas drawer instead of vanishing — it used to
@@ -449,6 +474,10 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .topbar button { flex-shrink: 0; }
   /* Let page headers with action buttons wrap instead of overflowing. */
   .page-head { flex-wrap: wrap; }
+  /* On their own line, the "⋯" menu at the right edge so that it opens on the screen. */
+  .head-actions { flex: 1 1 100%; gap: 10px; }
+  .head-actions > button { white-space: normal; }
+  .head-actions > .head-menu { margin-left: auto; }
   .topbar .search { min-width: 0; }
   /* Form fields that share a line: two to a line at most, so each stays readable. */
   .form-row { flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
@@ -473,11 +502,13 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .topbar .create-btn { width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 1.1rem; }
   .topbar .create-label { display: none; }
   .topbar button.icon-btn { width: 44px; height: 44px; }
+  .topbar-bug { display: none; }
+  .only-narrow { display: flex; }
 }
 @media (max-width: 374px) {
   .topbar { gap: 4px; }
-  .topbar-bug { display: none; }
-  .only-narrow { display: flex; }
+  .topbar-theme { display: none; }
+  .only-narrowest { display: flex; }
 }
 
 /* Print: strip the app chrome so a report prints clean (used by /report). */

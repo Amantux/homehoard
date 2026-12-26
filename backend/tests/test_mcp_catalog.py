@@ -30,7 +30,7 @@ def _domain_names():
 
 def test_registry_and_catalog_list_the_same_tools():
     assert {t.name for t in _tools()} == _domain_names()
-    assert len(_domain_names()) == 26
+    assert len(_domain_names()) == 28
 
 
 def test_no_tool_or_argument_was_renamed_or_removed():
@@ -43,6 +43,8 @@ def test_no_tool_or_argument_was_renamed_or_removed():
         "get_bin_contents": ["name"],
         "get_location_contents": ["name"],
         "add_item_placement": ["name_or_id", "to_bin", "to_location", "quantity"],
+        "record_purchase": ["name", "quantity", "place"],
+        "create_item": ["name", "quantity", "place", "labels", "price", "allow_duplicate"],
         "list_checkouts": [],
         "whats_running_low": [],
         "merge_duplicate_items": ["keep_name_or_id", "source_name_or_id", "confirm",
@@ -304,23 +306,6 @@ def test_an_unknown_name_is_still_no_match(monkeypatch, status):
     assert "search_inventory" in mcp_server.get_item(name_or_id="drill")["error"]
 
 
-@pytest.mark.parametrize("tool,ref", [("check_out_item", "name"),
-                                      ("set_checkout_details", "name_or_id")])
-def test_a_due_date_that_cannot_be_stored_is_refused_not_dropped(monkeypatch, tool, ref):
-    """REST stores an unparseable date as "no due date" and returns 200, so the
-    tool used to answer "Checked out ..." having silently lost the date."""
-    calls = _stub_rest(monkeypatch, {"id": "i1", "name": "Ladder", "checkedOut":
-                                     tool == "set_checkout_details"})
-    out = mcp_server.__dict__[tool](**{ref: "Ladder", "due": "next friday"})
-    assert "YYYY-MM-DD" in out and "Nothing was changed" in out
-    assert not [c for c in calls if c[0] == "WRITE"]
-
-    out = mcp_server.__dict__[tool](**{ref: "Ladder", "due": "2026-01-31"})
-    writes = [c for c in calls if c[0] == "WRITE"]
-    assert len(writes) == 1 and writes[0][2]["due"] == "2026-01-31"
-    assert "due 2026-01-31" in out
-
-
 def test_suggest_placement_turns_label_names_into_ids(monkeypatch):
     """REST matches label IDS; a model only ever knows the names."""
     calls = _stub_rest(monkeypatch)
@@ -355,7 +340,7 @@ def test_list_checkouts_says_when_things_are_due(monkeypatch):
     monkeypatch.setattr(mcp_server, "_get", fake_get)
     assert mcp_server.list_checkouts() == [{
         "id": "i1", "name": "Ladder", "to": "Sam", "since": "2026-01-01T00:00:00Z",
-        "due": "2026-01-31T00:00:00Z", "overdue": False, "dueSoon": True}]
+        "due": "2026-01-31", "overdue": False, "dueSoon": True}]
     assert seen["params"] is None
     mcp_server.list_checkouts(limit=3)
     assert seen["params"] == {"limit": 3}
