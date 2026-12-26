@@ -913,8 +913,7 @@ def undo_merge(undo: dict) -> dict:
         restored = _post("/items/undo-merge", undo)
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 409:
-            return {"error": "Nothing was undone. This merge is already undone, or the "
-                             "kept item was deleted or changed after the merge."}
+            return {"error": exc.response.json()["error"]}  # curated, says what to do
         raise
     return {"ok": True, "restored": restored.get("name"), "id": restored.get("id")}
 
@@ -964,13 +963,13 @@ def update_item(
     name_or_id: str,
     name: str = "",
     description: str = "",
-    quantity: float = None,  # type: ignore[assignment]  # None = not passed; 0 is a value
+    quantity: float | None = None,  # None = not passed; 0 is a value
     notes: str = "",
     manufacturer: str = "",
 ) -> str:
     """Change an item's text fields or quantity. Only the arguments you pass change, and each one REPLACES the old value.
-    name_or_id: which item (name or id). name: a NEW name, only to rename the item. description, notes, manufacturer: new text. quantity: the new total, e.g. 6.
-    quantity 0 means that none are left; the item stays. If an item is stocked in several places, you cannot set its quantity here. For a purchase, use record_purchase. To change where an item is, use move_item.
+    name_or_id: which item (name or id). name: a NEW name, only to rename the item. description, notes, manufacturer: new text. quantity: the new total, e.g. 6. Leave it out if it does not change.
+    quantity 0 means that none are left; the item stays. Send 0 alone, with no other change. If an item is stocked in several places, you cannot set its quantity here. For a purchase, use record_purchase. To change where an item is, use move_item.
     Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
     """
     item, candidates = _resolve(name_or_id)
@@ -986,6 +985,11 @@ def update_item(
     if quantity is not None:
         if quantity < 0:
             return "Nothing was changed. quantity must be 0 or more."
+        # Many clients fill an unused number with 0: with another change it is
+        # more likely that than "none left", and it would empty the stock.
+        if quantity == 0 and (payload or notes or manufacturer):
+            return ("Nothing was changed. To change the other fields, call again without "
+                    "quantity. If none are left, send quantity 0 in a call of its own.")
         # REST ignores a total for several placements, so do not report it as changed.
         if len(item.get("holdings") or []) > 1:
             return (f"Nothing was changed. {item['name']} is stocked in several places, so "

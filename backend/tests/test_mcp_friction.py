@@ -174,6 +174,25 @@ def test_quantity_zero_is_a_value(rest):
     assert _qty(rest, item) == 0
 
 
+def test_a_filled_in_zero_does_not_empty_the_stock(rest):
+    """A client that sends 0 for a number it does not use, while it edits another field."""
+    item = _item(rest, "Flour", quantity=2)
+    for field in ("name", "description", "notes", "manufacturer"):
+        out = _reply("update_item", name_or_id="Flour", quantity=0, **{field: "x"})
+        assert "Nothing was changed" in out and "without quantity" in out
+    now = rest.get(f"/items/{item['id']}").json()
+    assert (now["name"], now["notes"], now["quantity"]) == ("Flour", "", 2)
+
+
+def test_a_null_quantity_means_not_passed(rest):
+    item = _item(rest, "Flour", quantity=2)
+    assert _reply("update_item", name_or_id="Flour", quantity=None, notes="x") == \
+        "Changed Flour (notes)."
+    assert _qty(rest, item) == 2
+    tool = next(t for t in asyncio.run(mcp_server.mcp.list_tools()) if t.name == "update_item")
+    assert {"type": "null"} in tool.inputSchema["properties"]["quantity"]["anyOf"]
+
+
 def _two_places(rest):
     ids = [_make(rest, "/locations", name=n)["id"] for n in ("Kitchen", "Garage")]
     item = _item(rest, "Olive oil", quantity=2, locationId=ids[0])
