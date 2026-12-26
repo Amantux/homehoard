@@ -172,7 +172,10 @@ async function fetchItems() {
   if (expiring.value) params.set('expiring', 'true')
   if (createdFrom.value) params.set('createdFrom', createdFrom.value)
   if (createdTo.value) params.set('createdTo', createdTo.value)
-  if (locationFilter.value) params.set('locations', locationFilter.value)
+  if (locationFilter.value) {
+    params.set('locations', locationFilter.value)
+    params.set('includeSubLocations', 'true') // as the location page and the reports do
+  }
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
   params.set('orderBy', orderBy.value)

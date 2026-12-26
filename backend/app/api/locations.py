@@ -127,7 +127,7 @@ def get_location(location_id):
 SUB_ITEM_LIMIT = 200
 
 
-def _sub_locations(loc) -> list:
+def sub_locations(loc) -> list:
     """(location id, name, path below ``loc``) for every location under it, in
     path order. One query for the household, then a walk in Python."""
     children = {}
@@ -157,7 +157,7 @@ def location_below(location_id):
     Only readable items are listed or counted, and a sub-location without any is
     left out, so a hidden item never shows as a gap or in a count."""
     loc = _get(location_id)
-    subs = _sub_locations(loc)
+    subs = sub_locations(loc)
     everywhere = [loc.id] + [lid for lid, _name, _path in subs]
     bin_ids = [b for (b,) in db.session.query(Bin.id).filter(Bin.location_id.in_(everywhere))]
     # Light rows first: the counts need every placement, the cards only some.

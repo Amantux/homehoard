@@ -92,3 +92,21 @@ def test_items_without_value_matches_the_missing_value_list(seeded):
     assert both() == (1, 1)
     seeded.post(f"{H}/vault/unlock", json={"phrase": PHRASE})
     assert both() == (2, 2)
+
+
+def test_a_location_filter_can_include_what_is_below_it(auth_client):
+    H = "/api/v1"
+    post = lambda p, **b: auth_client.post(H + p, json=b).get_json()["id"]  # noqa: E731
+    garage = post("/locations", name="Garage")
+    bench = post("/locations", name="Workbench", parentId=garage)
+    attic = post("/locations", name="Attic")
+    post("/items", name="Ladder", locationId=garage)
+    post("/items", name="Drill", locationId=bench)
+    split = post("/items", name="Rope", locationId=attic, quantity=5)
+    auth_client.post(f"{H}/items/{split}/holdings", json={"locationId": bench, "quantity": 1})
+    post("/items", name="Suitcase", locationId=attic)
+
+    def names(query):
+        return sorted(i["name"] for i in auth_client.get(f"{H}/items?locations={garage}{query}").get_json()["items"])
+    assert names("") == ["Ladder"]  # other callers: unchanged
+    assert names("&includeSubLocations=true") == ["Drill", "Ladder", "Rope"]

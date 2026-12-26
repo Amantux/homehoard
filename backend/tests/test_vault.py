@@ -539,6 +539,7 @@ def _param_values(w):
         "missing": [f.lower() for f in COMPLETENESS_FIELDS],
         # The hidden item expires soon, so this narrows the list to a set including it.
         "expiring": ["true"],
+        "includeSubLocations": ["true"],
         # Only read with a q that matches nothing: see _param_combinations.
         "near": ["true"],
     }

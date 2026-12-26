@@ -328,7 +328,17 @@ def list_items():
 
     location_ids = args.getlist("locations")
     if location_ids:
-        q = q.filter(Item.location_id.in_(location_ids))
+        if args.get("includeSubLocations", "false").lower() == "true":
+            # As a location page shows them: what is anywhere in the place, also an
+            # item whose main place is somewhere else.
+            from .locations import sub_locations  # local: avoids an import cycle
+            inside = set()
+            for loc in db.session.query(Location).filter(
+                    Location.group_id == current_group().id, Location.id.in_(location_ids)):
+                inside |= {loc.id, *(row[0] for row in sub_locations(loc))}
+            q = q.filter(Item.holdings.any(ItemHolding.location_id.in_(inside)))
+        else:
+            q = q.filter(Item.location_id.in_(location_ids))
 
     bin_ids = args.getlist("bins")
     if bin_ids:
