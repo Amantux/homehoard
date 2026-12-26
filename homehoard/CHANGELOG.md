@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+This release fixes about 100 points where testers had to stop, guess or repeat.
+
+**New**
+
+- **Trash.** Deleted items, bins and locations go to the Trash for 30 days. Use
+  Undo after a delete, or Restore on the Trash page (Utilities). They come back
+  with their photos, maintenance and checkout history. "Reset vault" still
+  deletes hidden items for good.
+- **Forgotten password.** An owner can give a member a temporary password on the
+  Household page. If an owner is locked out, the person who runs the server can
+  use one command. The guide shows it.
+- **Mark done** on maintenance jobs. If the job repeats, HomeHoard plans the next one.
+- Change the person, the due date and the notes of a lent-out item at any time.
+- Used up or thrown away: archive an expired item with one tap and keep its history.
+- Undo for check in, archive, delete and mark done.
+- All reports open on a page. Filter the inventory report by location or label.
+- CSV import shows how it reads your columns before it changes anything, accepts
+  plain headings such as Name, Quantity and Room, and has a sample file.
+- **MCP:** two new tools, `create_item` and `record_purchase`. Due dates accept
+  words such as "Friday". There are now 28 tools.
+
+**Changed**
+
+- If you type a place that does not exist, HomeHoard asks before it saves and can
+  create it. Before, it saved the item with no place and no message.
+- Search, filters and sort on the Items page stay when you go back or reload. The
+  Items page and MCP also find words with small typing errors.
+- To hide an item, the household must have a vault passphrase. HomeHoard asks for
+  one the first time. Before, MCP could hide an item that nobody could unlock.
+- A location page also shows the items in its sub-locations.
+- MCP: `update_item` can set a quantity to 0. List results are one JSON object.
+
+**Fixed**
+
+- The search window closes again. Arrow keys and Enter open a result.
+- The Back button closes an open dialog and stays on the page. HomeHoard asks
+  before it discards typed text.
+- On a phone: the Create form, sign-in and report pages fit the screen, item cards
+  are short rows, and Check in is always visible.
+- A quantity of 0 stays 0 when you create or edit an item.
+- Messages say what to do and do not name server settings.
+
 ## 1.1.73
 
 **Security**
