@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
   <div class="modal-backdrop" :style="backdropStyle" @click.self="requestClose">
     <div ref="dialog" class="card modal" role="dialog" aria-modal="true" tabindex="-1"
          :aria-labelledby="ariaLabel ? undefined : titleId" :aria-label="ariaLabel"
-         :style="[width ? { width, maxWidth: '96vw' } : null, cardStyle]">
+         :style="[width ? { width, maxWidth: 'calc(100vw - 24px)' } : null, cardStyle]">
       <div v-if="props.title || $slots.title" class="modal-head">
         <h2 :id="titleId"><slot name="title">{{ props.title }}</slot></h2>
       </div>
