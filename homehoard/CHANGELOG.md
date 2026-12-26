@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses
   `gpt-6-luna`.** It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1`
