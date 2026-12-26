@@ -77,7 +77,7 @@ The dashboard shows these three steps until you add your first item.
 - **Daily digest with one-tap buttons** — A blueprint tells your phone what is
   running low, what is overdue for return and which maintenance is overdue. See
   [Daily digest with one-tap buttons](#daily-digest-with-one-tap-buttons).
-- **QR label sheets** — The Print QR labels page has three layouts: 3, 4 or 2 labels
+- **QR label sheets** — The Print QR stickers page has three layouts: 3, 4 or 2 labels
   across. It remembers your selection. The large layout also prints the asset ID.
 
 ## 🗺️ Roadmap
@@ -310,8 +310,8 @@ The card reads the `recent`, `locations` and `items` attributes of the `total_it
 - **Trash** — a deleted item, bin or location stays in **Utilities → Trash** for 30 days, with its
   photos, codes and history. Select **Undo** in the message after a delete, or **Restore** in the
   Trash. HomeHoard keeps up to 1000 entries for each household.
-- **Check in / out** — one tap checks an item out. You can then add a person, a due
-  date and notes. `/checkouts` lists the items that are out and shows which are overdue.
+- **Check in / out** — a check out first asks who has the item, the due date and notes. All are
+  optional. `/checkouts` lists the items that are out and shows which are overdue.
 - **Search** — press `/` or use the top bar to find items, bins and locations with their
   full path (for example *Drill → Tool Bin · Garage › Shelf*). Voice and MCP use the
   same search.
@@ -366,7 +366,7 @@ While the vault is locked, a hidden item is in **no** list, search result, scan,
 label or location page, report, statistic, total, CSV export, photo or file link, AI
 suggestion, chat history, Home Assistant sensor or calendar entry, notification or
 assistant answer. Counts and totals do not include it. If you get it by ID, the answer
-is `404`.
+is `404`. A locked vault also does not say if it contains items, or how many.
 
 - Notifications **never** name a hidden item, even while the vault is unlocked. A
   notification stays on the phone after the vault locks again.
@@ -380,10 +380,11 @@ is `404`.
 | Action | In the app | To the assistant |
 |---|---|---|
 | Set the passphrase | Items → **🔑 Set vault passphrase** (owners only) | — (not a chat action) |
-| Hide an item | select items → **Hide** | "hide the telescope" |
-| Unlock | click **🔒 N hidden** | "unhide my items" → it asks for the phrase |
-| Lock again | click **🔓 Lock vault** | "lock my items" |
-| See what is hidden | unlock: hidden items show in the Items list | "what's hidden?" |
+| Hide an item | select items, or open one → **More actions** → **Hide in vault** | "hide the telescope" |
+| Take it out again | unlock, then select items or open one → **Remove from the vault** | — |
+| Unlock | Items → **🔒 Unlock vault** | "unhide my items" → it asks for the phrase |
+| Lock again | **Lock now** in the banner on each page | "lock my items" |
+| See what is hidden | unlock: hidden items show in the lists with the mark **🔒 Hidden** | "what's hidden?" |
 
 How you signed in sets who an unlock applies to:
 
@@ -406,8 +407,8 @@ only reset the vault.
 > them, make a Home Assistant or `scripts/backup.py` backup first.
 
 Only a household owner can do a reset. The vault must be locked and must have a
-passphrase. On the Items page, select **Reset vault**. It shows a count and asks you to
-confirm. A reset removes:
+passphrase. On the Items page, select **Reset vault**. It shows what it deletes and asks you to
+confirm. It cannot tell you how many items are hidden, because the vault is locked. A reset removes:
 
 - the hidden items with their files, QR codes and AI suggestions, and file records that
   nothing uses. Visible items stored inside a hidden item stay;
@@ -429,20 +430,21 @@ curl -X POST http://<host>/api/v1/users/login -H "Content-Type: application/json
   -d '{"username": "<email>", "password": "<password>"}'
 # -> {"token": "Bearer <jwt>", ...}
 
-# 1. preview — changes nothing, and reports a COUNT only
+# 1. preview — changes nothing. While the vault is locked it has no count
 curl -X POST http://<host>/api/v1/vault/reset \
   -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" -d '{}'
-# -> {"willDestroy": 3, "confirmed": false, "warning": "..."}
+# -> {"willDestroy": null, "confirmed": false, "warning": "...", ...}
 
-# 2. confirm, repeating the preview's count — irreversible
+# 2. confirm, repeating the preview's willDestroy — irreversible
 curl -X POST http://<host>/api/v1/vault/reset \
   -H "Authorization: Bearer <jwt>" -H "Content-Type: application/json" \
-  -d '{"confirm": true, "willDestroy": 3}'
-# -> {"destroyed": 3, "filesLeft": 0, "configured": false, ...}
+  -d '{"confirm": true, "willDestroy": null}'
+# -> {"destroyed": null, "filesLeft": 0, "configured": false, ...}
 ```
 
-- If the count changed after the preview, the reset deletes nothing and answers `409`
-  with a new preview.
+- With the vault unlocked, `willDestroy` is the number of hidden items. If that number changed
+  after the preview, or the vault locked, the reset deletes nothing and answers `409` with a new
+  preview. With the vault locked, the reset deletes each item that is hidden at that moment.
 - `filesLeft` is the number of files that HomeHoard could not delete from the disk. The
   log gives the uuid of each one. Delete them by hand. The full backup does not include them.
 - You can confirm a reset 5 times an hour.
@@ -598,11 +600,11 @@ Vault (hidden items):
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/vault/status` | `{configured, locked, hiddenCount}`: a count, never the contents |
+| GET | `/vault/status` | `{configured, locked, hiddenCount, unlockedUntil}`. `hiddenCount` is `null` while a vault with a passphrase is locked, with items in it or not |
 | POST | `/vault/passphrase` | Set (`{phrase}`) or change (add `{currentPhrase}`). A change closes all unlocks and counts against the unlock limit. Owner only |
 | POST | `/vault/unlock` | `{phrase}` → unlock (see [Using it](#using-it)). 403 if wrong, 409 if no passphrase is set |
 | POST | `/vault/lock` | Lock the vault now |
-| POST | `/vault/reset` | Preview. With `{"confirm": true, "willDestroy": <the preview's count>}` as JSON, **deletes every hidden item** and the passphrase. 409 if the count changed. Signed-in owner only: API keys get a 403 |
+| POST | `/vault/reset` | Preview. With `{"confirm": true, "willDestroy": <the preview's value>}` as JSON, **deletes every hidden item** and the passphrase. 409 if it changed. Signed-in owner only: API keys get a 403 |
 
 To hide an item, use `PATCH /items/{id} {"hidden": true}`. `GET /items?onlyHidden=true` lists
 the hidden items while the vault is unlocked, and nothing while it is locked.

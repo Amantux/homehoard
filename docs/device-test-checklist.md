@@ -20,9 +20,9 @@ about 15 minutes.
    Check the Undo button in the message.
 5. **Dashboard "Needs attention" strip** — it shows an overdue checkout clearly. If nothing
    is due, it does not show.
-6. **Vault** — Items → 🔒 chip → enter a wrong phrase (the error message stays), then the
-   right phrase (*failure: the error shows again*). A hidden item's photo shows. Select 🔓 to
-   lock. For a *second Home Assistant user*, the vault stays locked. A second device of the
+6. **Vault** — Items → 🔒 Unlock vault → enter a wrong phrase (the error message stays), then the
+   right phrase (*failure: the error shows again*). A hidden item's photo shows. Select Lock now
+   in the banner to lock. For a *second Home Assistant user*, the vault stays locked. A second device of the
    same user shares the unlock.
 
 ## Desktop
@@ -30,7 +30,7 @@ about 15 minutes.
 7. **QR tab + hardware scanner (if you have one)** — open any item's QR tab:
    the code field has focus. One scan enters the code and links it. *Failure: nothing
    happens after the scan.*
-8. **Label sheet print preview** — Tools → QR label sheet → select a few →
+8. **Sticker sheet print preview** — Tools → QR stickers → select a few →
    Print. Do this for each layout (3, 4 and 2 across) at 100% scale. In the preview, check:
    - the labels have the size that the page states;
    - the first label is at the top-left corner of the page;
