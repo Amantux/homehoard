@@ -41,3 +41,18 @@ def test_other_bad_quantities_keep_the_rule_message(auth_client, bad):
 def test_the_maximum_itself_is_accepted(auth_client):
     r = auth_client.post("/api/v1/items", json={"name": "Nuts", "quantity": 999999999})
     assert r.status_code == 201
+
+
+@pytest.mark.parametrize("key, label", [("minQuantity", "Restock at"), ("targetQuantity", "Restock to")])
+def test_a_restock_number_over_the_maximum_is_refused_not_dropped(auth_client, item, key, label):
+    text = f"“{label}” is too large. Enter 999,999,999 or less."
+    before = auth_client.get("/api/v1/items").get_json()["total"]
+    for r in (auth_client.post("/api/v1/items", json={"name": "Nuts", key: 999999999999}),
+              auth_client.patch(f"/api/v1/items/{item['id']}", json={key: 999999999999})):
+        assert (r.status_code, r.get_json()["fields"]) == (422, {key: text})
+    assert auth_client.get("/api/v1/items").get_json()["total"] == before
+    assert auth_client.get(f"/api/v1/items/{item['id']}").get_json()[key] == item[key]
+
+
+def test_a_purchase_over_the_maximum(auth_client, item):
+    _refused(auth_client.post(f"/api/v1/items/{item['id']}/purchase", json={"quantity": 999999999999}))

@@ -441,7 +441,7 @@ async function addMaint() {
 
             <!-- Placements: this item's quantity across bins/locations -->
             <div class="divider"></div>
-            <ItemPlacements :item="item" :bins="bins" @changed="loadAll" />
+            <ItemPlacements :item="item" :bins="bins" :locations="locations" @changed="loadAll" />
           </template>
 
           <!-- EDIT FORM -->
@@ -451,10 +451,10 @@ async function addMaint() {
             <div class="row form-row">
               <label class="field fill"><span>Quantity</span><input type="number" v-model.number="item.quantity" /></label>
               <label class="field fill" title="If the quantity is at or below this number, the item shows on the Restock page. Leave this blank for no reminder.">
-                <span>Minimum</span>
+                <span>Restock at</span>
                 <input type="number" min="0" v-model.number="item.minQuantity" placeholder="—" /></label>
               <label class="field fill" title="The Restock page tells you to buy enough to reach this number.">
-                <span>Target</span>
+                <span>Restock to</span>
                 <input type="number" min="0" v-model.number="item.targetQuantity" placeholder="—" /></label>
               <label class="field fill"><span>Bin</span>
                 <select v-model="binId" @change="onBinChange"><option value="">None</option>

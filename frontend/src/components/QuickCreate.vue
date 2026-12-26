@@ -441,12 +441,12 @@ async function submit(stay = false) {
         Tell me when to restock this item
       </label>
       <div v-if="kind === 'item'" class="row wrap top" style="gap:0 10px">
-        <label v-if="trackConsumable" class="field short">
-          <span>Restock at</span>
-          <input type="number" min="0" v-model.number="minQuantity" /></label>
-        <label v-if="trackConsumable" class="field short">
-          <span>Restock to</span>
-          <input type="number" min="0" v-model.number="targetQuantity" /></label>
+        <Field v-if="trackConsumable" label="Restock at" class="short" :error="fieldErrors.minQuantity">
+          <input type="number" min="0" max="999999999" v-model.number="minQuantity"
+                 :aria-invalid="fieldErrors.minQuantity ? 'true' : undefined" /></Field>
+        <Field v-if="trackConsumable" label="Restock to" class="short" :error="fieldErrors.targetQuantity">
+          <input type="number" min="0" max="999999999" v-model.number="targetQuantity"
+                 :aria-invalid="fieldErrors.targetQuantity ? 'true' : undefined" /></Field>
         <label class="field" style="max-width:170px"
                title="The date when this item expires. HomeHoard warns you in the last 30 days.">
           <span>Expires on</span>
