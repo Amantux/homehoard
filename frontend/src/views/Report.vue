@@ -143,6 +143,15 @@ async function downloadCsv() {
       <div class="sum"><div class="v">{{ money(report.summary.uninsuredValue) }}</div><div class="l">Not insured</div></div>
       <div class="sum"><div class="v">{{ report.summary.totalItems }}</div><div class="l">Items</div></div>
     </div>
+    <p v-if="report.summary.completeness?.value?.count" class="muted no-print">
+      {{ report.summary.completeness.value.count === 1 ? '1 item has' : `${report.summary.completeness.value.count} items have` }} no value,
+      so the total value is too low.
+      <router-link :to="{ path: '/items', query: { missing: 'value' } }">Add prices</router-link>
+    </p>
+    <p v-if="!report.summary.insuredCount" class="muted no-print">
+      No item is marked as insured. To mark items, select them in
+      <router-link :to="{ path: '/items' }">Items</router-link>, then select More and Mark as insured.
+    </p>
 
     <div class="duo">
       <div class="card">

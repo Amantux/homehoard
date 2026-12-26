@@ -131,4 +131,10 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
 .gs-step-link {
   flex: none;
 }
+@media (max-width: 480px) {
+  /* The link goes below the text, so the text keeps the full width. */
+  .gs-step { flex-wrap: wrap; }
+  .gs-step-body { flex: 1 1 calc(100% - 46px); }
+  .gs-step-link { flex: 1 1 100%; padding-left: 46px; min-height: 44px; display: flex; align-items: center; }
+}
 </style>
