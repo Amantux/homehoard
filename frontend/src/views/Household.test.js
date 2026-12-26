@@ -236,6 +236,24 @@ describe('the Household page', () => {
     expect(api.del).toHaveBeenCalledWith('/groups/invitations/used')
   })
 
+  it('Delete also removes the code of that invitation from the page', async () => {
+    const made = { id: 'new', uses: 1, expiresAt: '2999-01-01T00:00:00+00:00', createdAt: '2026-12-01T00:00:00+00:00' }
+    const other = { ...made, id: 'other', uses: 0 }
+    invitations = [other]
+    api.post.mockResolvedValue({ ...made, token: 'SECRETCODE' })
+    await mountPage()
+    invitations = [other, { ...made, uses: 0 }] // somebody used it before the list came
+    await btn(wrapper, 'Create invitation').trigger('click')
+    await flushPromises()
+    const rowDelete = (n) => wrapper.findAll('.hh-invites tbody tr button')[n]
+    await rowDelete(0).trigger('click') // another one: the code stays
+    await flushPromises()
+    expect(wrapper.text()).toContain('SECRETCODE')
+    await rowDelete(1).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('SECRETCODE')
+  })
+
   it('teaches what an invitation is when there are none', async () => {
     await mountPage()
     expect(wrapper.text()).toContain('No invitations')

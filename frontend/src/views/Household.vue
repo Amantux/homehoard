@@ -191,6 +191,7 @@ async function deleteInvite(inv) {
   revokingId.value = inv.id
   try {
     await api.del(`/groups/invitations/${inv.id}`)
+    if (created.value?.id === inv.id) created.value = null
     ui.toast('Invitation deleted')
     await refresh()
   } catch (e) {
