@@ -208,7 +208,7 @@ async function undoBought(r) {
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!rows.length" icon="🛒" title="Nothing is running low"
-              hint="Set a minimum quantity on the page of an item. When the quantity is at or below the minimum, the item shows here with the amount to buy." />
+              hint="Edit an item and enter a number for “Restock at”. When the quantity is at or below that number, the item shows here with the amount to buy." />
 
   <div v-else class="card card-flush restock-table">
     <table>
