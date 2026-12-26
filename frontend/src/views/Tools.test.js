@@ -29,7 +29,7 @@ describe('Tools', () => {
 })
 
 describe('a saved model that is being shut down', () => {
-  const notice = { text: 'OpenAI shuts gpt-4o-mini down on 14 January 2027.', use: 'gpt-6-luna' }
+  const notice = { text: "OpenAI's shutdown date for gpt-4o-mini is 14 January 2027.", use: 'gpt-6-luna' }
   const area = { provider: '', model: 'gpt-4o-mini', baseUrl: '', apiKeySet: false }
 
   async function openSaved(modelNotice) {
@@ -66,6 +66,23 @@ describe('a saved model that is being shut down', () => {
     await lines[1].find('button').trigger('click')
     expect(task.element.value).toBe('gpt-6-luna')
     expect(api.put).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('goes away while the box or the address differs from what is saved', async () => {
+    const w = await openSaved(notice)
+    const lines = () => w.findAll('.model-notice').length
+    const [chat, url, task] = ['input[list="ai-model-list"]',
+      'input[placeholder="http://localhost:1234/v1"]', 'input[aria-label$=" model"]'].map((s) => w.find(s))
+    await chat.setValue('gpt-5.5')
+    expect(lines()).toBe(1)
+    await chat.setValue('gpt-4o-mini')
+    await url.setValue('http://10.0.0.5:4000/v1')
+    expect(lines()).toBe(1)
+    await url.setValue('')
+    expect(lines()).toBe(2)
+    await task.setValue('')
+    expect(lines()).toBe(1)
     w.unmount()
   })
 

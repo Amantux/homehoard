@@ -1,9 +1,15 @@
+<script>
+// The warning is about the saved settings, so it shows only while the form still has them.
+export const sameServer = (form, saved) => !!saved && ['provider', 'baseUrl'].every(
+  (k) => (form[k] || '') === (saved[k] || ''))
+</script>
+
 <script setup>
 // Under a model box: the saved model is being shut down. The button only fills the box
-// (v-model); saving stays with the person.
+// (v-model); saving stays with the person. Another model in the box: nothing to say.
 import { nextTick, ref } from 'vue'
 
-defineProps({ notice: Object })        // { text, use } from the server, or null
+defineProps({ notice: Object, saved: String })   // { text, use } from the server, or null
 const model = defineModel()
 const line = ref(null)
 
@@ -15,7 +21,7 @@ async function fill(use) {
 </script>
 
 <template>
-  <p v-if="notice" ref="line" tabindex="-1" class="model-notice">
+  <p v-if="notice && [saved || '', notice.use].includes(model || '')" ref="line" tabindex="-1" class="model-notice">
     <template v-if="model === notice.use">Now select Save to use {{ notice.use }}.</template>
     <template v-else>{{ notice.text }}
       <button type="button" class="secondary sm" @click="fill(notice.use)">Use {{ notice.use }}</button></template>

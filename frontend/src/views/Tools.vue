@@ -4,7 +4,7 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useJobRunner } from '../composables/useJobRunner'
 import ErrorState from '../components/ErrorState.vue'
-import ModelNotice from '../components/ModelNotice.vue'
+import ModelNotice, { sameServer } from '../components/ModelNotice.vue'
 
 const ui = useUI()
 
@@ -83,9 +83,14 @@ const JOB_AREAS = [
   { k: 'enrich', l: 'AI descriptions' },
   { k: 'organize', l: 'AI organize (labels and groupings)' },
 ]
+const jobSaved = ref({})         // the last answer, to tell what was edited
+function setJobAi(v) {
+  jobAi.value = v
+  jobSaved.value = structuredClone(v)
+}
 async function loadJobAi() {
   jobAiLoadError.value = ''
-  try { jobAi.value = await api.get('/settings/ai/jobs') } catch (e) {
+  try { setJobAi(await api.get('/settings/ai/jobs')) } catch (e) {
     // 403 = admin-only: keep the defaults (the card is hidden anyway).
     if (e.status !== 403) jobAiLoadError.value = 'Cannot load the AI settings for background tasks. ' + (e.message || 'Check your connection, then try again.')
   }
@@ -102,7 +107,7 @@ async function saveJobAi() {
       if (v.apiKey) body[a].apiKey = v.apiKey
       if (v.clearApiKey) body[a].clearApiKey = true
     }
-    jobAi.value = await api.put('/settings/ai/jobs', body)
+    setJobAi(await api.put('/settings/ai/jobs', body))
     ui.toast('AI settings for background tasks saved')
   } catch (e) { ui.error(e.message || 'Cannot save the settings.') } finally { jobAiSaving.value = false }
 }
@@ -395,8 +400,8 @@ const actions = [
         :disabled="aiLoadingModels" @click="loadAiModels">
         {{ aiLoadingModels ? 'Listing…' : 'List models' }}</button>
     </label>
-    <ModelNotice v-if="aiForm.provider === ai.provider" v-model="aiForm.model" :notice="ai.modelNotice"
-      class="field-narrow" />
+    <ModelNotice v-if="sameServer(aiForm, ai)" v-model="aiForm.model" :notice="ai.modelNotice"
+      :saved="ai.model" class="field-narrow" />
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">API key</span>
       <input v-model="aiForm.apiKey" type="password"
@@ -470,8 +475,7 @@ const actions = [
     <div v-for="area in JOB_AREAS" :key="area.k" style="max-width:520px;margin-bottom:14px">
       <div class="muted" style="font-size:0.85rem;font-weight:600;margin-bottom:4px">{{ area.l }}</div>
       <div class="row" style="gap:8px">
-        <select :aria-label="area.l + ' provider'" v-model="jobAi[area.k].provider" class="fill"
-                @change="jobAi[area.k].modelNotice = null">
+        <select :aria-label="area.l + ' provider'" v-model="jobAi[area.k].provider" class="fill">
           <option value="">Same as chat</option>
           <option v-for="p in ai.validProviders" :key="p" :value="p">{{ PROVIDER_LABELS[p] || p }}</option>
         </select>
@@ -485,7 +489,8 @@ const actions = [
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
-      <ModelNotice v-model="jobAi[area.k].model" :notice="jobAi[area.k].modelNotice" />
+      <ModelNotice v-if="sameServer(jobAi[area.k], jobSaved[area.k])" v-model="jobAi[area.k].model"
+        :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
