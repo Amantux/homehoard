@@ -584,7 +584,7 @@ For the add-on options, see [`homehoard/DOCS.md`](homehoard/DOCS.md#options).
 
 The JSON REST API is under `/api/v1` and follows the homebox routes, for example `/items`,
 `/items/{id}` (GET/PUT/PATCH/DELETE), `/items/import`, `/items/import/preview`,
-`/items/import/sample`, `/items/export`, `/locations`,
+`/items/import/undo`, `/items/import/sample`, `/items/export`, `/locations`,
 `/locations/tree`, `/labels`, `/groups/statistics`, `/users/login`, `/users/self`,
 `/notifiers`, `/actions/*`, `/qrcode`, `/status`.
 

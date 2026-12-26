@@ -20,6 +20,7 @@ from .lookup import item_where, item_word_match, location_path_str
 from .trash import trashed
 from ..services import money, resolve, trash
 from ..services import vault
+from ..timeutil import as_utc
 
 bp = Blueprint("items", __name__)
 
@@ -352,6 +353,15 @@ def list_items():
         clause = missing_clause(missing)
         if clause is not None:
             q = q.filter(clause)
+
+    # ?createdFrom=&createdTo= (both included): what one import added.
+    for name, keeps in (("createdFrom", Item.created_at.__ge__), ("createdTo", Item.created_at.__le__)):
+        if args.get(name):
+            try:
+                when = as_utc(datetime.fromisoformat(args[name].replace("Z", "+00:00")))
+            except ValueError:
+                abort_fields({name: "must be an ISO-8601 date-time"})
+            q = q.filter(keeps(when.replace(tzinfo=None)))
 
     # ?expiring=true: the dashboard's "expired or expiring" row lands here —
     # the same clause the digest and HA summary use, soonest first.

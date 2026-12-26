@@ -2,12 +2,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { RouterLinkStub } from '@vue/test-utils'
 
 vi.mock('../api', () => ({
   api: { get: vi.fn(), upload: vi.fn(), post: vi.fn() }, apiUrl: (p) => '/api/v1' + p, getToken: () => 'tok',
 }))
 const { api } = await import('../api')
 const { useUI } = await import('../stores/ui')
+const ingress = vi.hoisted(() => ({ on: false }))
+vi.mock('../utils/bugReport', () => ({ isIngress: () => ingress.on }))
 const Database = (await import('./Database.vue')).default
 
 const PREVIEW = {
@@ -17,13 +20,16 @@ const PREVIEW = {
   warningCount: 0, warnings: [],
 }
 
+const open = () => mount(Database, { attachTo: document.body, global: { stubs: { RouterLink: RouterLinkStub } } })
+const press = (w, text) => w.findAll('button').find((b) => b.text() === text).trigger('click')
+
 describe('Database CSV import', () => {
   let w
   beforeEach(async () => {
     vi.resetAllMocks()
     setActivePinia(createPinia())
     api.get.mockImplementation(async (p) => (p === '/status' ? { dbBackend: 'sqlite' } : { backend: 'sqlite' }))
-    w = mount(Database, { attachTo: document.body })
+    w = open()
     await flushPromises()
   })
   afterEach(() => { w.unmount(); vi.unstubAllGlobals() })
@@ -48,13 +54,39 @@ describe('Database CSV import', () => {
     expect(text).toContain('24 more')
     expect(document.activeElement).toBe(w.find('.csv-panel').element)
 
-    const toast = vi.spyOn(useUI(), 'toast')
-    api.upload.mockResolvedValueOnce({ ...PREVIEW, imported: 2 })
-    await w.findAll('button').find((b) => b.text() === 'Import 2 items').trigger('click')
+    const ids = Array.from({ length: 120 }, (_, n) => 'i' + n)
+    api.upload.mockResolvedValueOnce({ ...PREVIEW, imported: 120, itemIds: ids, createdFrom: 'A', createdTo: 'B' })
+    await press(w, 'Import 2 items')
     await flushPromises()
     expect(api.upload).toHaveBeenLastCalledWith('/items/import', expect.any(FormData))
-    expect(toast).toHaveBeenCalledWith('Imported 2 items. Skipped 25 rows')
+    // The result stays: a link to exactly these items, and one step back.
+    expect(w.find('.csv-panel').text()).toContain('Imported 120 items. Skipped 25 rows.')
+    expect(document.activeElement).toBe(w.find('.csv-panel').element)
+    expect(w.findComponent(RouterLinkStub).props('to')).toEqual({ path: '/items', query: { createdFrom: 'A', createdTo: 'B' } })
+
+    api.post.mockResolvedValueOnce({ moved: 100 }).mockRejectedValueOnce(new Error('No connection.'))
+    await press(w, 'Undo import')
+    await flushPromises()
+    expect(useUI().toasts.at(-1).message).toContain('Moved 100 of 120 items')
+    api.post.mockResolvedValueOnce({ moved: 19 }) // again: only what is left
+    await press(w, 'Undo import')
+    await flushPromises()
+    expect(api.post.mock.calls.map(([p, body]) => [p, body.itemIds.length])).toEqual([
+      ['/items/import/undo', 100], ['/items/import/undo', 20], ['/items/import/undo', 20]])
+    expect(w.find('.csv-panel').text()).toContain('Moved 119 items to the Trash.')
+    expect(w.find('.csv-panel').text()).toContain('did not move them')
+    expect(w.findComponent(RouterLinkStub).props('to')).toBe('/trash')
+    await press(w, 'Close')
     expect(w.find('.csv-panel').exists()).toBe(false)
+  })
+
+  it('names only the columns that it reads under another name', async () => {
+    api.upload.mockResolvedValueOnce({ ...PREVIEW, unknownColumns: [], skippedCount: 0, columns: [
+      { header: 'name', meaning: 'Name' }, { header: 'Serial_Number', meaning: 'Serial number' }, { header: 'Qty', meaning: 'Quantity' }] })
+    await choose()
+    expect(w.findAll('.csv-map li')).toHaveLength(1)
+    expect(w.find('.csv-map').text()).toContain('Qty')
+    expect(w.find('.csv-panel').text()).toContain('your other 2 columns with the same name')
   })
 
   it('keeps the reason on the page when the file cannot be used', async () => {
@@ -74,5 +106,40 @@ describe('Database CSV import', () => {
   it('links to the restore document', () => {
     const links = w.findAll('a').map((a) => a.attributes('href'))
     expect(links).toContain('https://github.com/Amantux/homehoard/blob/main/docs/disaster-recovery.md')
+  })
+
+  it('explains a restore in steps for both installs, the one in use first', async () => {
+    const heads = () => w.findAll('details.more h3').map((h) => h.text())
+    expect(heads()).toEqual(['Standalone install', 'Home Assistant add-on'])
+    expect(w.findAll('details.more ol')).toHaveLength(2)
+    expect(w.find('details.more').text()).toContain('/data')
+    w.unmount()
+    ingress.on = true
+    w = open()
+    ingress.on = false
+    await flushPromises()
+    expect(heads()[0]).toBe('Home Assistant add-on')
+  })
+
+  it('shows the owner-only buttons only to the person who can use them', async () => {
+    const all = () => w.findAll('button').map((b) => b.text())
+    expect(all()).toEqual(expect.arrayContaining(['⬇️ Download full backup', 'Copy data']))
+    w.unmount()
+    const answer = (status) => api.get.mockImplementation(async (p) => {
+      if (p === '/status') return { dbBackend: 'sqlite' }
+      throw Object.assign(new Error('Try again.'), { status })
+    })
+    answer(403)
+    w = open()
+    await flushPromises()
+    expect(all().join()).not.toMatch(/full backup|Copy data/)
+    expect(w.text()).toContain('Only the owner of the first household')
+    expect(w.find('details').exists()).toBe(false)
+    w.unmount()
+    answer(500) // not known is not "no"
+    w = open()
+    await flushPromises()
+    expect(w.text()).not.toContain('Only the owner of the first household')
+    expect(w.find('.err-state, [role="alert"]').text()).toContain('Try again.')
   })
 })

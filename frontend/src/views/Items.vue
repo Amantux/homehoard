@@ -41,6 +41,9 @@ const missing = ref('')
 // ?expiring=true (the dashboard's "expired or expiring" row): only items that
 // have expired or expire within 30 days, soonest first.
 const expiring = ref(false)
+// ?createdFrom=&createdTo= (the link after a CSV import): only what was added then.
+const createdFrom = ref('')
+const createdTo = ref('')
 const locationFilter = ref('')
 const labelFilter = ref('')
 // The dropdown always says how the list is sorted, and that is always what is
@@ -57,6 +60,8 @@ function readQuery(query) {
   q.value = text(query.q)
   missing.value = text(query.missing)
   expiring.value = query.expiring === 'true'
+  createdFrom.value = text(query.createdFrom)
+  createdTo.value = text(query.createdTo)
   locationFilter.value = text(query.location)
   labelFilter.value = text(query.label)
   includeArchived.value = query.archived === 'true'
@@ -70,6 +75,8 @@ function toQuery() {
   if (q.value) out.q = q.value
   if (missing.value) out.missing = missing.value
   if (expiring.value) out.expiring = 'true'
+  if (createdFrom.value) out.createdFrom = createdFrom.value
+  if (createdTo.value) out.createdTo = createdTo.value
   if (locationFilter.value) out.location = locationFilter.value
   if (labelFilter.value) out.label = labelFilter.value
   if (includeArchived.value) out.archived = 'true'
@@ -90,11 +97,16 @@ const pageSize = 24
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const hasFilters = computed(
   () => !!(q.value || locationFilter.value || labelFilter.value || includeArchived.value || missing.value
-    || expiring.value),
+    || expiring.value || createdFrom.value || createdTo.value),
 )
 // The active completeness gap (?missing= from a Report link), if any — shown
 // next to the list so the filter is never implicit.
 const missingLabel = computed(() => COMPLETENESS_LABELS[missing.value] || missing.value)
+
+const addedText = computed(() => {
+  const d = new Date(createdFrom.value || createdTo.value)
+  return isNaN(d) ? 'Added at one time' : 'Added ' + d.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+})
 
 // "expired" / "expires in Nd" badge for a list row; null when there is no
 // expiry or it is more than 30 days out.
@@ -142,6 +154,8 @@ function resetFilters() {
   q.value = ''
   missing.value = ''
   expiring.value = false
+  createdFrom.value = ''
+  createdTo.value = ''
   locationFilter.value = ''
   labelFilter.value = ''
   includeArchived.value = false
@@ -155,6 +169,8 @@ async function fetchItems() {
   }
   if (missing.value) params.set('missing', missing.value)
   if (expiring.value) params.set('expiring', 'true')
+  if (createdFrom.value) params.set('createdFrom', createdFrom.value)
+  if (createdTo.value) params.set('createdTo', createdTo.value)
   if (locationFilter.value) params.set('locations', locationFilter.value)
   if (labelFilter.value) params.set('labels', labelFilter.value)
   if (includeArchived.value) params.set('includeArchived', 'true')
@@ -381,7 +397,7 @@ function stopTimer() {
   timer = null
 }
 const filterKey = () => JSON.stringify([q.value, missing.value, expiring.value, locationFilter.value,
-  labelFilter.value, orderBy.value, includeArchived.value])
+  labelFilter.value, orderBy.value, includeArchived.value, createdFrom.value, createdTo.value])
 let appliedKey = filterKey()
 watch(filterKey, (key) => {
   if (key === appliedKey) return // readQuery() set these, and loads them itself
@@ -472,6 +488,7 @@ watch(expiring, (on) => {
     </label>
     <span v-if="expiring" class="chip" title="The list shows only items that expired or that expire within 30 days">Expired or expiring</span>
     <span v-if="missing" class="chip" :title="`The list shows only items without this information`">{{ missingLabel }}</span>
+    <span v-if="createdFrom || createdTo" class="chip" title="The list shows only the items of one import">{{ addedText }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
   </div>
 

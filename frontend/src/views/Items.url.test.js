@@ -63,6 +63,17 @@ describe('Items', () => {
       expect(wrapper.find('select[aria-label="Filter by label"]').element.value).toBe('kids')
     })
 
+    it('lists the items of one import, and says so until the filter is cleared', async () => {
+      await open('/items?createdFrom=2026-12-26T06:00:00.000001%2B00:00&createdTo=2026-12-26T06:00:00.000003%2B00:00')
+      expect(Object.fromEntries(lastList())).toMatchObject({
+        createdFrom: '2026-12-26T06:00:00.000001+00:00', createdTo: '2026-12-26T06:00:00.000003+00:00' })
+      expect(wrapper.find('.chip').text()).toContain('Added ')
+      await button('Clear filters').trigger('click')
+      await settle()
+      expect(lastList().has('createdFrom')).toBe(false)
+      expect(router.currentRoute.value.query).toEqual({})
+    })
+
     it('writes the state with replace, so Back leaves the list', async () => {
       await open('/items')
       const push = vi.spyOn(router, 'push')
