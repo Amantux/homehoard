@@ -384,6 +384,19 @@ def _resolve(name_or_id: str, kind: str = "item"):
     return None, data.get("candidates") or []
 
 
+def _alike(rows: list[dict]) -> list[bool]:
+    """For each row: does another one have the same name and place? Capital letters do not
+    count, because a person cannot hear them."""
+    keys = [(r.get("type"), str(r.get("name")).casefold(), r.get("where")) for r in rows]
+    return [keys.count(key) > 1 for key in keys]
+
+
+def _marks(row: dict) -> list[str]:
+    """What else a person can check on an item: the number on its label, and its age."""
+    return [f"{label} {value}" for label, value in (
+        ("asset ID", row.get("assetId")), ("added", _day(row.get("createdAt")))) if value]
+
+
 def _describe_candidate(c: dict, alike: bool = False) -> str:
     """One candidate as a line a user can actually choose between. ``alike``: another
     one has the same name and place, so say what else a person can check."""
@@ -391,9 +404,9 @@ def _describe_candidate(c: dict, alike: bool = False) -> str:
     if c.get("where"):
         bits.append(f"in {c['where']}")
     if alike:
-        bits += [f"{label} {value}" for label, value in (
-            ("quantity", c.get("quantity")), ("asset ID", c.get("assetId")),
-            ("added", _day(c.get("createdAt")))) if value is not None]
+        if c.get("quantity") is not None:
+            bits.append(f"quantity {c['quantity']}")
+        bits += _marks(c)
     labels = [lbl for lbl in (c.get("labels") or []) if lbl]
     if labels:
         bits.append(f"labels: {', '.join(labels[:4])}")
@@ -406,9 +419,7 @@ def _describe_candidate(c: dict, alike: bool = False) -> str:
 
 def _clarify(name_or_id: str, candidates: list[dict], kind: str = "item") -> str:
     """Ask which was meant. Returned INSTEAD of acting, so nothing is changed."""
-    seen = [(c.get("name"), c.get("where")) for c in candidates]
-    listed = "; ".join(_describe_candidate(c, seen.count(key) > 1)
-                       for c, key in zip(candidates, seen))
+    listed = "; ".join(map(_describe_candidate, candidates, _alike(candidates)))
     return (f"'{name_or_id}' matches several {kind}s: {listed}. "
             f"Nothing was changed. Show these to the user, ask which one they "
             f"mean, then call again with the id of that {kind}.")
@@ -500,12 +511,16 @@ def where_is(query: Query) -> str:
         return (f"I could not find '{query}' in the inventory.{_near(query)} Try a "
                 f"shorter or different word.")
     lines = []
-    for r in results[:5]:
+    for r, alike in zip(results[:5], _alike(results)):
         if r["type"] == "item":
             place = r["where"] or "unassigned"
             if loan := _loan_text(r):
                 place = f"lent out {loan}. Its usual place: {place}"
-            lines.append(f"{r['name']} — {place}{' (none left)' if r.get('quantity') == 0 else ''}")
+            quantity = r.get("quantity")
+            facts = (["none left"] if quantity == 0 else
+                     [f"quantity {quantity}"] if alike or quantity != 1 else [])
+            facts += _marks(r) if alike else []
+            lines.append(f"{r['name']} — {place}" + (f" ({', '.join(facts)})" if facts else ""))
         elif r["type"] == "bin":
             loc = f" in {r['where']}" if r.get("where") else ""
             lines.append(f"{r['name']} (bin{loc}, {_contents_text(r)})")

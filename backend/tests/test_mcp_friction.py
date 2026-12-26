@@ -477,6 +477,22 @@ def test_candidates_that_look_the_same_differ_by_something(rest):
     assert "asset ID" not in mcp_server.check_out_item("lamp")
 
 
+def test_where_is_tells_two_of_the_same_apart(rest):
+    garage = _make(rest, "/locations", name="Garage")
+    made = [_item(rest, name, quantity=n, locationId=garage["id"])
+            for name, n in (("AA Batteries", 4), ("AA batteries", 12))]
+    lines = mcp_server.where_is("aa batteries").splitlines()
+    today = made[0]["createdAt"][:10]
+    assert sorted(lines) == sorted(
+        f"{i['name']} — Garage (quantity {i['quantity']}, asset ID {i['assetId']}, added {today})"
+        for i in made)
+    # One with no twin stays short: a quantity only if it is not 1.
+    _item(rest, "Tent", locationId=garage["id"])
+    _item(rest, "Chair", quantity=6, locationId=garage["id"])
+    assert mcp_server.where_is("tent") == "Tent — Garage"
+    assert mcp_server.where_is("chair") == "Chair — Garage (quantity 6)"
+
+
 def test_an_empty_question_asks_what_to_find(rest):
     _item(rest, "Drill")
     for q in ("", "  ", "?"):
