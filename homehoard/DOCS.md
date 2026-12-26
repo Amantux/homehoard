@@ -375,6 +375,22 @@ again with their usual password. API keys, hidden items and the vault passphrase
 hidden items, unlock the vault first, because the copy includes them. For a standalone Docker install, `scripts/backup.py` in the
 repository makes a similar copy (`python scripts/backup.py --data-dir /data --out <dir>`).
 
+## If an owner forgets the password
+
+You need this only if you set `disable_auth: false` and sign in with an email and a password. A member
+asks an owner, who selects **Reset password** on the **Household** page. An owner uses a command:
+
+1. Install the **Advanced SSH & Web Terminal** add-on. Turn off its **Protection mode**, because the
+   command needs access to Docker.
+2. Open its terminal and run this command. Replace the email.
+
+   ```bash
+   docker exec -w /app/backend "$(docker ps -qf 'name=_homehoard$')" python3 -m app.reset_password you@example.com
+   ```
+
+3. Sign in with the temporary password that the command shows. Then choose a new password.
+4. Turn on **Protection mode** again.
+
 ## Security notes
 
 - **Registration.** The add-on has `allow_registration: false`. On a standalone Docker install, registration closes after the first

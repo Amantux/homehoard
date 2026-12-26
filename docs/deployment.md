@@ -66,7 +66,10 @@ docker compose exec homehoard python3 -c "import sqlite3; c = sqlite3.connect('/
 HomeHoard sends no email, so a person must reset the password.
 
 - **A member:** an owner opens **Household** and selects **Reset password** next to the name.
-- **An owner:** run this command on the server. Replace the email.
+- **An owner:** run `python3 -m app.reset_password EMAIL` in the HomeHoard container, in the folder
+  `/app/backend`. This is the command for Docker Compose, if the service has the name `homehoard`.
+  Replace the email. For the Home Assistant add-on, see
+  [the add-on documentation](../homehoard/DOCS.md#if-an-owner-forgets-the-password).
 
 ```bash
 docker compose exec -w /app/backend homehoard python3 -m app.reset_password you@example.com

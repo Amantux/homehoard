@@ -94,11 +94,14 @@ async function submit() {
         <div v-if="showForgot" id="forgot-help" class="forgot-help txt-sm">
           <p><strong>If you are a member:</strong> ask an owner of your household. The owner opens
             <em>Household</em> and selects <em>Reset password</em> next to your name. You get a temporary password.</p>
-          <p><strong>If you are an owner:</strong> the person who runs the server can reset your password with
-            this command. Replace EMAIL with your email.</p>
-          <code>docker compose exec -w /app/backend homehoard python3 -m app.reset_password EMAIL</code>
+          <p><strong>If you are an owner:</strong> the person who runs the server can reset your password. They
+            run this command in the HomeHoard container, in the folder <code>/app/backend</code>. Replace EMAIL
+            with your email.</p>
+          <code class="command">python3 -m app.reset_password EMAIL</code>
+          <p>With Docker Compose, the full command is usually:</p>
+          <code class="command">docker compose exec -w /app/backend homehoard python3 -m app.reset_password EMAIL</code>
           <p><strong>If you use Home Assistant:</strong> open HomeHoard from the Home Assistant sidebar. You do
-            not need a HomeHoard password there.</p>
+            not need a HomeHoard password there. The add-on documentation has the reset command for the add-on.</p>
         </div>
       </template>
       <p class="muted" style="text-align:center;margin-top:16px">
@@ -114,5 +117,6 @@ async function submit() {
 .forgot-help { padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .forgot-help p { margin: 0 0 8px; }
 .forgot-help p:last-child { margin-bottom: 0; }
-.forgot-help code { display: block; margin-bottom: 12px; overflow-wrap: anywhere; user-select: all; }
+.forgot-help code { overflow-wrap: anywhere; }
+.forgot-help .command { display: block; margin-bottom: 12px; user-select: all; }
 </style>
