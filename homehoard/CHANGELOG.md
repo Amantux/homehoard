@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.70
 
 **Changed**
 
