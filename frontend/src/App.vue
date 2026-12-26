@@ -25,6 +25,7 @@ const bare = computed(() => route.meta.public || route.path.startsWith('/t/'))
 const showCreate = ref(false)
 const showScanner = ref(false)
 const showSearch = ref(false)
+const searchText = ref('') // typed in the header before the sheet has the keyboard
 const showUserMenu = ref(false)
 const showReport = ref(false)
 const showChangePassword = ref(false)
@@ -83,18 +84,25 @@ onMounted(() => {
     if (e.key === '/' && !/input|textarea|select/i.test(e.target.tagName)
         && !document.querySelector('[aria-modal="true"]')) {
       e.preventDefault()
-      showSearch.value = true
+      openSearch()
     }
   })
 })
 
 // The header field only opens the search sheet. It must not open on focus: the
 // sheet gives focus back here when it closes, and would open again at once.
+function openSearch() {
+  searchText.value = ''
+  showSearch.value = true
+}
 function onSearchKey(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key.length !== 1) return
   e.preventDefault()
-  showSearch.value = true
+  if (!showSearch.value) openSearch()
+  // The first letters land here, also while the sheet still loads. A first "/"
+  // is the shortcut, not text.
+  if (e.key.length === 1 && (e.key !== '/' || searchText.value)) searchText.value += e.key
 }
 
 const nav = [
@@ -147,7 +155,7 @@ const nav = [
             aria-label="Open menu"
             @click="menuOpen = true"
           >☰</button>
-          <div class="search" @click="showSearch = true">
+          <div class="search" @click="openSearch">
             <span class="search-ico">🔍</span>
             <input aria-label="Find an item, bin or location" placeholder="Find an item…  ( / )" readonly
                    aria-haspopup="dialog" style="cursor:pointer" @keydown="onSearchKey" />
@@ -188,7 +196,7 @@ const nav = [
     <QuickCreate v-if="showCreate || ui.createKind" :initial-kind="ui.createKind || 'item'"
                  @close="showCreate = false; ui.closeCreate()" />
     <ScannerModal v-if="showScanner" @close="showScanner = false" />
-    <SearchModal v-if="showSearch" @close="showSearch = false" />
+    <SearchModal v-if="showSearch" :initial="searchText" @close="showSearch = false" />
     <ReportBug v-if="showReport || ui.bugReport" :initial="ui.bugReport"
                @close="showReport = false; ui.closeBugReport()" />
     <!-- The menu item that opened it is gone by now, so hand focus back to the toggle. -->

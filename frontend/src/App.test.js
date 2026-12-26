@@ -51,4 +51,20 @@ describe('App search sheet', () => {
     await header().trigger('keydown', { key: 'Enter' })
     await opened()
   })
+
+  it('text typed in the header field goes into the sheet, from the first letter', async () => {
+    header().element.focus()
+    for (const key of 'ham') await header().trigger('keydown', { key })
+    await opened()
+    await pause()
+    const input = sheet().querySelector('input')
+    expect(input.value).toBe('ham')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('"/" in the header field opens an empty sheet', async () => {
+    await header().trigger('keydown', { key: '/' })
+    await opened()
+    expect(sheet().querySelector('input').value).toBe('')
+  })
 })

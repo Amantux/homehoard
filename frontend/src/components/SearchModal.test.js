@@ -74,4 +74,12 @@ describe('SearchModal', () => {
     await search('drill')
     expect(wrapper.get('[role="alert"]').text()).toBe('Cannot reach HomeHoard.')
   })
+
+  it('searches at once for the text that it opens with', async () => {
+    wrapper.unmount()
+    wrapper = mount(SearchModal, { props: { initial: 'drill' }, global: { plugins: [router] }, attachTo: document.body })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(api.get).toHaveBeenCalledWith('/search?q=drill')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(2)
+  })
 })

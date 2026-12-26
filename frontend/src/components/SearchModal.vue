@@ -4,10 +4,12 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import BaseModal from './BaseModal.vue'
 
+// Text typed in the page header before this sheet took the keyboard.
+const props = defineProps({ initial: { type: String, default: '' } })
 const emit = defineEmits(['close'])
 const router = useRouter()
 
-const q = ref('')
+const q = ref(props.initial)
 const results = ref([])
 const searched = ref('') // the query that `results` (or `error`) answers
 const loading = ref(false)
@@ -76,6 +78,7 @@ function subtitle(r) {
 }
 
 onMounted(async () => {
+  if (term.value) run()
   await nextTick()
   input.value?.focus()
 })
