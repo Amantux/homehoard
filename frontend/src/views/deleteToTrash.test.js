@@ -72,11 +72,11 @@ describe.each(Object.keys(views))('delete on the %s page', (kind) => {
   })
 })
 
-it('a bulk delete of items has one Undo for all of them', async () => {
+it('a bulk delete of items has one Undo for all of them, the last one first', async () => {
   await mountAt('/items', '/items', Items)
   for (const name of ['Drill', 'Saw']) await wrapper.find(`input[aria-label="Select ${name}"]`).setValue(true)
   expect(await confirmDelete()).toContain('to the Trash for 30 days')
   expect(ui.toasts[0].message).toBe('Deleted 2 items')
   await ui.toasts[0].action.run()
-  expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/trash/t-a/restore', '/trash/t-b/restore'])
+  expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/trash/t-b/restore', '/trash/t-a/restore'])
 })

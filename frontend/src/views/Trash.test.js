@@ -117,16 +117,27 @@ describe('undo of a delete', () => {
     await mountPage(Host)
     api.post.mockImplementation(async () => ({ kind: 'item', id: 'x', name: 'X', notices: ['Its old bin no longer exists.'] }))
     await trash.undo(['a', 'b']).run()
-    expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/trash/a/restore', '/trash/b/restore'])
+    expect(api.post.mock.calls.map((c) => c[0])).toEqual(['/trash/b/restore', '/trash/a/restore'])
     expect(ui.toasts[0].message).toBe('Restored 2 items. Its old bin no longer exists.')
   })
 
-  it('says how many came back when one fails', async () => {
+  const fail = (status, message = 'x') => Object.assign(new Error(message), { status })
+
+  it('restores the rest when one fails, and says both', async () => {
     await mountPage(Host)
-    api.post.mockResolvedValueOnce({ kind: 'item', id: 'x', name: 'X', notices: [] })
-      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
-    await trash.undo(['a', 'b']).run()
-    expect(ui.toasts[0]).toMatchObject({ type: 'error' })
-    expect(ui.toasts[0].message).toContain('Restored 1 of 2')
+    api.post.mockRejectedValueOnce(fail(404)).mockResolvedValue({ kind: 'item', id: 'x', name: 'X', notices: ['It has a new asset ID: 7.'] })
+    await trash.undo(['a', 'b', 'c']).run()
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expect(ui.toasts).toHaveLength(1)
+    expect(ui.toasts[0]).toMatchObject({ type: 'error',
+      message: 'Restored 2 of 3. Cannot restore the rest: It is not in the Trash now. It has a new asset ID: 7.' })
+  })
+
+  it.each([0, 401])('stops when each one would fail (%s)', async (status) => {
+    await mountPage(Host)
+    api.post.mockRejectedValue(fail(status, 'Sign in again.'))
+    await trash.undo(['a', 'b', 'c']).run()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(ui.toasts[0].message).toBe('Restored 0 of 3. Cannot restore the rest: Sign in again.')
   })
 })

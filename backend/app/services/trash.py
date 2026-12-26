@@ -304,6 +304,10 @@ def restore(entry) -> dict | None:
     if not _claim(entry.id):
         return None
     db.session.expunge(entry)
+    # The restore is a change of its own: without a new time the change cursor stands still
+    # and other open pages do not show the row.
+    root = payload["item"] if kind == "item" else payload[kind + "s"][0]
+    root["updated_at"] = utcnow().isoformat()
     try:
         notices = (_restore_item if kind == "item" else _restore_place)(kind, gid, payload)
         db.session.flush()

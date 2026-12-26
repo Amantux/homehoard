@@ -479,6 +479,28 @@ def test_a_place_whose_outer_place_is_gone_comes_back_at_the_top(api):
     assert "Select a new location" in api.restore(box_id)["notices"][0]
 
 
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_undo_in_reverse_order_puts_an_item_back_in_its_parent(api, parent_first):
+    """What the Undo of a bulk delete does (useTrash.js)."""
+    box = api.post("/items", name="Toolbox")["id"]
+    spanner = api.post("/items", name="Spanner", parentId=box)["id"]
+    order = [box, spanner] if parent_first else [spanner, box]
+    gone = [api.delete(f"/items/{i}") for i in order]
+    assert [n for t in reversed(gone) for n in api.restore(t)["notices"]] == []
+    assert api.get(f"/items/{spanner}")["parent"]["id"] == box
+
+
+@pytest.mark.parametrize("kind", ["items", "bins", "locations"])
+def test_a_restore_moves_the_change_cursor(api, kind):
+    """Also while something deleted later is still in the Trash."""
+    first, second = (api.post(f"/{kind}", name=n)["id"] for n in "AB")
+    entry = api.delete(f"/{kind}/{first}")
+    api.delete(f"/{kind}/{second}")
+    before = api.get("/changes")["cursor"]
+    api.restore(entry)
+    assert api.get("/changes")["cursor"] > before
+
+
 def test_a_restore_never_closes_a_circle_of_items(api):
     """Out of the Trash, A would be in B, which is now in C, which was in A."""
     b = api.post("/items", name="B")["id"]
