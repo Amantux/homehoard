@@ -35,7 +35,23 @@ vi.mock('../api', () => ({
   api: { get: vi.fn(async () => []), post: vi.fn(async () => ({})) },
 }))
 
+const { api } = await import('../api')
 const ScannerModal = (await import('./ScannerModal.vue')).default
+
+it('two new bins whose codes end the same do not get one name', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)*', component: { render: () => null } }] })
+  const wrapper = mount(ScannerModal, { props: { initialMode: 'newbin' }, global: { plugins: [createPinia(), router] } })
+  await flushPromises()
+  api.post.mockImplementation(async (_url, body) => ({ id: body.code, name: body.name, locationId: null }))
+  for (const code of ['AAA12345', 'BBB12345']) {
+    await wrapper.findAll('button').find((b) => b.text() === 'New bin').trigger('click')
+    await wrapper.get('input[aria-label="Code"]').setValue(code)
+    await wrapper.findAll('button').find((b) => b.text() === 'Go').trigger('click')
+    await flushPromises()
+  }
+  expect(api.post.mock.calls.map((c) => c[1].name)).toEqual(['Bin 12345', 'Bin BBB12345'])
+  wrapper.unmount()
+})
 
 describe('ScannerModal camera lifecycle', () => {
   afterEach(() => { delete navigator.mediaDevices })

@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError } from '../api'
+import { useCodeCheck } from '../composables/useCodeCheck'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import { useUI } from '../stores/ui'
 import Combobox from './Combobox.vue'
@@ -9,6 +10,7 @@ import PhotoCapture from './PhotoCapture.vue'
 import { indexById, pathString } from '../locationTree'
 import { itemCount } from '../utils/tellApart'
 import { parseQuickAdd } from '../quickParse'
+import { binTwin, twinText } from '../utils/binTwin'
 import BaseModal from './BaseModal.vue'
 import Field from './Field.vue'
 
@@ -51,6 +53,9 @@ const nameInput = ref(null)
 const suggestions = ref([])
 const parsedPlace = ref('') // free text from NL that didn't match anything yet
 const parsedPlaceBox = ref(null)
+const quickInput = ref(null)
+const codeInput = ref(null)
+const createButton = ref(null)
 const fileInput = ref(null)
 const photo = ref(null)     // captured/selected photo File — items & bins only
 const photoPreview = ref('')
@@ -141,7 +146,7 @@ function createLocation(newName) {
 function createBin(newName) {
   // A new bin lives in the currently-chosen location (if any).
   if (locationBox.value && !locationBox.value.resolve()) return
-  createPlace(async () => {
+  return createPlace(async () => {
     const b = await api.post('/bins', { name: newName, locationId: locationId.value || null })
     await loadPlaces()
     binId.value = b.id
@@ -156,16 +161,24 @@ function applySmart() {
   parsedPlace.value = ''
   if (!parsed.placeText) return
   const term = parsed.placeText.toLowerCase()
-  const bin = bins.value.find((b) => b.name.toLowerCase().includes(term))
+  // A place with this exact name comes before one that only contains it.
+  const named = (p) => p.name.toLowerCase() === term
+  const partBin = (b) => b.name.toLowerCase().includes(term)
+  const partLoc = (l) => pathString(l, byId.value).toLowerCase().includes(term)
+  let loc = locations.value.find(named)
+  const bin = bins.value.find(named) || (!loc && bins.value.find(partBin))
   if (bin) { binId.value = bin.id; return }
-  const loc = locations.value.find(
-    (l) => pathString(l, byId.value).toLowerCase().includes(term),
-  )
+  loc ||= locations.value.find(partLoc)
   if (loc) { binId.value = ''; locationId.value = loc.id; return }
   parsedPlace.value = parsed.placeText // no match → offer to create it
 }
-async function createParsedPlace() {
-  if (await createLocation(parsedPlace.value)) parsedPlace.value = ''
+// Only the person knows if "the kitchen drawer" is a room, a shelf or a box.
+async function createParsedPlace(create) {
+  if (await create(parsedPlace.value)) skipPlace()
+}
+function skipPlace() {
+  parsedPlace.value = ''
+  quickInput.value?.focus() // the pressed button goes away; Enter here saves
 }
 
 // --- Suggested placement (where similar items already live) ----------------
@@ -184,13 +197,18 @@ watch([name, kind], () => {
   }, 300)
 })
 onUnmounted(() => clearTimeout(suggestTimer))
-function applySuggestion(s) {
+function applySuggestion(s, event) {
   if (s.type === 'bin') binId.value = s.id
   else { binId.value = ''; locationId.value = s.id }
+  binBox.value?.focus(event) // the suggestions go away
 }
 const chosenPlaceId = computed(() => binId.value || locationId.value)
 watch(chosenPlaceId, () => (carriedPlace.value = false))
-function clearPlace() { binId.value = ''; locationId.value = '' }
+function clearPlace(event) {
+  binId.value = ''
+  locationId.value = ''
+  binBox.value?.focus(event)
+}
 
 // --- Maintenance task: the one kind that belongs to an item ----------------
 const taskItemId = ref('')
@@ -282,6 +300,24 @@ function resetPerItem() {
   removePhoto()
 }
 
+// A message about a field goes when the field changes.
+Object.entries({ name, quantity, minQuantity, targetQuantity, item: taskItemId })
+  .forEach(([key, field]) => watch(field, () => { delete fieldErrors.value[key] }))
+
+// Warnings that do not stop a save, but must be seen before it.
+const { holder: codeHolder, stops: codeStops } = useCodeCheck(
+  () => (['item', 'bin', 'location'].includes(kind.value) ? code.value : ''))
+// A bin or location can only have a code that nothing else has; the server refuses it.
+const codeRefused = computed(() => codeHolder.value && kind.value !== 'item')
+const twin = computed(() => (kind.value === 'bin' ? binTwin(bins.value, name.value, locationId.value) : null))
+const anyway = computed(() => !codeRefused.value && !!(codeHolder.value || twin.value))
+const twinPlace = computed(() => locationOptions.value.find((l) => l.id === twin.value?.locationId)?.label)
+// Enter must not go past a warning that has just come up. It goes to the button.
+function enter() {
+  if (anyway.value) createButton.value?.focus()
+  else submit(true)
+}
+
 // stay = keep the modal open for the next item (bin/location stay selected).
 const submitStay = ref(false) // which submit button is pending
 // Why this cannot be saved yet, shown at the field; focus goes there. Typed text
@@ -303,19 +339,31 @@ function blocked() {
   }
   if (kind.value === 'task' && !taskItemId.value) {
     fieldErrors.value = { item: 'Select the item that needs this task.' }
+    taskItemBox.value?.focus()
     return true
   }
   return false
 }
 async function submit(stay = false) {
+  const seen = !!twin.value
   if (busy.value || creatingPlace.value || blocked()) return
+  if (twin.value && !seen) return // a typed location has just become the bin's place
   busy.value = true
   submitStay.value = stay
   fieldErrors.value = {}
   try {
+    if (await codeStops() || codeRefused.value) {
+      codeInput.value?.focus()
+      codeInput.value?.scrollIntoView?.({ block: 'center' }) // with the warning below it
+      return
+    }
     let created
     let dest
     if (kind.value === 'item') {
+      // The Barcode field of an item holds 64 characters. A longer code (a web address
+      // in a QR code) is linked to the item instead.
+      const barcode = code.value.trim()
+      const codeIsBarcode = barcode.length <= 64
       created = await api.post('/items', {
         name: name.value, description: description.value,
         quantity: quantity.value === '' || quantity.value == null ? 1 : Number(quantity.value),
@@ -323,10 +371,11 @@ async function submit(stay = false) {
         minQuantity: trackConsumable.value && minQuantity.value !== '' ? Number(minQuantity.value) : null,
         targetQuantity: trackConsumable.value && targetQuantity.value !== '' ? Number(targetQuantity.value) : null,
         expiresOn: expiresOn.value || null,
+        barcode: codeIsBarcode ? barcode : '',
         binId: binId.value || null,
         locationId: binId.value ? null : (locationId.value || null),
       })
-      await linkCode('item', created.id)
+      if (!codeIsBarcode) await linkCode('item', created.id)
       dest = '/items/' + created.id
     } else if (kind.value === 'bin') {
       created = await api.post('/bins', {
@@ -384,8 +433,10 @@ async function submit(stay = false) {
     // Reference usage of ApiError.fields: field messages render inline under
     // the input; anything else (or a non-API failure) falls back to a toast.
     const fields = e instanceof ApiError ? e.fields : {}
-    if (Object.keys(fields).length) fieldErrors.value = fields
-    else ui.error(e.message)
+    if (Object.keys(fields).length) {
+      fieldErrors.value = fields
+      nextTick(() => nameInput.value?.closest('.modal').querySelector('[aria-invalid="true"]')?.focus())
+    } else ui.error(e.message)
   } finally {
     busy.value = false
   }
@@ -393,9 +444,9 @@ async function submit(stay = false) {
 </script>
 
 <template>
-  <BaseModal :dirty="dirty" :discard-title="`Discard this ${noun}?`" @close="emit('close')" v-slot="{ titleId, close }">
+  <BaseModal :dirty="dirty" card-style="scroll-padding-bottom:84px" :discard-title="`Discard this ${noun}?`" @close="emit('close')" v-slot="{ titleId, close }">
       <div class="modal-head">
-        <h2 :id="titleId">Create</h2>
+        <h2 :id="titleId">Create <span v-if="sessionCount" class="muted txt-sm added" role="status">{{ sessionCount }} added</span></h2>
         <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button>
       </div>
 
@@ -410,13 +461,13 @@ async function submit(stay = false) {
       <!-- Item: natural-language quick add -->
       <template v-if="kind === 'item'">
         <label class="field"><span>Quick add <span class="muted" style="font-weight:400">— optional</span></span>
-          <input v-model="smart" placeholder="e.g. 3 AA batteries in the kitchen drawer"
-                 aria-label="Quick add" @input="applySmart" @keyup.enter="submit(true)" /></label>
+          <input ref="quickInput" v-model="smart" placeholder="e.g. 3 AA batteries in the kitchen drawer"
+                 aria-label="Quick add" @input="applySmart" @keyup.enter="enter" /></label>
         <div v-if="parsedPlace" ref="parsedPlaceBox" class="place-note" role="status">
           <span>There is no place with the name “{{ parsedPlace }}”.</span>
-          <button type="button" class="secondary sm" :disabled="creatingPlace" @click="createParsedPlace">
-            {{ creatingPlace ? 'Creating…' : 'Create this location' }}</button>
-          <button type="button" class="ghost sm" @click="parsedPlace = ''">Continue without it</button>
+          <button type="button" class="secondary sm" :disabled="creatingPlace" @click="createParsedPlace(createLocation)">Create location</button>
+          <button type="button" class="secondary sm" :disabled="creatingPlace" @click="createParsedPlace(createBin)">Create bin</button>
+          <button type="button" class="ghost sm" @click="skipPlace">Continue without it</button>
         </div>
       </template>
 
@@ -424,13 +475,16 @@ async function submit(stay = false) {
         <input aria-label="Name" ref="nameInput" v-model="name" autofocus :placeholder="kind === 'task' ? 'e.g. Change the filter' : 'e.g. Cordless Drill'"
                aria-required="true"
                :aria-invalid="fieldErrors.name ? 'true' : undefined"
-               @keyup.enter="submit(true)" /></Field>
+               @keyup.enter="enter" /></Field>
+      <div v-if="kind === 'bin'" role="status">
+        <p v-if="twin" class="warn-note twin">{{ twinText(twin, twinPlace, 'Create anyway') }}</p>
+      </div>
       <label class="field"><span>Description</span>
         <textarea v-model="description" rows="2"></textarea></label>
 
       <Field v-if="kind === 'item'" label="Quantity" class="short" :error="fieldErrors.quantity">
         <input type="number" min="1" max="999999999" v-model.number="quantity"
-               :aria-invalid="fieldErrors.quantity ? 'true' : undefined" @keyup.enter="submit(true)" /></Field>
+               :aria-invalid="fieldErrors.quantity ? 'true' : undefined" @keyup.enter="enter" /></Field>
 
       <!-- Consumable tracking inline: without this, every consumable cost an
            open-the-item detour to set its threshold (measured: 3.2 req/item).
@@ -485,17 +539,17 @@ async function submit(stay = false) {
         </label>
         <div v-if="carriedPlace" class="place-note" role="status">
           <span>This is the same place as the last item.</span>
-          <button type="button" class="secondary sm" @click="clearPlace">Clear</button>
+          <button type="button" class="secondary sm" @click="clearPlace">Clear place</button>
         </div>
         <p v-else class="muted place-help">A location is a room or a shelf. A bin is a box or a drawer.</p>
       </div>
 
       <!-- Item: one-tap suggested placements -->
-      <div v-if="kind === 'item' && suggestions.length && !chosenPlaceId"
+      <div v-if="kind === 'item' && suggestions.length && !chosenPlaceId && !binText && !locationText"
            class="suggest-row">
-        <span class="muted" style="font-size:0.82rem">Put it in:</span>
+        <span class="muted" style="font-size:0.82rem">Suggested place:</span>
         <button v-for="s in suggestions" :key="s.type + s.id" type="button"
-                class="chip suggest-chip" @click="applySuggestion(s)">
+                class="chip suggest-chip" @click="applySuggestion(s, $event)">
           {{ s.type === 'bin' ? '🗃️' : '📍' }} {{ s.name }}
           <span class="muted" v-if="s.basis === 'similar'">· {{ s.count }} similar</span>
         </button>
@@ -520,8 +574,14 @@ async function submit(stay = false) {
 
       <!-- Barcode / QR — attach a code you can scan later -->
       <label v-if="kind !== 'label' && kind !== 'task'" class="field"><span>Barcode / QR code (optional)</span>
-        <input v-model="code" placeholder="Scan or enter a code"
-               @keyup.enter="submit(true)" /></label>
+        <input ref="codeInput" v-model="code" placeholder="Scan or enter a code"
+               @keyup.enter="enter" /></label>
+      <!-- Always present, so a screen reader announces the text when it comes up. -->
+      <div role="status">
+        <p v-if="codeHolder" class="warn-note">The {{ codeHolder.kind }} “{{ codeHolder.name }}” already has this code.
+          <template v-if="codeRefused">Enter a different code, or clear the field.</template>
+          <template v-else>A scan can open it, and not the new item. Enter a different code, or select Create anyway.</template></p>
+      </div>
 
       <!-- Photo — items & bins support attachments; capture uploads after create -->
       <div v-if="kind === 'item' || kind === 'bin'" class="field">
@@ -539,10 +599,9 @@ async function submit(stay = false) {
       </div>
 
       <div class="create-foot">
-        <span v-if="sessionCount" class="muted txt-sm added" role="status">{{ sessionCount }} added</span>
           <button class="secondary" @click="close">{{ sessionCount ? 'Done' : 'Cancel' }}</button>
           <button class="secondary" :disabled="busy" @click="submit(true)">{{ busy && submitStay ? 'Saving…' : 'Save &amp; add another' }}</button>
-          <button :disabled="busy" @click="submit(false)">{{ busy && !submitStay ? 'Creating…' : 'Create ' + (kind === 'task' ? 'task' : kind) }}</button>
+          <button ref="createButton" :disabled="busy" @click="submit(false)">{{ busy && !submitStay ? 'Creating…' : anyway ? 'Create anyway' : 'Create ' + (kind === 'task' ? 'task' : kind) }}</button>
       </div>
   </BaseModal>
 
@@ -559,14 +618,23 @@ async function submit(stay = false) {
 .place-note { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.85rem; color: var(--muted); }
 .field + .place-note { margin: -8px 0 12px; }
 .places > .place-note { margin: 0; }
-.create-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 6px; }
-.create-foot .added { margin-right: auto; }
+/* Always on the screen, at the lower edge of the sheet. */
+.create-foot {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px;
+  position: sticky; bottom: -20px; margin: 6px -20px -20px; padding: 12px 20px;
+  background: var(--surface); border-top: 1px solid var(--border);
+}
+.added { font-weight: 400; }
 @media (max-width: 720px) {
   .restock-toggle { min-height: 44px; }
-  /* Two rows that always fit: the count and Cancel share one with "add another". */
-  .create-foot .added { flex: 1 0 100%; }
-  .create-foot button { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+  /* One row at every width, so the fields keep the space: a long label wraps in its button. */
+  .create-foot { flex-wrap: nowrap; bottom: -16px; margin: 6px -16px -16px; padding: 8px 16px; }
+  .create-foot button { flex: 1 1 auto; min-height: 44px; padding: 4px 8px; justify-content: center;
+    white-space: normal; line-height: 1.2; font-size: 0.88rem; }
 }
+@media (max-width: 374px) { .create-foot button { padding: 4px 6px; font-size: 0.82rem; } }
+/* A phone on its side: no room for a footer that stays. */
+@media (max-height: 420px) { .create-foot { position: static; } }
 .suggest-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 14px; }
 .photo-thumb { position: relative; width: 46px; height: 46px; }
 .photo-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }

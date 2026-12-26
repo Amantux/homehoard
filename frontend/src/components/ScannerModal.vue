@@ -6,6 +6,7 @@ import { useUI } from '../stores/ui'
 import { LOAD_ERROR, useCameraScanner } from '../composables/useCameraScanner'
 import BaseModal from './BaseModal.vue'
 import { binLabel, locationOptions } from '../locationTree'
+import { binTwin } from '../utils/binTwin'
 
 const props = defineProps({ initialMode: { type: String, default: '' } })
 const emit = defineEmits(['close'])
@@ -77,8 +78,11 @@ async function handle(code, format) {
   // resolves to this code, then drops into onboard mode so you can fill it.
   if (mode.value === 'newbin') {
     try {
+      // Codes of one series can end the same; two bins must not get one name.
+      const short = `Bin ${code.slice(-5)}`
       const bin = await api.post('/bins',
-        { name: `Bin ${code.slice(-5)}`, code, codeFormat: format || 'barcode' })
+        { name: binTwin(bins.value, short, '') ? `Bin ${code}` : short, code, codeFormat: format || 'barcode' })
+      bins.value.push(bin)
       setTarget('bin', bin.id, bin.name)
       mode.value = 'onboard'
       flash(true, `🗃️ Created ${bin.name}. Scan the items to put in it.`)
