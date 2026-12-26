@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useJobRunner } from '../composables/useJobRunner'
 import ErrorState from '../components/ErrorState.vue'
+import NotifierSettings from '../components/NotifierSettings.vue'
 
 const ui = useUI()
 
@@ -575,6 +576,8 @@ const actions = [
       them as a tidy grid in your choice of three label sizes (address 3-up, small 4-up, large 2-up).</p>
     <router-link to="/labels/print"><button class="secondary">🖨️ Print sheet…</button></router-link>
   </div>
+
+  <NotifierSettings />
 
   <div class="card">
     <h2>Maintenance actions</h2>

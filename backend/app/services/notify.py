@@ -8,9 +8,18 @@ the dispatcher import `url_is_safe` so there is a single definition.
 import ipaddress
 import logging
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 _LOGGER = logging.getLogger("homehoard.notify")
+
+# Upper bound on one notifier delivery, so a single hung endpoint cannot stall
+# the daily dispatch request. Apprise is an optional, unpinned dependency and
+# only recent releases accept a call-level timeout kwarg (apprise 2.4.0's
+# Apprise.notify does; older ones raise TypeError on it), so the bound is
+# imposed here with a one-shot worker thread instead: version-independent, and
+# it covers whatever Apprise/plugin hangs the underlying HTTP call.
+SEND_TIMEOUT_SECONDS = 10
 
 # Fail-safe design: the authority of these Apprise schemes is an ID/TOKEN, not a
 # network host, so their "hostname" must NOT be DNS-resolved (it isn't a host).
@@ -72,33 +81,73 @@ def url_is_safe(url: str) -> bool:
     return all(not _is_blocked_ip(ipaddress.ip_address(i[4][0])) for i in infos)
 
 
-def _apprise_send(url: str, title: str, body: str) -> bool:
-    """Default sender: deliver one notification via Apprise. Returns False (never
-    raises) when Apprise isn't installed or the send fails, so a dead notifier
-    can't break the dispatch of the others."""
+def _sanitized_error(exc: BaseException, url: str) -> str:
+    """Short failure reason safe to hand back to callers and logs: exception
+    type name + URL scheme only (e.g. 'ConnectionError (https)', 'Timeout
+    (ntfy)'). The URL's authority is the provider token and str(exc) can echo
+    it back, so neither the URL nor the message is ever included. Capped well
+    under 200 chars even for pathological inputs."""
+    scheme = url.partition(":")[0] if ":" in url else ""
+    if not scheme.isalnum():
+        scheme = "?"
+    # concurrent.futures.TimeoutError is an alias of the builtin since 3.11.
+    name = "Timeout" if isinstance(exc, TimeoutError) else type(exc).__name__
+    return f"{name} ({scheme})"[:120]
+
+
+def _apprise_deliver(apprise_module, url: str, title: str, body: str) -> bool:
+    """The blocking Apprise call, run inside _apprise_send's bounded worker."""
+    ap = apprise_module.Apprise()
+    return bool(ap.add(url) and ap.notify(body=body, title=title))
+
+
+def _apprise_send(url: str, title: str, body: str) -> tuple[bool, str | None]:
+    """Default sender: deliver one notification via Apprise.
+
+    Returns ``(ok, error)`` — ``error`` is None on success, otherwise a short
+    sanitized reason (see _sanitized_error). Never raises: a dead, blocked, or
+    hung notifier can't break the dispatch of the others. The Apprise call
+    runs in a one-shot worker thread bounded by SEND_TIMEOUT_SECONDS; on
+    timeout the abandoned worker is left to finish on its own (threads can't
+    be killed mid-call) and must not hold up the dispatch loop — hence
+    shutdown(wait=False). A missing Apprise install is a deployment gap rather
+    than a per-send exception, reported as the generic 'send failed'."""
     try:
         import apprise
     except ImportError:
-        return False
+        return False, "send failed"
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        ap = apprise.Apprise()
-        return bool(ap.add(url) and ap.notify(body=body, title=title))
-    except Exception as exc:
-        # Type + scheme only: the URL itself carries the provider token /
-        # password, and str(exc) from Apprise can echo it back.
-        scheme = url.partition(":")[0] if ":" in url else ""
-        _LOGGER.warning("notifier send failed (%s) for a %s:// notifier",
-                        type(exc).__name__, scheme if scheme.isalnum() else "?")
-        return False
+        future = pool.submit(_apprise_deliver, apprise, url, title, body)
+        try:
+            ok = future.result(timeout=SEND_TIMEOUT_SECONDS)
+        except Exception as exc:
+            # Type + scheme only: the URL itself carries the provider token /
+            # password, and str(exc) from Apprise can echo it back.
+            reason = _sanitized_error(exc, url)
+            _LOGGER.warning("notifier send failed: %s", reason)
+            return False, reason
+        return (True, None) if ok else (False, "send failed")
+    finally:
+        pool.shutdown(wait=False)
 
 
 def send_to_notifiers(notifiers, *, title, body, sender=None):
     """Send `title`/`body` to each active notifier, re-validating every URL at
-    the point of use (config can bypass the API's save-time check). One dead or
-    blocked notifier is recorded and skipped, never fatal to the rest.
+    the point of use (config can bypass the API's save-time check). One dead,
+    blocked, or hung notifier is recorded and skipped, never fatal to the rest.
 
-    `sender(url, title, body) -> bool` is injectable so the loop is testable
-    without Apprise or a live network."""
+    `sender(url, title, body)` is injectable so the loop is testable without
+    Apprise or a live network. It returns ``(ok, error)`` — the default sender
+    bounds each send by SEND_TIMEOUT_SECONDS and never raises — or a plain
+    bool for simple senders (False → generic 'send failed'). A sender that
+    raises is recorded with the same sanitized reason format ('Timeout (ntfy)',
+    'ConnectionError (https)') and never breaks the loop.
+
+    Each result is ``{'id', 'ok', 'error'}``: error is None on success,
+    'blocked' for URLs the SSRF guard refuses, otherwise a short sanitized
+    failure reason.
+    """
     send = sender or _apprise_send
     results = []
     for n in notifiers:
@@ -107,7 +156,17 @@ def send_to_notifiers(notifiers, *, title, body, sender=None):
             results.append({"id": getattr(n, "id", None), "ok": False,
                             "error": "blocked"})
             continue
-        ok = bool(send(url, title, body))
+        try:
+            outcome = send(url, title, body)
+        except Exception as exc:
+            results.append({"id": getattr(n, "id", None), "ok": False,
+                            "error": _sanitized_error(exc, url)})
+            continue
+        if isinstance(outcome, tuple):
+            ok, error = outcome
+        else:  # legacy bool-returning senders (the injectable test seam)
+            ok, error = bool(outcome), None
+        ok = bool(ok)
         results.append({"id": getattr(n, "id", None), "ok": ok,
-                        "error": None if ok else "send failed"})
+                        "error": None if ok else (error or "send failed")})
     return results

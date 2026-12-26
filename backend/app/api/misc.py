@@ -4,6 +4,7 @@ import os
 import socket
 import tempfile
 import time
+from datetime import timedelta
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, send_file
 from sqlalchemy import text
@@ -11,8 +12,9 @@ from sqlalchemy.exc import IntegrityError
 
 from ..auth import current_group, login_required, owner_required
 from ..extensions import db, limiter
-from ..models import Group, Item
+from ..models import Group, Item, Notifier
 from ..services.csv_io import export_items, import_items
+from ..timeutil import as_utc, utcnow
 from ._validation import json_body
 
 bp = Blueprint("misc", __name__)
@@ -102,12 +104,47 @@ def db_target():
     )
 
 
+# Report-only freshness window for the notifiers check in /ready: an active
+# notifier counts as "delivering" when its last SUCCESSFUL send is within this
+# window. 26h = the daily digest cadence (POST /notifiers/dispatch is driven by
+# a daily HA automation) plus slack, so one missed run doesn't flip the report.
+NOTIFIER_DELIVERY_WINDOW = timedelta(hours=26)
+
+
+def _notifier_delivery_report() -> str:
+    """Report-only summary of notifier delivery freshness for /ready.
+
+    NEVER part of the overall ok flag: a stale or dead notifier must not 503
+    (the container healthcheck would restart the whole app for it). The
+    external probes that parse this body are the alerting layer — see
+    docs/monitoring.md. Instance-wide (the endpoint is unauthenticated), and
+    counts only, never names/URLs/errors, so it is safe to expose."""
+    try:
+        notifiers = db.session.query(Notifier).all()
+        if not notifiers:
+            return "no notifiers configured"
+        active = [n for n in notifiers if n.is_active]
+        cutoff = utcnow() - NOTIFIER_DELIVERY_WINDOW
+        fresh = sum(
+            1
+            for n in active
+            if n.last_ok
+            and n.last_sent_at is not None
+            and as_utc(n.last_sent_at) >= cutoff  # stored naive = UTC
+        )
+        hours = int(NOTIFIER_DELIVERY_WINDOW.total_seconds() // 3600)
+        return f"{fresh}/{len(active)} active notifiers delivered within {hours}h"
+    except Exception:  # noqa: BLE001 - report-only: never fail readiness
+        return "unknown"
+
+
 @bp.get("/ready")
 def ready():
     """Readiness: dependencies are actually usable (DB reachable, data dir
     writable). Distinct from /status (liveness) so an orchestrator/healthcheck
     can tell 'process running' from 'able to serve requests'. Returns 503 when a
-    dependency is down; body reports each check as ok/error (no internals)."""
+    dependency is down; body reports each check (no internals). Some checks are
+    report-only and never affect the status (mcp, notifiers)."""
     checks = {}
     ok = True
 
@@ -147,6 +184,11 @@ def ready():
                 checks["mcp"] = "ok"
         except OSError:
             checks["mcp"] = "down"
+
+    # Same story for notifier delivery: a stale or dead notifier is an
+    # operations signal for the external probes (docs/monitoring.md), not a
+    # readiness dependency — it must never flip `ok` or the HTTP status.
+    checks["notifiers"] = _notifier_delivery_report()
 
     return jsonify({"ready": ok, "checks": checks}), (200 if ok else 503)
 

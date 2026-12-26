@@ -186,3 +186,79 @@ def test_ready_reports_mcp_ok_when_listening(app, client, monkeypatch):
         monkeypatch.setitem(app.config["SETTINGS"].values, "MCP_PORT",
                             srv.getsockname()[1])
         assert client.get("/api/v1/ready").get_json()["checks"]["mcp"] == "ok"
+
+
+# ---- report-only notifiers delivery check ----------------------------------
+
+def _seed_notifier(app, *, is_active=True, last_ok=None, sent_age_hours=None):
+    """One notifier row with explicit delivery state — mirrors what
+    dispatch_alerts records. `sent_age_hours` None = never sent."""
+    from datetime import timedelta
+
+    from app.models import Notifier, User
+    from app.timeutil import utcnow
+
+    with app.app_context():
+        u = db.session.query(User).first()
+        n = Notifier(
+            name="n", url="tgram://tok/chat", is_active=is_active,
+            group_id=u.group_id, user_id=u.id, last_ok=last_ok,
+            last_sent_at=(utcnow() - timedelta(hours=sent_age_hours)
+                          if sent_age_hours is not None else None),
+        )
+        db.session.add(n)
+        db.session.commit()
+        return n.id
+
+
+def test_ready_reports_no_notifiers_configured(client):
+    # Zero notifiers is a clear state, not an error — and still ready.
+    r = client.get("/api/v1/ready")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ready"] is True
+    assert body["checks"]["notifiers"] == "no notifiers configured"
+
+
+def test_ready_counts_delivered_notifiers_and_stays_ready(auth_client, app, client):
+    # Stale / dead / never-sent notifiers are reported but must NOT fail
+    # readiness: ok stays true and the count is exact.
+    _seed_notifier(app, last_ok=True, sent_age_hours=1)        # fresh success
+    _seed_notifier(app, last_ok=True, sent_age_hours=27)       # stale success
+    _seed_notifier(app, last_ok=False, sent_age_hours=1)       # recent failure
+    _seed_notifier(app)                                        # never sent
+    _seed_notifier(app, is_active=False, last_ok=True,         # inactive: out
+                   sent_age_hours=1)
+    r = client.get("/api/v1/ready")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ready"] is True
+    assert (body["checks"]["notifiers"]
+            == "1/4 active notifiers delivered within 26h")
+
+
+def test_ready_counts_healthy_notifiers(auth_client, app, client):
+    for _ in range(3):
+        _seed_notifier(app, last_ok=True, sent_age_hours=2)
+    r = client.get("/api/v1/ready")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ready"] is True
+    assert (body["checks"]["notifiers"]
+            == "3/3 active notifiers delivered within 26h")
+
+
+def test_ready_notifiers_check_never_fails_readiness(client, monkeypatch):
+    # The check is report-only even when its own query blows up: the failure
+    # is reported as "unknown" and `ok`/the HTTP status are untouched.
+    import app.api.misc as misc
+
+    class _Unqueryable:  # stands in for a model the session refuses
+        pass
+
+    monkeypatch.setattr(misc, "Notifier", _Unqueryable)
+    r = client.get("/api/v1/ready")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ready"] is True
+    assert body["checks"]["notifiers"] == "unknown"

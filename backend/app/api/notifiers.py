@@ -4,9 +4,14 @@ from ..extensions import db
 from ..models import Notifier
 from ..auth import login_required, current_group, current_user
 from ..schemas.serializers import notifier_out
+from ..timeutil import utcnow
 # The SSRF guard lives in the service so the API and the dispatcher share one
-# definition and both validate at the point of use.
-from ..services.notify import url_is_safe as _url_is_safe
+# definition and both validate at the point of use. _apprise_send is the
+# service's single-send primitive (bounded by SEND_TIMEOUT_SECONDS, sanitized
+# error reasons, never raises) — reused by the test endpoint so a manual test
+# exercises the exact delivery path dispatch uses, instead of a second inline
+# Apprise call that would drift from it.
+from ..services.notify import _apprise_send, url_is_safe as _url_is_safe
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 
@@ -75,6 +80,25 @@ def delete_notifier(notifier_id):
     return "", 204
 
 
+def _record_delivery_results(notifiers, results):
+    """Persist each targeted notifier's most recent delivery outcome on its
+    row, then commit once for the whole batch. Read-modify-write of
+    consecutive_failures is last-write-wins by design: dispatch is driven by a
+    single daily automation, so there is no concurrent writer to arbitrate."""
+    by_id = {n.id: n for n in notifiers}
+    now = utcnow()
+    for r in results:
+        n = by_id.get(r["id"])
+        if n is None:  # row vanished mid-send; nothing to update
+            continue
+        n.last_sent_at = now
+        n.last_ok = r["ok"]
+        n.last_error = r["error"]  # already sanitized ('blocked' on SSRF refusal)
+        n.consecutive_failures = (
+            0 if r["ok"] else (n.consecutive_failures or 0) + 1)
+    db.session.commit()
+
+
 @bp.post("/notifiers/dispatch")
 @login_required
 def dispatch_alerts():
@@ -105,6 +129,7 @@ def dispatch_alerts():
                  .filter_by(group_id=gid, is_active=True).all())
     results = send_to_notifiers(notifiers, title="HomeHoard alerts",
                                 body=digest["text"])
+    _record_delivery_results(notifiers, results)
     return jsonify({"sent": sum(1 for r in results if r["ok"]),
                     "attempted": len(results), "results": results,
                     "digest": digest})
@@ -113,23 +138,36 @@ def dispatch_alerts():
 @bp.post("/notifiers/test")
 @login_required
 def test_notifier():
-    """Best-effort test using Apprise if available, else validate the URL."""
+    """Test one URL and report honestly what was verified.
+
+    200 + ``{'delivered', 'validated'}`` (plus a sanitized ``error`` reason
+    when a delivery was attempted and failed): 'validated' means the URL
+    passed the scheme/SSRF guard; 'delivered' is True only when a send
+    actually succeeded. Without Apprise the send cannot be attempted, so
+    'delivered' is False — a bare 204 used to read as success for a URL
+    nothing had ever been verified against. Delivery goes through the
+    service's bounded, sanitized sender: a dead or hung notifier yields a
+    prompt 200 with delivered=False, never an exception or a stuck request."""
     data = json_body()
     url = data.get("url", "")
     if not url:
         return jsonify({"error": "url required"}), 422
     if not _url_is_safe(url):
         return jsonify({"error": "notifier URL is not allowed"}), 422
-    try:
-        import apprise  # optional dependency
-
-        ap = apprise.Apprise()
-        ok = ap.add(url) and ap.notify(
-            body="HomeHoard test notification", title="HomeHoard"
-        )
-        return ("", 204) if ok else (jsonify({"error": "notify failed"}), 400)
-    except ImportError:
-        # Apprise not installed; accept syntactically plausible URLs.
-        if "://" in url:
-            return "", 204
+    if "://" not in url:
+        # Not a notifier-URL shape at all; nothing downstream could use it.
         return jsonify({"error": "invalid url"}), 400
+    try:
+        import apprise  # noqa: F401 — optional dependency; presence check only
+    except ImportError:
+        # The URL passed scheme/SSRF validation, but delivery cannot be
+        # verified without Apprise. Say exactly that — no false success.
+        return jsonify({"delivered": False, "validated": True})
+    ok, error = _apprise_send(url, "HomeHoard",
+                              "HomeHoard test notification")
+    result = {"delivered": ok, "validated": True}
+    if error:
+        # Sanitized by the sender: exception type + URL scheme only, never
+        # the URL (its authority is the provider token) or str(exc).
+        result["error"] = error
+    return jsonify(result)

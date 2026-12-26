@@ -317,6 +317,12 @@ def notifier_out(n):
         "userId": n.user_id,
         "createdAt": iso(n.created_at),
         "updatedAt": iso(n.updated_at),
+        # Most recent dispatch outcome (migration 0021); all null until the
+        # first send. Additive — existing keys above are unchanged.
+        "lastSentAt": iso(n.last_sent_at),
+        "lastOk": n.last_ok,
+        "lastError": n.last_error,
+        "consecutiveFailures": n.consecutive_failures,
     }
 
 

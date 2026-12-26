@@ -78,6 +78,7 @@ def _add_notifier(app, gid, user_id, url="tgram://tok/chat"):
                      group_id=gid, user_id=user_id)
         db.session.add(n)
         db.session.commit()
+        return n.id
 
 
 def _ids(app):
@@ -182,10 +183,208 @@ def test_apprise_failure_is_logged_without_the_url(monkeypatch, caplog):
 
     monkeypatch.setitem(sys.modules, "apprise", SimpleNamespace(Apprise=_Boom))
     with caplog.at_level(logging.WARNING, logger="homehoard.notify"):
-        assert _apprise_send(secret_url, "t", "b") is False
+        ok, error = _apprise_send(secret_url, "t", "b")
+    assert ok is False
+    # the returned reason is sanitized the same way: type + scheme only
+    assert error == "ConnectionError (tgram)"
+    assert "SECRET-BOT-TOKEN" not in error and "123456" not in error
 
     records = [r for r in caplog.records if r.name == "homehoard.notify"]
     assert len(records) == 1
     msg = records[0].getMessage()
     assert "ConnectionError" in msg and "tgram" in msg
     assert "SECRET-BOT-TOKEN" not in msg and "123456" not in msg
+
+
+# ---- persisted delivery state (dispatch_alerts read-modify-writes each row) --
+
+def _delivery_state(app, nid):
+    with app.app_context():
+        n = db.session.query(Notifier).filter_by(id=nid).first()
+        return (n.last_sent_at, n.last_ok, n.last_error,
+                n.consecutive_failures)
+
+
+def _fail_sends(monkeypatch, error="ConnectionError (tgram)"):
+    """Make every send fail with a fixed sanitized reason. The endpoint's
+    seam into the sender: send_to_notifiers resolves _apprise_send at call
+    time, so patching the module attribute is enough."""
+    import app.services.notify as notify_mod
+    monkeypatch.setattr(
+        notify_mod, "_apprise_send",
+        lambda url, title, body: (False, error))
+
+
+def test_dispatch_failure_records_state_and_increments_failures(
+        auth_client, app, monkeypatch):
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid)
+    _fail_sends(monkeypatch)
+    r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert r.status_code == 200
+    sent_at, last_ok, last_error, fails = _delivery_state(app, nid)
+    assert last_ok is False
+    assert last_error == "ConnectionError (tgram)"
+    assert fails == 1
+    assert sent_at is not None
+    # A second failing dispatch increments again (NULL counts as 0 on first).
+    auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert _delivery_state(app, nid)[3] == 2
+
+
+def test_dispatch_success_resets_failures_and_clears_error(
+        auth_client, app, monkeypatch):
+    import app.services.notify as notify_mod
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid)
+    _fail_sends(monkeypatch)
+    auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert _delivery_state(app, nid)[3] == 1
+    # ... then a success clears the error and resets the counter to 0.
+    monkeypatch.setattr(notify_mod, "_apprise_send",
+                        lambda url, title, body: (True, None))
+    r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert r.get_json()["sent"] == 1
+    sent_at, last_ok, last_error, fails = _delivery_state(app, nid)
+    assert last_ok is True and last_error is None and fails == 0
+    assert sent_at is not None
+
+
+def test_dispatch_hung_sender_returns_prompt_response_and_records_timeout(
+        auth_client, app, monkeypatch):
+    """The bounded-send contract must hold all the way up to HTTP: a notifier
+    endpoint that hangs past the timeout still yields a prompt dispatch
+    response, and the row records the timeout as an ordinary failure."""
+    import sys
+    import threading
+    import time
+
+    import app.services.notify as notify_mod
+
+    release = threading.Event()
+
+    class _Hang:
+        def add(self, url):
+            return True
+
+        def notify(self, **kw):
+            release.wait(timeout=5)  # self-releases even if the test aborts
+            return True
+
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid)
+    monkeypatch.setitem(sys.modules, "apprise", SimpleNamespace(Apprise=_Hang))
+    monkeypatch.setattr(notify_mod, "SEND_TIMEOUT_SECONDS", 0.2)
+    started = time.monotonic()
+    try:
+        r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    finally:
+        release.set()  # let the abandoned worker finish; nothing joins it
+    elapsed = time.monotonic() - started
+    assert r.status_code == 200
+    # Bounded by the timeout, not by the worker: a dispatch that stalled on
+    # the hung send would take >=5s (the worker's self-release).
+    assert elapsed < 3
+    _, last_ok, last_error, fails = _delivery_state(app, nid)
+    assert last_ok is False
+    assert last_error == "Timeout (tgram)"
+    assert fails == 1
+
+
+def test_dispatch_stored_error_never_contains_the_url_secret(
+        auth_client, app, monkeypatch):
+    """The stored last_error is the sanitized reason — a sender whose
+    exception message echoes the URL back must not plant the provider token
+    in the row."""
+    import app.services.notify as notify_mod
+
+    secret = "example-placeholder-sentinel"
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid,
+                        url=f"tgram://123456:{secret}@example/987654")
+
+    def echo(url, title, body):
+        raise ConnectionError(f"upstream refused {url}")
+
+    monkeypatch.setattr(notify_mod, "_apprise_send", echo)
+    auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    _, last_ok, last_error, fails = _delivery_state(app, nid)
+    assert last_ok is False and fails == 1
+    assert last_error == "ConnectionError (tgram)"
+    assert secret not in (last_error or "")
+
+
+def test_dispatch_blocked_url_records_blocked_like_any_failure(
+        auth_client, app, monkeypatch):
+    """A URL the SSRF guard refuses at send time (it can reach the DB via
+    config/env, bypassing the API's save-time check) is recorded as a
+    failure with 'blocked' — and the sender is never called for it."""
+    import app.services.notify as notify_mod
+
+    calls = []
+    monkeypatch.setattr(
+        notify_mod, "_apprise_send",
+        lambda url, title, body: calls.append(url) or (True, None))
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid, url="http://169.254.169.254/latest")
+    r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert r.get_json()["results"][0]["error"] == "blocked"
+    assert calls == []
+    sent_at, last_ok, last_error, fails = _delivery_state(app, nid)
+    assert last_ok is False and last_error == "blocked" and fails == 1
+    assert sent_at is not None
+
+
+# ---- delivery state as seen through GET /notifiers (notifier_out) -----------
+
+def _listed_notifier(auth_client, nid):
+    body = auth_client.get("/api/v1/notifiers").get_json()
+    return next(n for n in body if n["id"] == nid)
+
+
+def test_list_notifiers_exposes_delivery_state(auth_client, app, monkeypatch):
+    """GET /notifiers carries the persisted delivery state: the failure
+    values after a failed dispatch, then the success values (error cleared,
+    counter reset to 0 — zero, not null, once anything has been sent)."""
+    import app.services.notify as notify_mod
+    gid, uid = _ids(app)
+    nid = _add_notifier(app, gid, uid)
+    _fail_sends(monkeypatch)
+    auth_client.post("/api/v1/notifiers/dispatch?force=1")
+
+    listed = _listed_notifier(auth_client, nid)
+    assert listed["lastSentAt"] is not None
+    assert listed["lastSentAt"].endswith("+00:00")  # explicit-offset contract
+    assert listed["lastOk"] is False
+    assert listed["lastError"] == "ConnectionError (tgram)"
+    assert listed["consecutiveFailures"] == 1
+
+    # A successful send clears the error and resets the counter.
+    monkeypatch.setattr(notify_mod, "_apprise_send",
+                        lambda url, title, body: (True, None))
+    auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    listed = _listed_notifier(auth_client, nid)
+    assert listed["lastOk"] is True
+    assert listed["lastError"] is None
+    assert listed["consecutiveFailures"] == 0
+    assert listed["lastSentAt"] is not None
+
+
+def test_list_notifiers_delivery_keys_null_for_never_sent(auth_client):
+    """A notifier that has never sent shows the four keys present and null —
+    NULL means 'no delivery recorded yet', not 0/False. The change is
+    additive: the pre-existing keys keep their values."""
+    created = auth_client.post(
+        "/api/v1/notifiers", json={"name": "fresh", "url": "tgram://tok/chat"}
+    ).get_json()
+    listed = _listed_notifier(auth_client, created["id"])
+    assert listed["lastSentAt"] is None
+    assert listed["lastOk"] is None
+    assert listed["lastError"] is None
+    assert listed["consecutiveFailures"] is None
+    # Additive only: existing keys unchanged.
+    assert listed["name"] == "fresh"
+    assert listed["url"] == "tgram://tok/chat"
+    assert listed["isActive"] is True
+    for key in ("id", "groupId", "userId", "createdAt", "updatedAt"):
+        assert key in listed

@@ -194,3 +194,56 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     from app import create_app
     monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
     _round_trip_0019(create_app())
+
+
+def _notifier_delivery_columns(engine):
+    return {c["name"] for c in inspect(engine).get_columns("notifiers")
+            if c["name"] in ("last_sent_at", "last_ok", "last_error",
+                             "consecutive_failures")}
+
+
+def test_notifiers_delivery_state_round_trip(app):
+    """0021 is expand-only: upgrade adds the four delivery-state columns,
+    downgrade drops exactly them, upgrade restores them. The fresh `app` DB
+    already carries the columns (the metadata-driven baseline builds them
+    from the current models), so the real exercise is the drop/re-add path an
+    existing install goes through — and the pre-existing notifier row must
+    survive the SQLite table rebuild with all four NULL ("never sent")."""
+    from alembic import command
+    from app.models import Notifier, User
+
+    new = {"last_sent_at", "last_ok", "last_error", "consecutive_failures"}
+
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        u = User(name="Alex", email="a@x.com", password_hash="x",
+                 is_superuser=False, is_owner=True, group_id=g.id)
+        db.session.add(u)
+        db.session.flush()
+        db.session.add(Notifier(name="hook", url="https://example.test/hook",
+                                group_id=g.id, user_id=u.id))
+        db.session.commit()
+
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        command.upgrade(cfg, "head")
+        assert new <= _notifier_delivery_columns(db.engine)
+
+        command.downgrade(cfg, "0020_auth_lifecycle")
+        assert not (_notifier_delivery_columns(db.engine) & new)
+        assert _revision() == "0020_auth_lifecycle"
+
+        command.upgrade(cfg, "head")
+        assert new <= _notifier_delivery_columns(db.engine)
+        assert _revision() == _head()
+
+        with db.engine.connect() as c:
+            row = c.execute(text(
+                "SELECT name, last_sent_at, last_ok, last_error, "
+                "consecutive_failures FROM notifiers")).one()
+        assert row[0] == "hook"
+        assert row[1:] == (None, None, None, None)
