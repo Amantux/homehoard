@@ -17,11 +17,18 @@ This release fixes about 100 points where testers had to stop, guess or repeat.
 - Change the person, the due date and the notes of a lent-out item at any time.
 - Used up or thrown away: archive an expired item with one tap and keep its history.
 - Undo for check in, archive, delete and mark done.
+- **Take an item out of the vault** again: open the vault, then select "Remove from
+  the vault" on the item page or for several items. While the vault is open, a
+  banner shows until when, and hidden items carry a mark.
 - All reports open on a page. Filter the inventory report by location or label.
 - CSV import shows how it reads your columns before it changes anything, accepts
-  plain headings such as Name, Quantity and Room, and has a sample file.
+  plain headings such as Name, Quantity and Room, and has a sample file. After an
+  import, you can open the imported items or undo the import.
+- Mark items as insured in the inventory report, and files as receipt, manual or
+  warranty on the item page.
 - **MCP:** two new tools, `create_item` and `record_purchase`. Due dates accept
-  words such as "Friday". There are now 28 tools.
+  words such as "Friday". Ask in plain words, such as "where are my batteries". If
+  an item is lent out, the answer says who has it. There are now 28 tools.
 
 **Changed**
 
@@ -31,7 +38,13 @@ This release fixes about 100 points where testers had to stop, guess or repeat.
   Items page and MCP also find words with small typing errors.
 - To hide an item, the household must have a vault passphrase. HomeHoard asks for
   one the first time. Before, MCP could hide an item that nobody could unlock.
+- **While the vault is locked, HomeHoard no longer says that it contains items, or
+  how many.** If the household has a vault passphrase, a full backup download and
+  the move to PostgreSQL need an unlocked vault.
+- "Check out" first asks who has the item and when it is due back. Both are optional.
 - A location page also shows the items in its sub-locations.
+- HomeHoard warns you about a barcode or a bin name that is already in use.
+- On a phone, the assistant opens from the top bar and does not cover buttons.
 - MCP: `update_item` can set a quantity to 0. List results are one JSON object.
 
 **Fixed**
