@@ -78,14 +78,24 @@ onMounted(() => {
   document.addEventListener('pointerdown', (e) => {
     if (showUserMenu.value && !userMenuWrap.value?.contains(e.target)) closeUserMenu(false)
   })
-  // Press "/" anywhere to open search.
+  // Press "/" anywhere to open search, but not on top of an open sheet.
   window.addEventListener('keydown', (e) => {
-    if (e.key === '/' && !/input|textarea|select/i.test(e.target.tagName)) {
+    if (e.key === '/' && !/input|textarea|select/i.test(e.target.tagName)
+        && !document.querySelector('[aria-modal="true"]')) {
       e.preventDefault()
       showSearch.value = true
     }
   })
 })
+
+// The header field only opens the search sheet. It must not open on focus: the
+// sheet gives focus back here when it closes, and would open again at once.
+function onSearchKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key.length !== 1) return
+  e.preventDefault()
+  showSearch.value = true
+}
 
 const nav = [
   { to: '/', icon: '🏠', label: 'Dashboard' },
@@ -140,7 +150,7 @@ const nav = [
           <div class="search" @click="showSearch = true">
             <span class="search-ico">🔍</span>
             <input aria-label="Find an item, bin or location" placeholder="Find an item…  ( / )" readonly
-                   style="cursor:pointer" @focus="showSearch = true" />
+                   aria-haspopup="dialog" style="cursor:pointer" @keydown="onSearchKey" />
           </div>
           <div class="grow"></div>
           <button class="create-btn" aria-label="Create" @click="showCreate = true"><span aria-hidden="true">＋</span><span class="create-label"> Create</span></button>
