@@ -6,7 +6,7 @@ alert.
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from ..extensions import db
 from ..models import Item, MaintenanceEntry
@@ -71,6 +71,7 @@ def expiring_items(group_id, today):
     return (
         vault.never_hidden(db.session.query(Item))
         .filter(Item.group_id == group_id, expiring_clause(today))
+        .options(selectinload(Item.bin))  # the summary says where each one is
         .order_by(Item.expires_on.asc(), Item.name.asc(), Item.id.asc())
         .all()
     )

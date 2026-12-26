@@ -478,6 +478,8 @@ def _param_values(w):
         "missing": [f.lower() for f in COMPLETENESS_FIELDS],
         # The hidden item expires soon, so this narrows the list to a set including it.
         "expiring": ["true"],
+        # Only read with a q that matches nothing: see _param_combinations.
+        "near": ["true"],
     }
 
 
@@ -502,6 +504,8 @@ def _param_combinations(w):
         "/api/v1/resolve": [f"?q={w.bin}&type=bin", f"?q={w.loc}&type=location"],
         "/api/v1/qr-tags": [f"?kind=item&targetId={w.secret}"],
         "/api/v1/items": [f"?labels={w.secret_label}&negateTags=true"],
+        # The marker spelled wrong: "did you mean" must not finish it.
+        "/api/v1/search": [f"?q={MARK[:-2]}t&near=true"],
         "/api/v1/ha/calendar": ["?start=2020-01-01&end=2040-01-01"],
     }
 
@@ -1200,6 +1204,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     DELETE,POST     /items/<item_id>/maintenance/<entry_id>/snooze
     POST            /items/<item_id>/maintenance/<entry_id>/videos
     DELETE,POST     /items/<item_id>/snooze
+    POST            /items/<item_id>/purchase
     POST            /items/<item_id>/videos
     POST            /items/import
     POST            /items/import/preview
@@ -1686,6 +1691,35 @@ def test_undoing_a_merge_keeps_a_hidden_item_hidden(auth_client, app):
     assert "Secret Telescope copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
 
 
+def test_items_hidden_before_any_passphrase_cannot_be_merged(auth_client, app):
+    """So a merge that nothing can undo is never made: they read as absent until an
+    owner sets a passphrase and unlocks, and then the undo has one."""
+    keep, source = (_secret(auth_client, app, n) for n in ("Telescope", "Telescope copy"))
+    assert auth_client.post(f"/api/v1/items/{keep['id']}/merge",
+                            json={"sourceId": source["id"]}).status_code == 404
+
+
+def test_undoing_a_hidden_merge_after_a_reset_waits_for_a_passphrase(auth_client, app):
+    """The keeper was unhidden, then the vault was reset. The hidden copy must not come
+    back in plain view, or hidden for good: refused, and it works after the step it names."""
+    keep, source = (_secret(auth_client, app, n) for n in ("Telescope", "Telescope copy"))
+    _unlock(auth_client)
+    undo = auth_client.post(f"/api/v1/items/{keep['id']}/merge",
+                            json={"sourceId": source["id"]}).get_json()["undo"]
+    assert auth_client.patch(f"/api/v1/items/{keep['id']}",
+                             json={"hidden": False}).status_code == 200
+    assert _reset(auth_client).status_code == 200
+
+    refused = auth_client.post("/api/v1/items/undo-merge", json=undo)
+    assert refused.status_code == 409
+    assert "Set vault passphrase" in refused.get_json()["error"]
+    assert "Then undo the merge again" in refused.get_json()["error"]
+    assert "Telescope copy" not in auth_client.get("/api/v1/items").get_data(as_text=True)
+
+    _set_phrase(auth_client)
+    assert auth_client.post("/api/v1/items/undo-merge", json=undo).status_code == 201
+
+
 def test_a_hidden_item_cannot_be_merged_into_a_visible_one(auth_client, app):
     """The visible keeper would carry the hidden item's notes and history into plain
     view for every locked session. Refused like the chat preview; nothing moves."""
@@ -2053,7 +2087,9 @@ def test_a_chat_is_known_by_the_id_after_the_item_is_renamed(path, auth_client, 
     monkeypatch.setattr("app.api.chat.get_provider", lambda: script)
     sid = _say(auth_client, path, "where's the ring?")
 
-    auth_client.patch(f"/api/v1/items/{ring['id']}", json={"name": "Item 7", "hidden": True})
+    _set_phrase(auth_client)
+    assert auth_client.patch(f"/api/v1/items/{ring['id']}",
+                             json={"name": "Item 7", "hidden": True}).status_code == 200
 
     for c in (auth_client, member):
         body = c.get(f"/api/v1/chat/sessions/{sid}").get_data(as_text=True)
@@ -2341,6 +2377,7 @@ def test_a_guess_is_not_confirmed_by_what_is_hidden_later(auth_client, app, monk
             f"/api/v1/chat/sessions/{sid}").get_json()["messages"]])
                 for sid in [*guesses.values(), by_tool]}
 
+    _set_phrase(auth_client)
     before = seen()
     assert auth_client.post("/api/v1/items", json={"name": "Nintendo Switch", "hidden": True}).status_code == 201
     assert auth_client.post("/api/v1/items", json={"name": "Pearl Earrings", "hidden": True}).status_code == 201
@@ -3322,11 +3359,11 @@ def test_a_reset_deletes_only_what_its_preview_counted(auth_client, app):
 
 
 def test_no_reset_with_no_passphrase_to_forget(auth_client, app):
-    """Any member can hide something before a passphrase exists, and the reset deleted it,
-    though setting a first one needs no old one and opens it."""
+    """Before hiding needed a passphrase, any member could hide something without one. The
+    reset deleted it, though setting a first one needs no old one and opens it."""
     member = _member(auth_client, app)
     letters = _item(member, "Grandma's Letters")
-    assert member.patch(f"/api/v1/items/{letters['id']}", json={"hidden": True}).status_code == 200
+    _hide(app, letters["id"])
 
     r = auth_client.post("/api/v1/vault/reset", json={"confirm": True, "willDestroy": 1})
 

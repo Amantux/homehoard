@@ -345,13 +345,13 @@ def test_apply_waits_for_a_stock_write_in_flight(app, api, monkeypatch):
     count = api.start(locationId=loc)
     count.count("Tape", "missing")
     revision, token = count.view()["revision"], api.c.environ_base["HTTP_AUTHORIZATION"]
-    real, holding_lock = checkout._parse_dt, threading.Event()
+    real, holding_lock = checkout.parse_due, threading.Event()
 
-    def slow(v):
+    def slow(*a):
         holding_lock.set()
         time.sleep(0.6)
-        return real(v)
-    monkeypatch.setattr(checkout, "_parse_dt", slow)
+        return real(*a)
+    monkeypatch.setattr(checkout, "parse_due", slow)
     out = {}
 
     def lend():

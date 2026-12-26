@@ -24,6 +24,9 @@ exactly one place.
 """
 from __future__ import annotations
 
+import re
+from difflib import SequenceMatcher
+
 # Score tiers. The gaps are deliberately wide so a stronger KIND of match always
 # beats a weaker one regardless of how many weak matches pile up: an exact name
 # outranks any prefix, a prefix outranks a bare substring, and a name match of
@@ -128,6 +131,56 @@ def is_confident(ranked) -> bool:
         return False  # several things share a name — never guess between them
     top, second = ranked[0][1], ranked[1][1]
     return top >= STRONG_SCORE and (top - second) >= DOMINANCE_MARGIN
+
+
+# How alike two word stems must be (difflib ratio) for one to be a typo of the other,
+# and the shortest stem worth guessing about: "tap" is one letter from too many words.
+_TYPO_RATIO = 0.8
+_TYPO_MIN = 4
+MAX_NEAR = 3
+
+
+def _stem(word: str) -> str:
+    """Singular and plural to one stem: battery, batteries, batterys -> batter."""
+    word = word[:-1] if len(word) > 3 and word.endswith("s") else word
+    for end in ("ie", "y"):
+        if len(word) - len(end) > 3 and word.endswith(end):
+            return word[:-len(end)]
+    return word
+
+
+def _stems(text: str) -> list[str]:
+    return [_stem(w) for w in re.findall(r"\w+", (text or "").casefold())]
+
+
+def near(query: str, rows, limit: int = MAX_NEAR) -> list:
+    """The rows whose NAME is a likely typo away from ``query``, best first: every word
+    of the query is close to a word of the name. Only a question to ask ("did you mean
+    …?"), never a match to act on. ``rows`` must already be what the caller may see."""
+    wanted = _stems(query)
+    if not wanted:
+        return []
+    rows = [(row, _stems(row["name"])) for row in rows]
+    scores: list[dict[str, float]] = []
+    for want in wanted:
+        matcher = SequenceMatcher(b=want, autojunk=False)
+        close: dict[str, float] = {}
+        # Each distinct word once: a big inventory repeats the same few words.
+        for word in {w for _, words in rows for w in words}:
+            if word == want:
+                close[word] = 1.0
+            elif min(len(word), len(want)) >= _TYPO_MIN:
+                matcher.set_seq1(word)
+                if (matcher.real_quick_ratio() >= _TYPO_RATIO
+                        and matcher.ratio() >= _TYPO_RATIO):
+                    close[word] = matcher.ratio()
+        scores.append(close)
+    hits = []
+    for row, words in rows:
+        best = [max((close.get(w, 0.0) for w in words), default=0.0) for close in scores]
+        if all(best):
+            hits.append((-sum(best), (row["name"] or "").casefold(), row["id"], row))
+    return [hit[3] for hit in sorted(hits, key=lambda h: h[:3])[:limit]]
 
 
 def candidate_out(row, matched_on, score=None) -> dict:

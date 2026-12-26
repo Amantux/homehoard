@@ -11,9 +11,10 @@ not a consumable, and nagging about a couch would teach people to ignore the
 list.
 """
 from sqlalchemy import func
+from sqlalchemy.orm import selectinload
 
 from ..extensions import db
-from ..models import Item, ItemHolding
+from ..models import Bin, Item, ItemHolding
 from .alerts import EXPIRING_SOON_DAYS  # alerts imports restock only inside alert_digest: no cycle
 from . import reasons, vault
 from .report_dates import expiry_state, is_snoozed, today_local
@@ -93,6 +94,9 @@ def restock_suggestions(gid, *, include_hidden=None, include_snoozed=False,
         ),
         include_hidden=include_hidden,
     )
+    from ..api.lookup import item_where  # local: api imports services
+    q = q.options(selectinload(Item.location),
+                  selectinload(Item.bin).selectinload(Bin.location))
     today = today_local(gid, now=now)
     out = []
     for item in q.all():
@@ -102,6 +106,7 @@ def restock_suggestions(gid, *, include_hidden=None, include_snoozed=False,
         if st is None or not st["isLow"]:
             continue
         st.pop("isLow")
+        st["where"] = item_where(item)
         out.append(st)
     out.sort(key=lambda s: (s["onHand"], s["name"].lower()))
     return out

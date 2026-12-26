@@ -94,6 +94,18 @@ def configured(group) -> bool:
     return bool((group.vault_passphrase_hash or "").strip())
 
 
+# What every surface that hides an item answers when there is no passphrase.
+NO_PASSPHRASE = ("There is no vault passphrase, so HomeHoard did not hide the item. A "
+                 "household owner must first set one: on the Items page, select "
+                 "Set vault passphrase.")
+
+
+def can_hide(group) -> bool:
+    """May an item go into the vault? Only with a passphrase: without one nothing can
+    unlock the vault, so the item would vanish from every list with no way back."""
+    return group is not None and configured(group)
+
+
 def set_passphrase(group, phrase: str) -> None:
     """Store the phrase as a bcrypt hash. The phrase itself is never persisted. Every open
     unlock closes, the caller's too: changing it is how an owner shuts out someone who has

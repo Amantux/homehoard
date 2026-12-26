@@ -114,6 +114,7 @@ def test_a_strangers_hidden_item_does_not_turn_off_the_operators_backup(auth_cli
     copied = _no_copying(monkeypatch)
     stranger = _register(app, "s@s.com")
     item = stranger.post("/api/v1/items", json={"name": "Stranger's Secret"}).get_json()
+    assert stranger.post("/api/v1/vault/passphrase", json={"phrase": "mine only"}).status_code == 200
     assert stranger.patch(f"/api/v1/items/{item['id']}", json={"hidden": True}).status_code == 200
     assert stranger.get("/api/v1/vault/status").get_json()["hiddenCount"] == 1
 
