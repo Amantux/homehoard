@@ -5,51 +5,63 @@ import { computed, ref } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
-import { binLabel } from '../locationTree'
+import { binLabel, locationOptions } from '../locationTree'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps({
   item: { type: Object, required: true },
   bins: { type: Array, required: true },
+  locations: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['changed'])
 const ui = useUI()
 const confirm = useConfirm()
 
-const NO_BIN = 'none'
+const NOWHERE = 'none'
 const mode = ref(null) // 'move' | 'add' while a dialog is open
 const fromId = ref('')
-const toBin = ref('')
+const to = ref('') // 'bin:<id>', 'loc:<id>' or NOWHERE
 const quantity = ref(1)
 const busy = ref(false)
 
 const holdings = computed(() => props.item.holdings || [])
 const from = computed(() => holdings.value.find((h) => h.id === fromId.value))
 const place = (h) => h?.bin?.name || h?.location?.name || 'no place'
-const targets = computed(() => props.bins.filter((b) => mode.value === 'add' || b.id !== from.value?.bin?.id))
-const inBin = (b) => holdings.value.find((h) => h.bin?.id === b.id)?.quantity
+// Every place except the one the units are in now.
+const places = computed(() => [
+  ...props.bins.map((b) => ({ value: 'bin:' + b.id, name: b.name, label: `🗃️ ${binLabel(b)}`, kind: 'bin',
+    body: { binId: b.id }, has: holdings.value.find((h) => h.bin?.id === b.id) })),
+  ...locationOptions(props.locations).map((l) => ({ value: 'loc:' + l.id, name: l.path, label: `📍 ${l.path}`, kind: 'loc',
+    body: { locationId: l.id }, has: holdings.value.find((h) => !h.bin && h.location?.id === l.id) })),
+].filter((p) => mode.value === 'add' || !p.has || p.has.id !== fromId.value))
+const groups = computed(() => [['Bins', 'bin'], ['Locations', 'loc']]
+  .map(([title, kind]) => ({ title, options: places.value.filter((p) => p.kind === kind) }))
+  .filter((g) => g.options.length))
 // Quantities have at most 3 decimal places; 0.1 + 0.2 must read 0.3.
 const newTotal = computed(() => +(Number(props.item.quantity) + (Number(quantity.value) || 0)).toFixed(3))
 const tooMany = computed(() => mode.value === 'move' && Number(quantity.value) > (from.value?.quantity || 0))
-const ready = computed(() => Boolean(toBin.value) && Number(quantity.value) > 0 && !tooMany.value
+const ready = computed(() => Boolean(to.value) && Number(quantity.value) > 0 && !tooMany.value
   && (mode.value === 'add' || Boolean(from.value)))
 
-function pickFrom(h) { fromId.value = h.id; quantity.value = h.quantity; toBin.value = '' }
+const dirty = computed(() => Boolean(to.value) || quantity.value !== (mode.value === 'move' ? from.value?.quantity : 1))
+
+function pickFrom(h) { fromId.value = h.id; quantity.value = h.quantity; to.value = '' }
 function openMove(h = holdings.value[0]) { pickFrom(h); mode.value = 'move' }
-function openAdd() { toBin.value = ''; quantity.value = 1; mode.value = 'add' }
+function openAdd() { to.value = ''; quantity.value = 1; mode.value = 'add' }
 
 async function submit() {
   if (!ready.value || busy.value) return
   busy.value = true
   const n = Number(quantity.value)
-  const name = props.bins.find((b) => b.id === toBin.value)?.name
+  const dest = places.value.find((p) => p.value === to.value)
+  const name = dest?.name
   try {
     if (mode.value === 'add') {
-      await api.post(`/items/${props.item.id}/holdings`, { binId: toBin.value, quantity: n })
+      await api.post(`/items/${props.item.id}/holdings`, { ...dest.body, quantity: n })
       ui.toast(`Added ${n} to “${name}”. The total is now ${newTotal.value}`)
     } else {
       await api.post(`/holdings/${from.value.id}/move`,
-        { toBinId: toBin.value === NO_BIN ? null : toBin.value, quantity: n })
+        { toBinId: dest?.body.binId || null, toLocationId: dest?.body.locationId || null, quantity: n })
       ui.toast(name ? `Moved ${n} to “${name}”` : `Moved ${n} out of “${place(from.value)}”`)
     }
     mode.value = null
@@ -98,27 +110,29 @@ async function removeHolding(h) {
     </div>
     <div class="choices">
       <div v-if="holdings.length">
-        <button type="button" class="secondary" @click="openMove()">Move some to another bin</button>
+        <button type="button" class="secondary" @click="openMove()">Move some to another place</button>
         <p class="muted txt-sm">The total does not change.</p>
       </div>
       <div>
-        <button type="button" class="secondary" :disabled="!bins.length" @click="openAdd">Add more stock</button>
-        <p class="muted txt-sm">{{ bins.length ? 'You have new units. The total goes up.' : 'Create a bin first.' }}</p>
+        <button type="button" class="secondary" :disabled="!bins.length && !locations.length" @click="openAdd">Add more stock</button>
+        <p class="muted txt-sm">{{ bins.length || locations.length ? 'You have new units. The total goes up.' : 'Create a bin or a location first.' }}</p>
       </div>
     </div>
 
     <BaseModal v-if="mode" :title="mode === 'move' ? `Move “${item.name}”` : `Add more “${item.name}”`"
-               width="440px" @close="mode = null">
+               width="440px" :dirty="dirty" @close="mode = null" v-slot="{ close }">
       <form @submit.prevent="submit">
         <label v-if="mode === 'move' && holdings.length > 1" class="field"><span>From</span>
           <select :value="fromId" @change="pickFrom(holdings.find((h) => h.id === $event.target.value))">
             <option v-for="h in holdings" :key="h.id" :value="h.id">{{ place(h) }} (has {{ h.quantity }})</option>
           </select></label>
-        <label class="field"><span>{{ mode === 'move' ? 'To' : 'Bin for the new units' }}</span>
-          <select v-model="toBin" required>
-            <option value="" disabled>(select a bin)</option>
-            <option v-for="b in targets" :key="b.id" :value="b.id">{{ binLabel(b) }}{{ inBin(b) ? ` (has ${inBin(b)})` : '' }}</option>
-            <option v-if="mode === 'move' && (from?.bin || from?.location)" :value="NO_BIN">No bin or location</option>
+        <label class="field"><span>{{ mode === 'move' ? 'To' : 'Place for the new units' }}</span>
+          <select v-model="to" required>
+            <option value="" disabled>(select a place)</option>
+            <optgroup v-for="g in groups" :key="g.title" :label="g.title">
+              <option v-for="p in g.options" :key="p.value" :value="p.value">{{ p.label }}{{ p.has ? ` (has ${p.has.quantity})` : '' }}</option>
+            </optgroup>
+            <option v-if="mode === 'move' && (from?.bin || from?.location)" :value="NOWHERE">No bin or location</option>
           </select></label>
         <label class="field">
           <span>{{ mode === 'move' ? `Quantity to move (${from?.quantity} in ${place(from)})` : 'Quantity to add' }}</span>
@@ -127,9 +141,9 @@ async function removeHolding(h) {
         </label>
         <p v-if="mode === 'move'" class="muted txt-sm">The total stays {{ item.quantity }}.</p>
         <p v-else class="muted txt-sm">The total goes from {{ item.quantity }} to <strong>{{ newTotal }}</strong>.
-          To divide what you already have, select “Move some to another bin” instead.</p>
+          To divide what you already have, select “Move some to another place” instead.</p>
         <div class="row buttons">
-          <button type="button" class="secondary" @click="mode = null">Cancel</button>
+          <button type="button" class="secondary" @click="close">Cancel</button>
           <button type="submit" :disabled="!ready || busy">{{ mode === 'move' ? 'Move' : 'Add stock' }}</button>
         </div>
       </form>

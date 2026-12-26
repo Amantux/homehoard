@@ -75,26 +75,39 @@ describe('ItemPlacements', () => {
   const bins = [{ id: 'b1', name: 'Red toolbox' }, { id: 'b2', name: 'Christmas' }]
   const item = { id: 'i1', name: 'Hammer', quantity: 2, holdings: [{ id: 'h1', quantity: 2, bin: bins[0] }] }
 
-  it('Move starts with no bin selected, leaves out the bin it moves from, and keeps the total', async () => {
+  it('Move starts with no place selected, leaves out the bin it moves from, and keeps the total', async () => {
     show(ItemPlacements, { item, bins })
-    await button('Move some to another bin').trigger('click')
-    expect(w.findAll('.modal option').map((o) => o.text())).toEqual(['(select a bin)', 'Christmas', 'No bin or location'])
+    await button('Move some to another place').trigger('click')
+    expect(w.findAll('.modal option').map((o) => o.text())).toEqual(['(select a place)', '🗃️ Christmas', 'No bin or location'])
     expect(button('Move').attributes('disabled')).toBeDefined()
-    await w.find('.modal select').setValue('b2')
+    await w.find('.modal select').setValue('bin:b2')
     await w.find('.modal input').setValue(5)
     expect(button('Move').attributes('disabled')).toBeDefined()
     expect(w.find('.field-error').text()).toContain('only 2')
     await w.find('.modal input').setValue(1)
     await w.find('.modal form').trigger('submit')
     await flushPromises()
-    expect(api.post).toHaveBeenCalledWith('/holdings/h1/move', { toBinId: 'b2', quantity: 1 })
+    expect(api.post).toHaveBeenCalledWith('/holdings/h1/move', { toBinId: 'b2', toLocationId: null, quantity: 1 })
+  })
+
+  it('moves units straight to a location, by its full path', async () => {
+    const garage = { id: 'l1', name: 'Garage' }
+    const locations = [garage, { id: 'l2', name: 'Shelf', parent: garage }]
+    show(ItemPlacements, { item, bins, locations })
+    await button('Move some to another place').trigger('click')
+    expect(w.findAll('.modal option').map((o) => o.text())).toContain('📍 Garage › Shelf')
+    await w.find('.modal select').setValue('loc:l2')
+    await w.find('.modal form').trigger('submit')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/holdings/h1/move', { toBinId: null, toLocationId: 'l2', quantity: 2 })
+    expect(ui.toasts.at(-1).message).toBe('Moved 2 to “Garage › Shelf”')
   })
 
   it('Add more stock says what the new total is before it adds', async () => {
     show(ItemPlacements, { item, bins })
     await button('Add more stock').trigger('click')
     expect(w.find('.modal').text()).toContain('The total goes from 2 to 3.')
-    await w.find('.modal select').setValue('b2')
+    await w.find('.modal select').setValue('bin:b2')
     await w.find('.modal form').trigger('submit')
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/items/i1/holdings', { binId: 'b2', quantity: 1 })
