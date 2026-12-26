@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The household alert digest behind the summary sensor and notification
+  messages now ships with automated consistency checks, so the numbers you
+  see always match the items actually listed.
+
 ## 1.1.73
 
 **Security**
