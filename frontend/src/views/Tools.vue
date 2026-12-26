@@ -23,6 +23,9 @@ const aiModels = ref([])
 const aiSaving = ref(false)
 const aiLoadingModels = ref(false)
 const canEditAi = ref(false)
+// Only an owner can start a background task, so only an owner sees the buttons.
+const isOwner = ref(false)
+onMounted(async () => { try { isOwner.value = !!(await api.get('/me')).isOwner } catch { /* the buttons stay hidden */ } })
 const aiLoadError = ref('')
 
 // Ollama + OpenAI point at a server (base URL); Claude + Ollama Cloud are hosted
@@ -494,7 +497,7 @@ const actions = [
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI descriptions</h2>
     <p class="muted">HomeHoard looks online (Ollama web search) for each item that has no description and saves a
       short description. Search
@@ -533,7 +536,7 @@ const actions = [
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI organize</h2>
     <p class="muted">The AI finds labels for items that have none, and proposes groupings. If the AI is
       confident and the label exists, HomeHoard adds the label itself. You review all the others. The

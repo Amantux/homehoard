@@ -95,6 +95,7 @@ async function revoke(t) {
     return
   try {
     await api.del('/tokens/' + t.id)
+    if (revealed.value?.id === t.id) revealed.value = null // a dead key: nothing to copy
     ui.toast('API key revoked')
     await load()
   } catch (e) {
@@ -133,9 +134,18 @@ function moveTab(e) {
     <h1>🔌 Home Assistant</h1>
   </div>
   <div v-if="openExposure" class="card info-card warn" role="alert" style="margin-bottom:16px">
-    <strong>Sign-in is off, and this page is not behind Home Assistant ingress.</strong>
-    Anyone who can reach this port acts as the household owner. Turn off <code>disable_auth</code>,
-    or do not publish the port.
+    <strong>Sign-in is off.</strong> Anyone who can open this address can see and change everything.
+    Turn sign-in on, or close this port.
+    <details>
+      <summary>How to do this</summary>
+      <ul class="steps">
+        <li>Home Assistant add-on: in the add-on configuration, clear the port under
+          <strong>Network</strong>. HomeHoard then opens only from the Home Assistant sidebar. To keep the
+          port and turn sign-in on, turn <code>disable_auth</code> off.</li>
+        <li>Standalone: set <code>HBOX_DISABLE_AUTH=false</code>.</li>
+        <li>Then restart HomeHoard.</li>
+      </ul>
+    </details>
   </div>
 
   <div class="tabs" role="tablist" aria-label="How you run HomeHoard">
