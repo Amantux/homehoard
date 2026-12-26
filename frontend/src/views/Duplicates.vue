@@ -37,13 +37,20 @@ const place = (i) => i.bin?.name || i.location?.name || ''
 const where = (i) => place(i) || 'No location'
 // "the item in Garage" / "the item with no location"
 const itemIn = (i) => (place(i) ? `the item in ${place(i)}` : 'the item with no location')
+// Duplicates are often in the same place, so the place then cannot tell them apart: use the
+// age (the list shows it too).
+function names(keep, source) {
+  if (where(keep) !== where(source)) return [`${itemIn(keep)} (the oldest)`, itemIn(source)]
+  return [`the oldest item (quantity ${keep.quantity})`, 'the newer item']
+}
 
 async function mergeInto(keep, source) {
   // Destructive: the confirm names both objects and says what merging means —
   // this is the ONE place a dialog belongs, not on every create.
+  const [stays, goes] = names(keep, source)
   if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge two “${keep.name}” items into one?`, body:
-    `HomeHoard keeps ${itemIn(keep)} (the oldest). It moves the quantity (${source.quantity}), places, labels ` +
-    `and photos of ${itemIn(source)} to it. Then it deletes ${itemIn(source)}. ` +
+    `HomeHoard keeps ${stays}. It moves the quantity (${source.quantity}), places, labels ` +
+    `and photos of ${goes} to it. Then it deletes ${goes}. ` +
     `The total quantity will be ${Number((keep.quantity + source.quantity).toFixed(3))}.` })) return
   merging.value = source.id
   try {
