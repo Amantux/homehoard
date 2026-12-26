@@ -11,6 +11,7 @@ const router = useRouter()
 
 const q = ref(props.initial)
 const results = ref([])
+const near = ref(false) // nothing matched: `results` are names spelled almost like it
 const searched = ref('') // the query that `results` (or `error`) answers
 const loading = ref(false)
 const error = ref('')
@@ -35,9 +36,10 @@ async function run() {
   if (!query) { results.value = []; searched.value = ''; error.value = ''; loading.value = false; return }
   loading.value = true
   try {
-    const found = (await api.get('/search?q=' + encodeURIComponent(query))).results
+    const found = await api.get('/search?near=true&q=' + encodeURIComponent(query))
     if (mine !== seq) return
-    results.value = found
+    near.value = !found.results.length && !!found.near?.length
+    results.value = near.value ? found.near : found.results
     error.value = ''
   } catch (e) {
     if (mine !== seq) return
@@ -72,6 +74,7 @@ function move(delta) {
 }
 function subtitle(r) {
   if (r.type === 'item') return '📍 ' + r.where
+  if (r.count === undefined) return [r.type === 'bin' ? 'Bin' : 'Location', r.where].filter(Boolean).join(' · ')
   const label = r.type === 'bin' ? 'Bin' : 'Location'
   const count = `${r.count} item${r.count === 1 ? '' : 's'}`
   return r.where ? `${label} · ${r.where} · ${count}` : `${label} · ${count}`
@@ -114,6 +117,8 @@ onMounted(async () => {
           Nothing matches “{{ term }}”.
         </div>
 
+        <p v-if="term && near && results.length" role="status" class="search-near">
+          Nothing matches “{{ searched }}”. Did you mean:</p>
         <div v-show="term && results.length" id="search-results" role="listbox" aria-label="Search results">
           <button v-for="(r, i) in results" :id="'search-result-' + i" :key="r.type + r.id" class="search-row"
                   role="option" :aria-selected="i === highlight" :class="{ hi: i === highlight }" @click="open(r)">
@@ -122,11 +127,11 @@ onMounted(async () => {
               <span class="search-name">{{ r.name }}</span>
               <span class="search-where">{{ subtitle(r) }}</span>
             </span>
-            <span v-if="r.type === 'item' && Number(r.quantity) !== 1" class="badge">×{{ r.quantity }}</span>
+            <span v-if="r.type === 'item' && r.quantity !== undefined && Number(r.quantity) !== 1" class="badge">×{{ r.quantity }}</span>
             <span class="search-go">→</span>
           </button>
         </div>
-        <button v-if="term && results.length" class="search-row search-all" @click="showAll">
+        <button v-if="term && results.length && !near" class="search-row search-all" @click="showAll">
           <span class="search-main">Show all items that match “{{ term }}”</span>
           <span class="search-go" aria-hidden="true">↵</span>
         </button>
@@ -142,6 +147,7 @@ onMounted(async () => {
 }
 .search-row:hover, .search-row.hi { background: var(--accent-soft); }
 .search-row:focus-visible { outline-offset: -2px; }
+.search-near { margin: 0; padding: 12px 16px 6px; font-weight: 600; overflow-wrap: anywhere; }
 .search-icon { font-size: 18px; }
 .search-main { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .search-name { font-weight: 600; }

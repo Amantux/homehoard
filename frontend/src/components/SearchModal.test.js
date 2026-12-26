@@ -50,6 +50,18 @@ describe('SearchModal', () => {
     expect(router.currentRoute.value.fullPath).toBe('/bins/2')
   })
 
+  it('offers names spelled almost like it when nothing matches, and no list of matches', async () => {
+    api.get.mockResolvedValue({ results: [], near: [{ type: 'item', id: '9', name: 'Hammer', where: 'Garage' }] })
+    await search('hamer')
+    expect(wrapper.get('.search-near').text()).toContain('Did you mean')
+    expect(wrapper.find('.search-all').exists()).toBe(false)
+    expect(wrapper.get('[role="option"]').text()).not.toContain('undefined')
+    await key('ArrowDown')
+    await key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(router.currentRoute.value.path).toBe('/items/9')
+  })
+
   it('Enter with no highlight shows every match on the Items page', async () => {
     await search('drill')
     await key('Enter')
@@ -79,7 +91,7 @@ describe('SearchModal', () => {
     wrapper.unmount()
     wrapper = mount(SearchModal, { props: { initial: 'drill' }, global: { plugins: [router] }, attachTo: document.body })
     await vi.advanceTimersByTimeAsync(10)
-    expect(api.get).toHaveBeenCalledWith('/search?q=drill')
+    expect(api.get).toHaveBeenCalledWith('/search?near=true&q=drill')
     expect(wrapper.findAll('[role="option"]')).toHaveLength(2)
   })
 })

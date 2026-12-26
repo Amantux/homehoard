@@ -39,6 +39,17 @@ def test_near_matches_only_when_the_exact_search_is_empty(seeded):
     assert _items(seeded, "q=zzz&similar=true") == ([], 0, False)
 
 
+def test_a_typo_finds_the_same_names_here_as_in_the_palette(seeded):
+    for typo, name in (("dirll", "Drill"), ("bateries", "AA batteries")):
+        assert _items(seeded, f"q={typo}&similar=true") == ([name], 1, True)
+        near = seeded.get(f"{H}/search?near=true&q={typo}").get_json()["near"]
+        assert [r["name"] for r in near] == [name]
+    # A typo of the hidden item's name finds nothing, and neither does an archived one.
+    assert _items(seeded, "q=secrte&similar=true") == ([], 0, False)
+    seeded.post(f"{H}/vault/unlock", json={"phrase": PHRASE})
+    assert _items(seeded, "q=secrte&similar=true") == (["Secret batterys"], 1, True)
+
+
 def test_callers_that_do_not_ask_get_the_exact_search(seeded):
     assert _items(seeded, "q=batterys") == ([], 0, False)
 

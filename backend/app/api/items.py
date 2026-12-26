@@ -18,7 +18,7 @@ from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
 from .lookup import item_where, item_word_match, location_path_str
 from .trash import trashed
-from ..services import money, trash
+from ..services import money, resolve, trash
 from ..services import vault
 
 bp = Blueprint("items", __name__)
@@ -144,9 +144,15 @@ def _validate_quantity(data: dict) -> None:
     produced negative inventory valuations in money.total and a non-numeric
     value 500'd in resync_item's sum() (and errored the Float column on
     Postgres). Called on every item write path."""
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
+    # Junk in these two means "not tracked" (positive_or_none), but a real number that is
+    # too large would then vanish without a word.
+    for key, label in (("minQuantity", "Restock at"), ("targetQuantity", "Restock to")):
+        if quantity_too_large(data.get(key)):
+            text = f"“{label}” is too large. Enter 999,999,999 or less."
+            abort_fields({key: text}, text)
     if "quantity" not in data or data["quantity"] is None:
         return
-    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
     # to_quantity refuses NaN/Infinity (they slip past `< 0` and then 500 or
     # serialize as the invalid-JSON token Infinity), more than 3 decimal places
     # and > 999999999.999 — the Numeric(12, 3) column would otherwise round.
@@ -356,9 +362,10 @@ def list_items():
         q = q.filter(expiring_clause(today_local(current_group())))
 
     # The text search comes last: ?similar=true (the Items page) runs the same query
-    # again with the palette's word matcher when the exact text finds nothing. Both
-    # look only at rows this session can see, so a hidden item that matches exactly
-    # gives the same answer as no item at all.
+    # again when the exact text finds nothing: with the palette's word matcher, then with
+    # the typo matcher that the palette and MCP use for "did you mean". All look only at
+    # rows this session can see, so a hidden item that matches exactly gives the same
+    # answer as no item at all.
     search = (args.get("q") or "")
     similar = False
     if search:
@@ -371,6 +378,11 @@ def list_items():
             and args.get("similar", "false").lower() == "true"):
         q = every.filter(item_word_match(search))
         total = q.count()
+        if not total:
+            names = [{"id": i, "name": name}
+                     for i, name in every.with_entities(Item.id, Item.name)]
+            q = every.filter(Item.id.in_([row["id"] for row in resolve.near(search, names)]))
+            total = q.count()
         similar = total > 0
 
     order_col = {
@@ -730,12 +742,14 @@ def purchase_item(item_id):
 
     An item kept in several places needs holdingId. Without it this is a 409 that
     changes nothing and lists the ``places``, so the caller can ask which one."""
-    from ..utils_validation import to_quantity
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 
     lock_item(_get(item_id))
     item = _get(item_id)  # as the last writer left it
     data = json_body()
     bought = to_quantity(data.get("quantity"))
+    if quantity_too_large(data.get("quantity")):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if bought is None or bought <= 0:
         abort(422, description="quantity must be a positive number with at most "
                                "3 decimal places")
