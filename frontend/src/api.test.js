@@ -27,7 +27,7 @@ describe('api errors', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(500, '<html>Bad Gateway</html>', 'text/html')))
     const e = await api.get('/items').catch((x) => x)
     expect(e.status).toBe(500)
-    expect(e.message).toBe('HomeHoard hit an error. Try again.')
+    expect(e.message).toBe('HomeHoard had an error. Try again.')
     expect(e.message).not.toContain('<html>')
   })
 
@@ -141,7 +141,7 @@ describe('streamPost errors and malformed lines', () => {
     const e = await streamPost('/chat', {}, () => {}).catch((x) => x)
     expect(e).toBeInstanceOf(ApiError)
     expect(e.status).toBe(500)
-    expect(e.message).toMatch(/^HomeHoard hit an error/)
+    expect(e.message).toMatch(/^HomeHoard had an error/)
   })
 
   it("503 JSON keeps the server's error text (ChatAssistant keys on 'provider')", async () => {

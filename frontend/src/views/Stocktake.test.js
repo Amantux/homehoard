@@ -176,7 +176,7 @@ describe('Stocktake', () => {
       await open()
       const before = api.get.mock.calls.length
       await scan('hidden-or-unknown')
-      expect(said()).toBe("That isn't in this count.")
+      expect(said()).toBe('That code is not in this count.')
       expect(api.get.mock.calls.length).toBe(before)
       expect(api.post).not.toHaveBeenCalled()
     })
@@ -199,14 +199,14 @@ describe('Stocktake', () => {
       const text = wrapper.text()
       expect(text).toContain('1 quantity will change')
       expect(text).toContain('1 counted as expected')
-      expect(text).toContain('1 item not counted yet. Not treated as missing.')
+      expect(text).toContain('1 item not counted. HomeHoard does not treat it as missing.')
     })
 
     it('applies the revision that was reviewed, after a confirm that says what happens', async () => {
       await open('/stocktakes/s?step=review')
       await click('Apply 1 change')
-      expect(ui.confirmRequest.body).toContain('1 missing item is set to 0 here, not deleted.')
-      expect(ui.confirmRequest.body).toContain("1 item you didn't count stays as it is.")
+      expect(ui.confirmRequest.body).toContain('The quantity of 1 missing item becomes 0 here. HomeHoard does not delete missing items.')
+      expect(ui.confirmRequest.body).toContain('1 item that you did not count does not change.')
       expect(api.post).not.toHaveBeenCalled()
       api.post.mockResolvedValueOnce({ ...server, status: 'applied', finishedAt: '2026-12-25T11:00:00+00:00', skipped: [] })
       ui.resolveConfirm(true)

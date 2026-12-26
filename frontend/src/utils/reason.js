@@ -192,13 +192,13 @@ function headerPhrase(rule, rows) {
     case 'warranty_expiring_soon': {
       for (const row of rows) {
         const days = row && row.reason && row.reason.params && row.reason.params.days
-        if (isPositiveInt(days)) return `warranties expiring within ${days}-day window`
+        if (isPositiveInt(days)) return `warranties that expire within ${days} days`
       }
       // No row carries a usable window: name the rule without a number.
-      return 'warranties expiring soon'
+      return 'warranties that expire soon'
     }
     case 'warranty_expired':
-      return 'warranties already expired'
+      return 'expired warranties'
     case 'overdue_checkout':
       return 'checkouts past their due date'
     case 'maintenance_overdue':
@@ -206,9 +206,9 @@ function headerPhrase(rule, rows) {
     case 'item_expiring_soon': {
       for (const row of rows) {
         const days = row && row.reason && row.reason.params && row.reason.params.days
-        if (isPositiveInt(days)) return `items expiring within ${days}-day window`
+        if (isPositiveInt(days)) return `items that expire within ${days} days`
       }
-      return 'items expiring soon'
+      return 'items that expire soon'
     }
     case 'item_expired':
       return 'items past their expiry date'

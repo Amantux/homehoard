@@ -23,8 +23,8 @@ const result = computed(() => {
 })
 const where = computed(() => [
   props.row.bin && `🗃️ ${props.row.bin}`,
-  `${props.row.recorded} on record here`,
-  props.row.otherPlaces > 0 && 'also kept elsewhere',
+  `${props.row.recorded} recorded here`,
+  props.row.otherPlaces > 0 && 'also in other places',
 ].filter(Boolean).join(' · '))
 
 async function edit() {

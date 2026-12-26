@@ -46,7 +46,7 @@ async function init() {
   try {
     isOwner.value = !!(await api.get('/me')).isOwner
   } catch (e) {
-    meError.value = e.message || 'Could not check your permissions.'
+    meError.value = e.message || 'Try again.'
     loading.value = false
     return
   }
@@ -91,14 +91,14 @@ async function create() {
 }
 
 async function revoke(t) {
-  if (!await confirm({ title: `Revoke the token “${t.name}”?`, body: 'Anything using it will stop working immediately.', confirmLabel: 'Revoke', danger: true }))
+  if (!await confirm({ title: `Revoke the API key “${t.name}”?`, body: 'Everything that uses this key stops working immediately.', confirmLabel: 'Revoke', danger: true }))
     return
   try {
     await api.del('/tokens/' + t.id)
-    ui.toast('Token revoked')
+    ui.toast('API key revoked')
     await load()
   } catch (e) {
-    ui.error('Could not revoke: ' + e.message)
+    ui.error('Cannot revoke the key: ' + e.message)
   }
 }
 
@@ -107,7 +107,7 @@ async function copy(text) {
     await navigator.clipboard.writeText(text)
     ui.toast('Copied to clipboard')
   } catch (e) {
-    ui.error('Could not copy — select and copy manually.')
+    ui.error('Cannot copy. Select the text and copy it yourself.')
   }
 }
 
@@ -125,15 +125,14 @@ const mcpUrl = computed(() => {
     <h1>🔌 Home Assistant</h1>
   </div>
   <p class="muted" style="margin:-8px 0 20px;max-width:640px">
-    HomeHoard plugs into Home Assistant for inventory sensors, a warranties &amp;
-    maintenance calendar, voice, and an AI chat assistant that can search your
-    stuff and check things in and out.
+    HomeHoard gives Home Assistant inventory sensors and a calendar of warranties and
+    maintenance. You can also find items and check them in and out by voice or AI chat.
   </p>
 
   <div v-if="openExposure" class="card info-card warn" role="alert" style="margin-bottom:16px">
-    <strong>Login is disabled and this page isn't behind Home Assistant ingress.</strong>
-    Anyone who can reach this port is the household owner. Turn <code>disable_auth</code> off,
-    or stop publishing the port.
+    <strong>Sign-in is off, and this page is not behind Home Assistant ingress.</strong>
+    Anyone who can reach this port is the household owner. Turn off <code>disable_auth</code>,
+    or do not publish the port.
   </div>
 
   <!-- Owner-only: is the MCP sidecar serving, and if not, why and the fix -->
@@ -141,11 +140,11 @@ const mcpUrl = computed(() => {
 
   <!-- Add-on users: zero-config reassurance -->
   <div class="card info-card" style="margin-bottom:16px">
-    <strong>🎉 Running the HomeHoard add-on?</strong>
+    <strong>Do you use the HomeHoard add-on?</strong>
     <p class="muted" style="margin:6px 0 0">
-      You’re already connected — Home Assistant auto-discovers the add-on and no
-      token is needed. Everything below is only for connecting a
-      <em>standalone</em> HomeHoard to Home Assistant.
+      Home Assistant finds the add-on itself, and the integration does not need an API key from
+      you. You need an API key only to connect a <em>standalone</em> HomeHoard, or an MCP client
+      that must have one.
     </p>
   </div>
 
@@ -153,48 +152,50 @@ const mcpUrl = computed(() => {
   <div class="card" style="margin-bottom:16px">
     <h2>Voice &amp; AI chat assistant</h2>
     <p class="muted" style="margin-top:0">
-      The easiest way to talk to your inventory — <em>“where’s my drill?”</em>,
-      <em>“check out the projector to Sam”</em> — is Home Assistant’s
-      <strong>MCP Client</strong> with any LLM-powered Assist pipeline. It calls
-      HomeHoard directly, so there are no sentences to install.
+      Ask <em>“Where is my drill?”</em> or say <em>“Check out the projector to Sam.”</em> To do
+      this, use the Home Assistant <strong>MCP Client</strong> with an Assist pipeline that has
+      an LLM. You do not need to install voice sentences.
     </p>
     <ol class="steps">
       <li>In Home Assistant: <strong>Settings → Devices &amp; Services → Add
         Integration → Model Context Protocol</strong>.</li>
-      <li>Point it at the HomeHoard MCP server:</li>
+      <li>Enter the address of the HomeHoard MCP server:</li>
     </ol>
     <div class="code-row">
       <code>{{ mcpUrl }}</code>
       <button class="secondary sm" @click="copy(mcpUrl)">Copy</button>
     </div>
     <p class="muted" style="font-size:0.82rem;margin-bottom:0">
-      Add-on installs expose this automatically. Standalone: run the bundled
-      <code>mcp_server.py</code> (port 7766) and, if app auth is on, set
-      <code>HBOX_MCP_API_TOKEN</code> to a token below.
+      With the add-on, replace the host in this address with the hostname on the add-on’s info
+      page. Home Assistant 2026.11 or later can find the add-on’s server itself. The add-on is
+      not offered while MCP needs an API key, because the Home Assistant MCP client has no
+      field for a key.
+      For a standalone HomeHoard, run <code>mcp_server.py</code> (port 7766). If sign-in is on, set
+      <code>HBOX_MCP_API_TOKEN</code> to an API key that you create below.
     </p>
   </div>
 
   <!-- API tokens -->
   <div v-if="meError" class="card">
-    <h2 style="margin-top:0">API tokens</h2>
+    <h2 style="margin-top:0">API keys</h2>
     <div class="load-error">
-      <span>Couldn’t check your permissions — {{ meError }}</span>
+      <span>Cannot check your permissions. {{ meError }}</span>
       <button class="secondary sm" @click="init">Retry</button>
     </div>
   </div>
 
   <div v-else-if="!isOwner" class="card">
-    <h2 style="margin-top:0">API tokens</h2>
-    <p class="muted" style="margin:0">Only the household owner can manage API keys.</p>
+    <h2 style="margin-top:0">API keys</h2>
+    <p class="muted" style="margin:0">Only a household owner can manage API keys.</p>
   </div>
 
   <div v-else class="card">
     <div class="row" style="margin-bottom:6px">
-      <h2 style="margin:0;flex:1">API tokens</h2>
+      <h2 style="margin:0;flex:1">API keys</h2>
     </div>
     <p class="muted" style="margin-top:0">
-      Generate a token to connect a standalone HomeHoard when app authentication
-      is enabled. Paste it into the HomeHoard integration’s “API token” field.
+      If sign-in is on, a standalone HomeHoard needs an API key to connect to Home Assistant.
+      Create a key, then paste it into the “API key” field of the HomeHoard integration.
     </p>
 
     <!-- One-time reveal of a freshly created token -->
@@ -202,7 +203,7 @@ const mcpUrl = computed(() => {
       <div class="row" style="gap:8px;align-items:flex-start">
         <span style="font-size:18px;line-height:1.2">🔑</span>
         <div style="flex:1;min-width:0">
-          <strong>Copy your new token now — it won’t be shown again.</strong>
+          <strong>Copy your new API key now. HomeHoard shows it only once.</strong>
           <div class="code-row" style="margin-top:8px">
             <code class="tok">{{ revealed.token }}</code>
             <button class="sm" @click="copy(revealed.token)">Copy</button>
@@ -214,7 +215,7 @@ const mcpUrl = computed(() => {
 
     <div class="row wrap" style="align-items:flex-end;gap:10px;margin:14px 0">
       <label class="field fill" style="margin:0;max-width:280px">
-        <span>Token name</span>
+        <span>Key name</span>
         <input v-model="newName" placeholder="e.g. Home Assistant" @keyup.enter="create" />
       </label>
       <label class="field" style="margin:0;max-width:170px">
@@ -237,27 +238,26 @@ const mcpUrl = computed(() => {
         <span>Expires (optional)</span>
         <input v-model="newExpires" type="date" />
       </label>
-      <button :disabled="creating" @click="create">{{ creating ? 'Generating…' : 'Generate token' }}</button>
+      <button :disabled="creating" @click="create">{{ creating ? 'Creating…' : 'Create API key' }}</button>
     </div>
 
     <p v-if="newScope === 'debug'" class="muted" style="margin:0 0 12px">
-      A debug key reads this add-on’s own logs, recent errors and timings — and
-      nothing else. It can’t reach the API or the voice-assistant tools. Logs can
-      include sign-in email addresses and error details, so treat it like a
-      password and delete it when you’re done. Turn on <code>mcp_debug_tools</code>
-      in the add-on configuration for it to do anything.
+      Logs can include sign-in email addresses and error details. Keep this key secret, like a
+      password, and revoke it after use. A debug key reads only the logs, recent errors and timings
+      of this add-on. It cannot use the API or the voice assistant tools. The key works only if you
+      turn on <code>mcp_debug_tools</code> in the add-on configuration.
     </p>
 
     <div v-if="loading" class="skeleton" style="height:80px"></div>
 
     <div v-else-if="loadError" class="load-error">
-      <span>Couldn’t load tokens — {{ loadError }}</span>
+      <span>Cannot load the API keys. {{ loadError }}</span>
       <button class="secondary sm" @click="load">Retry</button>
     </div>
 
     <table v-else-if="tokens.length">
       <thead>
-        <tr><th>Name</th><th>Scope</th><th>Access</th><th>Token</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
+        <tr><th>Name</th><th>Scope</th><th>Access</th><th>Key</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr>
       </thead>
       <tbody>
         <tr v-for="t in tokens" :key="t.id">
@@ -275,8 +275,8 @@ const mcpUrl = computed(() => {
       </tbody>
     </table>
 
-    <EmptyState v-else icon="🔑" title="No API tokens yet"
-                hint="Generate one above to connect a standalone HomeHoard to Home Assistant." />
+    <EmptyState v-else icon="🔑" title="No API keys yet"
+                hint="Create a key above to connect a standalone HomeHoard to Home Assistant." />
   </div>
 </template>
 

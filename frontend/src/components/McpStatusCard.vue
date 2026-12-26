@@ -28,7 +28,7 @@ onMounted(load)
   <div v-if="loading" class="skeleton" style="height:56px;margin-bottom:16px"></div>
 
   <div v-else-if="error" class="card load-error" style="margin-bottom:16px">
-    <span>Couldn’t check whether MCP is running — {{ error }}</span>
+    <span>Cannot read the MCP status. {{ error }}</span>
     <button class="secondary sm" @click="load">Retry</button>
   </div>
 
@@ -37,11 +37,11 @@ onMounted(load)
     <strong>MCP is turned on but not running.</strong>
     <template v-if="status.refusal">
       <p style="margin:6px 0 0">{{ status.refusal.message }}</p>
-      <p style="margin:6px 0 0"><strong>To fix it:</strong> {{ status.refusal.fix }}</p>
+      <p style="margin:6px 0 0"><strong>What to do:</strong> {{ status.refusal.fix }}</p>
     </template>
     <p v-else style="margin:6px 0 0">
-      Voice and Assist can’t reach HomeHoard until it is. No specific cause was
-      recorded: check the add-on log, then restart the add-on.
+      Voice and Assist cannot reach HomeHoard until MCP runs. HomeHoard has no
+      record of the cause. Check the add-on log, then restart the add-on.
     </p>
     <div style="margin-top:10px">
       <button class="secondary sm" @click="load">Check again</button>
@@ -50,8 +50,8 @@ onMounted(load)
 
   <p v-else-if="status && status.enabled" class="muted" data-testid="mcp-ok"
      style="margin:0 0 16px;font-size:0.88rem">
-    <span aria-hidden="true">●</span> MCP is running —
-    {{ status.keyRequired ? 'every client needs an MCP API key.' : 'no key is required on the Home Assistant network.' }}
+    <span aria-hidden="true">●</span> MCP is running.
+    {{ status.keyRequired ? 'Every client needs an MCP API key.' : 'Clients on the Home Assistant network do not need a key.' }}
   </p>
 
   <p v-else-if="status" class="muted" data-testid="mcp-off" style="margin:0 0 16px;font-size:0.88rem">

@@ -59,8 +59,8 @@ async function create() {
   </div>
   <div v-else class="card">
     <EmptyState icon="🗃️" title="No bins yet"
-                hint="A bin lives in a location and holds a collection of items.">
-      <button @click="showCreate = true">Create a bin</button>
+                hint="A bin is in a location and holds items.">
+      <button @click="showCreate = true">Create bin</button>
     </EmptyState>
   </div>
 

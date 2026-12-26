@@ -51,9 +51,9 @@ onMounted(async () => {
 
 const suggestions = [
   'Where is my drill?',
-  "What's in the garage?",
-  'Search for winter clothes',
-  'List my labels',
+  'What is in the garage?',
+  'Find my winter clothes',
+  'Show my labels',
 ]
 
 function toggle() {
@@ -104,7 +104,7 @@ async function sendStream(message) {
         a.content = content
         a.actions = ev.actions || []
         a.bugReportSummary = summary
-      } else if (ev.type === 'error') { errored = new Error(ev.error || 'Something went wrong.') }
+      } else if (ev.type === 'error') { errored = new Error(ev.error || 'An error occurred. Try again.') }
     })
   } catch (e) {
     if (!msgs.value[idx].content) msgs.value.splice(idx, 1)
@@ -129,7 +129,7 @@ async function confirmMerge(a) {
     a.merged = true
     ui.dataChanged()
   } catch (e) {
-    a.err = e.message || 'Could not merge those.'
+    a.err = e.message || 'Cannot merge the items.'
   } finally {
     a.busy = false
   }
@@ -146,7 +146,7 @@ async function undoMerge(a) {
     ui.dataChanged()
   } catch (e) {
     if (e.status === 404) { a.merged = false; a.undone = true } // already gone counts as undone
-    else a.err = e.message || 'Could not undo that merge.'
+    else a.err = e.message || 'Cannot undo the merge.'
   } finally {
     a.busy = false
   }
@@ -168,7 +168,7 @@ async function send(text) {
       aiStatus.value = { enabled: false, provider: '' }
       if (msgs.value.length && msgs.value[msgs.value.length - 1].role === 'user') msgs.value.pop()
     } else {
-      msgs.value.push({ role: 'assistant', error: true, content: e.message || 'Something went wrong.' })
+      msgs.value.push({ role: 'assistant', error: true, content: e.message || 'An error occurred. Try again.' })
     }
   } finally {
     busy.value = false
@@ -201,12 +201,12 @@ async function send(text) {
         <div ref="body" class="pbody" role="log" aria-live="polite" aria-label="Conversation">
           <div v-if="!msgs.length" class="empty">
             <template v-if="notConfigured">
-              <p class="muted">🔌 No AI provider is set up yet. An instance admin can wire one up in
+              <p class="muted">🔌 There is no AI provider. The owner of the first household can set one up in
                 <router-link to="/tools" @click="toggle">Tools → AI provider</router-link>
-                (Ollama, a local OpenAI-compatible model, or Claude).</p>
+                (for example Ollama, a local OpenAI-compatible model or Claude).</p>
             </template>
             <template v-else>
-              <p class="muted">Ask about your inventory — where something is, what's in a location, or to tag an item.</p>
+              <p class="muted">Ask where an item is or what is in a location. You can also ask for changes, for example to add a label.</p>
               <button v-for="s in suggestions" :key="s" class="chip" @click="send(s)">{{ s }}</button>
             </template>
           </div>
@@ -243,7 +243,7 @@ async function send(text) {
 
         <div class="pfoot">
           <input ref="inputEl" v-model="input" class="pinput"
-                 :placeholder="notConfigured ? 'Set up an AI provider to chat' : 'Ask the assistant…'"
+                 :placeholder="notConfigured ? 'Set up an AI provider first' : 'Ask the assistant…'"
                  :disabled="busy || notConfigured" @keyup.enter="send()"
                  aria-label="Message the assistant" />
           <button class="send" :disabled="busy || notConfigured || !input.trim()" @click="send()">{{ busy ? 'Sending…' : 'Send' }}</button>

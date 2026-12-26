@@ -30,8 +30,8 @@ async function submit() {
   ui.toast('Label saved'); showModal.value = false; await load()
 }
 async function remove(l) {
-  if (!(await confirm({ title: `Delete label "${l.name}"?`, body: 'It is removed from every item that carries it. The items themselves are kept.', confirmLabel: 'Delete label', danger: true }))) return
-  await api.del('/labels/' + l.id); ui.toast('Deleted'); await load()
+  if (!(await confirm({ title: `Delete label "${l.name}"?`, body: 'This removes the label from every item that has it. It does not delete the items.', confirmLabel: 'Delete label', danger: true }))) return
+  await api.del('/labels/' + l.id); ui.toast('Label deleted'); await load()
 }
 </script>
 
@@ -57,7 +57,7 @@ async function remove(l) {
       </div>
     </div>
   </div>
-  <div v-else class="card"><EmptyState icon="🏷️" title="No labels" hint="Create labels to tag and filter items.">
+  <div v-else class="card"><EmptyState icon="🏷️" title="No labels yet" hint="Use labels to group and filter items.">
     <button @click="openNew">Add label</button></EmptyState></div>
 
   <BaseModal v-if="showModal" @close="showModal = false" v-slot="{ titleId }">

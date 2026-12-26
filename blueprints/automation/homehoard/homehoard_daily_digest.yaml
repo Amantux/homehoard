@@ -1,12 +1,13 @@
 blueprint:
   name: HomeHoard daily digest
   description: >-
-    Once a day, tells a phone what is running low and which maintenance is
-    overdue, with buttons to act on it from the notification. A "Bought" button
-    adds the amount it names to HomeHoard. A "Done" button marks the maintenance
-    done and schedules the next occurrence. Nothing is sent on a day with nothing
-    to report. Needs the HomeHoard integration, and the Home Assistant Companion
-    app for the buttons.
+    Once a day, this automation sends a notification to a phone. It lists low items,
+    overdue maintenance and overdue checkouts. A "Bought" button adds the amount on
+    the button to HomeHoard. A "Done" button marks the maintenance as done. If the
+    task repeats, HomeHoard schedules the next one. A "Returned" button checks in the
+    item. If there is nothing to report, there is no notification. You need the
+    HomeHoard integration. For the buttons, you also need the Home Assistant
+    Companion app.
   domain: automation
   author: Amantux
   source_url: https://raw.githubusercontent.com/Amantux/homehoard/main/blueprints/automation/homehoard/homehoard_daily_digest.yaml
@@ -15,16 +16,16 @@ blueprint:
   input:
     time:
       name: Time
-      description: When to send the digest.
+      description: The time to send the notification.
       default: "08:00:00"
       selector:
         time:
     notifier:
       name: Notifier
       description: >-
-        The Companion app's notify action, such as mobile_app_my_phone (find
-        yours under Developer Tools, Actions, by searching for
-        notify.mobile_app). A notify group of Companion apps works too.
+        The notify action of the Companion app, for example mobile_app_my_phone. To find
+        it, open Developer Tools, then Actions, and search for notify.mobile_app. You can
+        also use a notify group of Companion apps.
       selector:
         text:
 

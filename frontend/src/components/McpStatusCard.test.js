@@ -39,13 +39,13 @@ describe('McpStatusCard', () => {
 
   it('still warns, without inventing a cause, when none was recorded', async () => {
     const w = await mountWith({ ...base, running: false })
-    expect(w.get('[data-testid="mcp-down"]').text()).toContain('No specific cause was recorded')
+    expect(w.get('[data-testid="mcp-down"]').text()).toContain('HomeHoard has no record of the cause')
   })
 
   it('is quiet when running, and says whether keys are required', async () => {
     let w = await mountWith(base)
     expect(w.find('[data-testid="mcp-down"]').exists()).toBe(false)
-    expect(w.get('[data-testid="mcp-ok"]').text()).toContain('no key is required')
+    expect(w.get('[data-testid="mcp-ok"]').text()).toContain('do not need a key')
     w = await mountWith({ ...base, keyRequired: true })
     expect(w.get('[data-testid="mcp-ok"]').text()).toContain('needs an MCP API key')
   })

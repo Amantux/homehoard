@@ -52,8 +52,8 @@ export const useAuth = defineStore('auth', {
         await this.login(payload.email, payload.password)
       } catch (e) {
         if (e?.status !== 401) throw e
-        const err = new Error("You couldn't be signed in with that email and password. "
-          + 'If you have registered with this email before, sign in with that password instead.')
+        const err = new Error('HomeHoard cannot sign you in with that email and password. '
+          + 'If you registered with this email before, sign in with the password that you used then.')
         err.signInInstead = true
         throw err
       }

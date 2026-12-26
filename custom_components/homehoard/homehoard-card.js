@@ -102,7 +102,7 @@ class HomeHoardCard extends HTMLElement {
       });
       return res?.response?.speech || "Done.";
     } catch (err) {
-      return "Error: " + (err?.message || err?.error || "service call failed");
+      return "Error: " + (err?.message || err?.error || "The action did not work. Try again.");
     }
   }
 
@@ -164,11 +164,11 @@ class HomeHoardCard extends HTMLElement {
         <div class="tiles" id="tiles"></div>
 
         <div class="section">
-          <h3>Find something</h3>
+          <h3>Find an item</h3>
           <div class="row">
             <input id="q" placeholder="Item, bin, or location…" />
             <button id="locate">Where is it?</button>
-            <button class="sec" id="contents">What's inside?</button>
+            <button class="sec" id="contents">What is inside?</button>
           </div>
           <div class="answer" id="ans_find"></div>
         </div>
@@ -247,7 +247,7 @@ class HomeHoardCard extends HTMLElement {
       ["Value", this._fmtValue(this._num("total_value", null))],
       ["Checked out", this._num("checked_out")],
       ["Warranties 30d", this._num("warranties_expiring_30d")],
-      ["Maint. overdue", this._num("maintenance_overdue")],
+      ["Overdue tasks", this._num("maintenance_overdue")],
     ];
     $("tiles").innerHTML = tiles
       .map(([l, v]) => `<div class="tile"><div class="v">${this._esc(v)}</div><div class="l">${this._esc(l)}</div></div>`)
@@ -259,7 +259,7 @@ class HomeHoardCard extends HTMLElement {
       ? checked.map((i) =>
           `<li><span>${this._esc(i.name)}</span>${i.to ? `<span class="muted">→ ${this._esc(i.to)}</span>` : ""}` +
           `${i.overdue ? `<span class="badge warn">${severityLabel("overdue")}</span>` : ""}</li>`).join("")
-      : `<li class="muted">Nothing is checked out.</li>`;
+      : `<li class="muted">No items are checked out.</li>`;
 
     const recent = this._attr("total_items", "recent");
     $("recent").innerHTML = recent.length
@@ -294,7 +294,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "homehoard-card",
   name: "HomeHoard Card",
-  description: "Inventory overview, quick actions, checkouts, recent items & locations.",
+  description: "Shows your inventory, checked out items, recent items and locations. You can also find items and check them in or out.",
   preview: true,
   documentationURL: "https://github.com/Amantux/homehoard",
 });

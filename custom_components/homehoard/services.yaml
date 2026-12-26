@@ -1,13 +1,13 @@
 locate:
   name: Locate
   description: >-
-    Find items, bins, or locations in HomeHoard and where they are. Returns a
-    structured result plus a ready-to-speak sentence — handy for notifications,
-    messaging (Telegram, etc.), and voice.
+    Find items, bins or locations in HomeHoard. The response has the results and a
+    sentence that says where they are. You can use the sentence in a notification,
+    a message or a voice reply.
   fields:
     query:
       name: Query
-      description: What to look for (name, label, brand, model, or serial).
+      description: The name, label, brand, model or serial number to find.
       required: true
       example: drill
       selector:
@@ -16,12 +16,11 @@ locate:
 check_out:
   name: Check out
   description: >-
-    Check an item out of HomeHoard (mark it as not here / lent out) by name.
-    Handy from automations or voice — "check out the drill".
+    Check out an item in HomeHoard. The item is then recorded as not here.
   fields:
     name:
       name: Name
-      description: The item to check out (name, label, brand, model, or serial).
+      description: The name, label, brand, model or serial number of the item to check out.
       required: true
       example: drill
       selector:
@@ -30,11 +29,11 @@ check_out:
 check_in:
   name: Check in
   description: >-
-    Check an item back into HomeHoard (mark it as here) by name.
+    Check in an item in HomeHoard. The item is then recorded as here.
   fields:
     name:
       name: Name
-      description: The item to check back in.
+      description: The name, label, brand, model or serial number of the item to check in.
       required: true
       example: drill
       selector:
@@ -43,12 +42,12 @@ check_in:
 contents:
   name: Contents
   description: >-
-    List what's inside a named bin or location. Returns the items (and any
-    bins) plus a ready-to-speak sentence.
+    List what is in a bin or location. The response has the items, the bins and a
+    sentence that you can use in a voice reply.
   fields:
     query:
       name: Query
-      description: The bin or location to look inside.
+      description: The name of the bin or location.
       required: true
       example: garage
       selector:

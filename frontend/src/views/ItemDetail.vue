@@ -124,13 +124,13 @@ async function editHolding(h, qty) {
 }
 async function removeHolding(h) {
   const where = h.bin?.name || h.location?.name || 'Unassigned'
-  if (!(await confirm({ title: `Remove the placement in ${where}?`, body: `“${item.value.name}” is no longer recorded there.`, confirmLabel: 'Remove placement', danger: true }))) return
+  if (!(await confirm({ title: `Remove the placement in ${where}?`, body: `This removes the quantity there (${h.quantity}) from the total of “${item.value.name}”.`, confirmLabel: 'Remove placement', danger: true }))) return
   try { await api.del(`/holdings/${h.id}`); await loadAll() } catch (e) { ui.error(e.message) }
 }
 function openMove(h) { moveFor.value = h; moveForm.value = { toBinId: '', quantity: h.quantity } }
 async function doMove() {
   const q = Number(moveForm.value.quantity)
-  if (!(q > 0)) { ui.error('Enter a quantity to move'); return }
+  if (!(q > 0)) { ui.error('Enter a quantity greater than 0.'); return }
   try {
     await api.post(`/holdings/${moveFor.value.id}/move`,
       { toBinId: moveForm.value.toBinId || null, quantity: q })
@@ -139,7 +139,7 @@ async function doMove() {
 }
 
 async function remove() {
-  if (!(await confirm({ title: `Delete “${item.value.name}”?`, body: 'Its placements, photos, maintenance and checkout history are deleted too. This can’t be undone.', confirmLabel: 'Delete item', danger: true }))) return
+  if (!(await confirm({ title: `Delete “${item.value.name}”?`, body: 'This also deletes its placements, photos, maintenance and checkout history. You cannot undo this.', confirmLabel: 'Delete item', danger: true }))) return
   try {
     await api.del('/items/' + id)
   } catch (e) {
@@ -160,9 +160,9 @@ async function describe() {
     // Only trust http(s) source links (guard against javascript:/data: URLs).
     const sources = (r.sources || []).filter((s) => /^https?:\/\//i.test(s))
     described.value = { description: r.description, sources }
-    ui.toast('Searchable description added')
+    ui.toast('Description for search saved')
   } catch (e) {
-    ui.error(e.message || 'Could not describe this item.')
+    ui.error(e.message || 'Cannot describe this item.')
   } finally { describing.value = false }
 }
 
@@ -228,7 +228,7 @@ async function addVideo(entryId = null) {
   } catch (e) {
     // Kept next to the field rather than a toast that vanishes: the message
     // says which part of the link is wrong.
-    videoError.value = e.message || 'Could not add that video'
+    videoError.value = e.message || 'Cannot add the video.'
   } finally {
     videoBusy.value = false
   }
@@ -251,7 +251,7 @@ async function uploadVideo(ev, entryId = null) {
     await loadAll()
     ui.toast('Video uploaded')
   } catch (e) {
-    videoError.value = e.message || 'Could not upload that video'
+    videoError.value = e.message || 'Cannot upload the video.'
   } finally {
     videoBusy.value = false
     ev.target.value = ''
@@ -259,13 +259,13 @@ async function uploadVideo(ev, entryId = null) {
 }
 
 async function removeVideo(v) {
-  if (!(await confirm({ title: `Remove “${v.title || 'this video'}”?`, body: 'The item and its history are not affected.', confirmLabel: 'Remove video', danger: true }))) return
+  if (!(await confirm({ title: `Remove “${v.title || 'this video'}”?`, body: 'The item and its history do not change.', confirmLabel: 'Remove video', danger: true }))) return
   try {
     await api.del(`/videos/${v.id}`)
     await loadAll()
     ui.toast('Video removed')
   } catch (e) {
-    ui.error(e.message || 'Could not remove that video')
+    ui.error(e.message || 'Cannot remove the video.')
   }
 }
 
@@ -277,11 +277,11 @@ async function uploadFile(file) {
   form.append('name', file.name)
   try {
     item.value = await api.upload(`/items/${id}/attachments`, form)
-    ui.toast('Attachment uploaded')
+    ui.toast('File uploaded')
   } catch (e) {
     // Previously unhandled: an oversized or rejected upload threw into a void
     // and the user saw nothing happen at all.
-    ui.error(e.message || 'Could not upload that file')
+    ui.error(e.message || 'Cannot upload the file.')
   }
 }
 function upload(e) { uploadFile(e.target.files[0]) }
@@ -292,7 +292,7 @@ async function addMaint() {
   await api.post(`/items/${id}/maintenance`, newMaint.value)
   newMaint.value = { name: '', cost: 0, scheduledDate: '', completedDate: '', recurMonths: null }
   maint.value = await api.get(`/items/${id}/maintenance`)
-  ui.toast('Maintenance logged')
+  ui.toast('Maintenance added')
 }
 </script>
 
@@ -327,7 +327,7 @@ async function addMaint() {
       <template v-else>
         <button class="danger secondary" @click="remove">Delete</button>
         <button class="secondary" :disabled="describing" @click="describe"
-          title="Look this item up online and store a searchable description">
+          title="Find this item online and save a description for search">
           {{ describing ? 'Searching…' : '✨ Describe' }}</button>
         <button @click="editing = true">Edit</button>
       </template>
@@ -364,8 +364,8 @@ async function addMaint() {
               </div>
             </template>
             <template v-else>
-              <strong>✅ It's here</strong>
-              <div class="muted txt-sm">Available in inventory.</div>
+              <strong>✅ Here</strong>
+              <div class="muted txt-sm">The item is not checked out.</div>
             </template>
           </div>
           <button v-if="item.checkedOut" @click="checkIn">Check in</button>
@@ -455,9 +455,9 @@ async function addMaint() {
                 title="Remove this placement" @click="removeHolding(h)">✕</button>
             </div>
             <div class="row" style="gap:8px;margin-top:10px;align-items:flex-end">
-              <label class="field fill"><span>Add placement — bin</span>
+              <label class="field fill"><span>Add to a bin</span>
                 <select v-model="placement.binId">
-                  <option value="">(choose a bin)</option>
+                  <option value="">(select a bin)</option>
                   <option v-for="b in bins" :key="b.id" :value="b.id">{{ b.name }}</option>
                 </select></label>
               <label class="field" style="width:88px"><span>Qty</span>
@@ -472,10 +472,10 @@ async function addMaint() {
             <label class="field"><span>Description</span><textarea v-model="item.description" rows="2"></textarea></label>
             <div class="row">
               <label class="field fill"><span>Quantity</span><input type="number" v-model.number="item.quantity" /></label>
-              <label class="field fill" title="At or below this, the item shows on the Restock list. Leave blank for things that aren't consumables.">
-                <span>Min (restock at)</span>
+              <label class="field fill" title="If the quantity is at or below this number, the item shows on the Restock page. Leave this blank for no reminder.">
+                <span>Minimum</span>
                 <input type="number" min="0" v-model.number="item.minQuantity" placeholder="—" /></label>
-              <label class="field fill" title="Restock suggests buying enough to reach this.">
+              <label class="field fill" title="The Restock page tells you to buy enough to reach this number.">
                 <span>Target</span>
                 <input type="number" min="0" v-model.number="item.targetQuantity" placeholder="—" /></label>
               <label class="field fill"><span>Bin</span>
@@ -508,7 +508,7 @@ async function addMaint() {
             <div class="row">
               <label class="field fill"><span>Warranty expires</span>
                 <input type="date" :value="dateInput(item.warrantyExpires)" @input="item.warrantyExpires=$event.target.value" /></label>
-              <label class="field fill" title="When this item expires — clearing the date removes it."><span>Expires</span>
+              <label class="field fill" title="The date when this item expires. Clear it if there is no date."><span>Expires</span>
                 <input type="date" :value="dateInput(item.expiresOn)" @input="item.expiresOn=$event.target.value" /></label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.lifetimeWarranty" /> Lifetime</label>
               <label class="row" style="gap:6px;margin-top:20px"><input type="checkbox" v-model="item.insured" /> Insured</label>
@@ -584,7 +584,7 @@ async function addMaint() {
           <td>{{ money(m.cost) }}</td>
         </tr></tbody>
       </table>
-      <p v-else class="muted">No maintenance logged.</p>
+      <p v-else class="muted">No maintenance yet.</p>
       <div class="divider"></div>
       <div class="row wrap" style="align-items:flex-end;gap:10px">
         <label class="field fill" style="margin:0;min-width:160px"><span>Task</span><input v-model="newMaint.name" placeholder="e.g. Oil change" /></label>
@@ -600,9 +600,8 @@ async function addMaint() {
     <div v-show="tab==='videos'" class="card">
       <h2 style="margin:0 0 4px">How it works</h2>
       <p class="muted" style="margin:0 0 12px;font-size:0.85rem">
-        Videos for the thing itself. For a clip about one job — changing a
-        filter, replacing a belt — add it to that task under Maintenance, so it
-        is in front of you when the job comes due.
+        Add videos about this item here. If a video is about one task, for example how to
+        change a filter, add it to that task in Maintenance.
       </p>
 
       <div v-if="itemVideos.length" class="video-list">
@@ -621,16 +620,14 @@ async function addMaint() {
       </div>
 
       <p v-else class="muted" style="margin:0 0 12px">
-        No videos yet. Paste a link to a manual walkthrough or teardown — or
-        upload a clip of your own — so you can see how it works without hunting
-        for it again.
+        No videos yet. Paste a link or upload a video that shows how the item works.
       </p>
 
       <div class="row wrap" style="align-items:flex-end;gap:10px">
         <label class="field fill" style="margin:0;min-width:180px"><span>Video link</span>
           <input v-model="newVideoUrl" placeholder="https://youtu.be/…" @keyup.enter="addVideo()" /></label>
         <label class="field" style="margin:0;width:170px"><span>Title (optional)</span>
-          <input v-model="newVideoTitle" placeholder="e.g. Filter teardown" /></label>
+          <input v-model="newVideoTitle" placeholder="e.g. Clean the filter" /></label>
         <button :disabled="videoBusy" @click="addVideo()">
           {{ videoBusy ? 'Adding…' : 'Add link' }}</button>
         <label class="secondary btnlike">

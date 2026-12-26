@@ -99,14 +99,14 @@ describe('the Items page vault controls', () => {
     confirmReply = { willDestroy: 2, confirmed: false, warning: 'w' }
     const toasts = await confirmReset()
     expect(toasts.map(([type]) => type)).toEqual(['error'])
-    expect(toasts[0][1]).toContain('Nothing was deleted')
+    expect(toasts[0][1]).toContain('It deleted nothing')
   })
 
   it('says nothing was deleted when the vault changed while the dialog was open', async () => {
     confirmReply = () => { throw Object.assign(new Error('changed'), { status: 409 }) }
     const toasts = await confirmReset()
     expect(toasts.map(([type]) => type)).toEqual(['error'])
-    expect(toasts[0][1]).toContain('nothing was deleted')
+    expect(toasts[0][1]).toContain('deleted nothing')
     expect(api.get).toHaveBeenLastCalledWith(expect.stringMatching(/^\/items\?/))
   })
 

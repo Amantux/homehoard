@@ -106,8 +106,8 @@ async function create() {
 
   <div v-else class="card">
     <EmptyState icon="📍" title="No locations yet"
-                hint="Add a top-level site — a home, a storage locker, a rental — then nest rooms, shelves, and bins inside it.">
-      <button @click="showCreate = true">Add your first site</button>
+                hint="Add a location, for example a home. Then add rooms, shelves and bins in it.">
+      <button @click="showCreate = true">Add your first location</button>
     </EmptyState>
   </div>
 
@@ -121,7 +121,7 @@ async function create() {
         <textarea v-model="form.description" rows="2"></textarea></label>
       <label class="field"><span>Parent location (optional)</span>
         <select v-model="form.parentId">
-          <option value="">None — this is a top-level site</option>
+          <option value="">None (top level)</option>
           <option v-for="o in parentOptions" :key="o.id" :value="o.id">{{ o.path }}</option>
         </select></label>
       <div class="row" style="justify-content:flex-end">
