@@ -76,7 +76,8 @@ const doneFor = ref(null) // the job in the "Mark done" dialog
             <SnoozeControl v-if="canSnooze(m)" :item="m.name" :snoozed-until="m.snoozedUntil" :busy="!!snoozing[m.id]"
                            @snooze="snooze(m, $event)" @clear="clear(m)" />
           </div>
-          <button class="secondary sm" :aria-label="`Mark ${m.name} done`" @click="doneFor = m">Mark done</button>
+          <span v-if="m.itemArchived || m.itemSold" class="badge">{{ m.itemArchived ? 'Item archived' : 'Item sold' }}</span>
+          <button v-else class="secondary sm" :aria-label="`Mark ${m.name} done`" @click="doneFor = m">Mark done</button>
         </li>
       </ul>
     </div>

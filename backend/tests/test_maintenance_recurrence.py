@@ -247,6 +247,40 @@ def test_undo_done_opens_the_job_and_takes_the_next_one_away(auth_client):
     assert _reopen(auth_client, item, entry).status_code == 409  # already open
 
 
+def test_undo_done_without_next_id_leaves_no_second_open_job(auth_client):
+    """A REST client that drops nextId: the unchanged next job still goes away."""
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    before = _entries(auth_client, item["id"])
+    _done(auth_client, item, entry)
+
+    assert _reopen(auth_client, item, entry).status_code == 200
+    assert _entries(auth_client, item["id"]) == before
+
+
+def test_undo_done_without_next_id_is_refused_when_the_next_job_changed(auth_client):
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    next_id = _done(auth_client, item, entry).get_json()["nextId"]
+    auth_client.put(f"/api/v1/items/{item['id']}/maintenance/{next_id}", json={"name": "Other"})
+    before = _entries(auth_client, item["id"])
+
+    assert _reopen(auth_client, item, entry).status_code == 409
+    assert _entries(auth_client, item["id"]) == before
+
+
+def test_the_list_says_which_jobs_belong_to_an_archived_or_sold_item(auth_client):
+    """Done is refused on these, so the page must know not to offer it."""
+    for name, gone in (("Kept", {}), ("Old", {"archived": True}), ("Sold", {"soldDate": "2026-01-01"})):
+        item = _make_item(auth_client, name)
+        _overdue_recurring(auth_client, item)
+        if gone:
+            auth_client.patch(f"/api/v1/items/{item['id']}", json=gone)
+    rows = auth_client.get("/api/v1/maintenance").get_json()["entries"]
+    assert {r["itemName"]: (r["itemArchived"], r["itemSold"]) for r in rows} == {
+        "Kept": (False, False), "Old": (True, False), "Sold": (False, True)}
+
+
 def test_done_on_a_one_shot_job_adds_no_next_and_can_be_undone(auth_client):
     item = _make_item(auth_client)
     entry = auth_client.post(f"/api/v1/items/{item['id']}/maintenance",

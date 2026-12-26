@@ -95,6 +95,9 @@ def all_maintenance():
             continue
         data = maintenance_out(e)
         data["itemName"] = e.item.name if e.item else None
+        # "Done" is refused on these (update_entry), so the page does not offer it.
+        data["itemArchived"] = bool(e.item.archived)
+        data["itemSold"] = e.item.sold_date is not None
         data["status"] = "completed" if is_completed else "scheduled"
         data["overdue"] = not is_completed and is_past_due(e.scheduled_date, today)
         out.append(data)
@@ -231,23 +234,34 @@ def reopen_entry(item_id, entry_id):
     added (``nextId`` in that answer) goes away in the same commit.
 
     Refused when that next job is no longer as it was added (changed, done, or has
-    a video): deleting it would lose work."""
+    a video): deleting it would lose work. A caller that does not send ``nextId``
+    gets the same: the unchanged next job is looked up, never left as a second
+    open copy."""
     lock_item(_get_item(item_id))
     entry = _get_entry(item_id, entry_id)
     if entry.completed_date is None:
         return jsonify({"error": "This maintenance job is already open."}), 409
+
+    def untouched(job):
+        return (job.id != entry.id and entry.recur_months and job.completed_date is None
+                and not job.attachments and job.name == entry.name and job.scheduled_date
+                and job.scheduled_date.date()
+                == _add_months(entry.completed_date, entry.recur_months).date())
+
     next_id = json_body().get("nextId")
-    # A next job someone deleted in the meantime needs nothing more.
-    nxt = db.session.get(MaintenanceEntry, next_id) if isinstance(next_id, str) else None
-    if nxt is not None and nxt.item_id == item_id:
-        untouched = (
-            nxt.id != entry.id and entry.recur_months and nxt.completed_date is None
-            and not nxt.attachments and nxt.name == entry.name and nxt.scheduled_date
-            and nxt.scheduled_date.date()
-            == _add_months(entry.completed_date, entry.recur_months).date())
-        if not untouched:
-            return jsonify({"error": "You cannot undo this, because the next job changed. "
-                                     "Open the item to correct the jobs."}), 409
+    if isinstance(next_id, str):
+        # A next job someone deleted in the meantime needs nothing more.
+        nxt = db.session.get(MaintenanceEntry, next_id)
+        if nxt is not None and nxt.item_id != item_id:
+            nxt = None
+        refused = nxt is not None and not untouched(nxt)
+    else:
+        nxt = next((j for j in entry.item.maintenance_entries if untouched(j)), None)
+        refused = bool(entry.recur_months) and nxt is None
+    if refused:
+        return jsonify({"error": "You cannot undo this, because the next job changed. "
+                                 "Open the item to correct the jobs."}), 409
+    if nxt is not None:
         db.session.delete(nxt)
     entry.completed_date = None
     db.session.commit()
