@@ -6,8 +6,11 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api, streamPost } from '../api'
 import { useUI } from '../stores/ui'
 import { hideMarker, finalizeReply } from '../utils/bugMarker'
+import { useHidePassphrase } from '../composables/useHidePassphrase'
+import VaultPassphraseModal from './VaultPassphraseModal.vue'
 
 const ui = useUI()
+const { asking, answer, ensurePassphrase } = useHidePassphrase()
 
 const open = ref(false)
 const msgs = ref([]) // { role, content, actions?, error? }
@@ -135,6 +138,24 @@ async function confirmMerge(a) {
   }
 }
 
+// A hide that stopped because the household has no vault passphrase: the user sets one
+// here (the assistant cannot), and the hide then goes on.
+async function confirmHide(a) {
+  if (a.busy) return
+  a.busy = true
+  a.err = ''
+  try {
+    if (!await ensurePassphrase()) return
+    await api.patch('/items/' + a.confirm.itemId, { hidden: true })
+    a.done = true
+    ui.dataChanged()
+  } catch (e) {
+    a.err = e.message || 'Cannot hide the item.'
+  } finally {
+    a.busy = false
+  }
+}
+
 async function undoMerge(a) {
   if (a.busy || !a.undo) return
   a.busy = true
@@ -220,7 +241,13 @@ async function send(text) {
             </div>
             <div v-if="m.actions && m.actions.length" class="actions">
               <template v-for="(a, j) in m.actions" :key="j">
-                <span v-if="a.pending && a.confirm" class="pending">
+                <span v-if="a.pending && a.confirm?.op === 'hide_item'" class="pending">
+                  <span class="action">{{ a.done ? '✓ Hidden in the vault' : a.label }}</span>
+                  <button v-if="!a.done" class="bug-btn hide-btn" :disabled="a.busy"
+                          @click="confirmHide(a)">{{ a.busy ? 'Please wait…' : 'Hide' }}</button>
+                  <span v-if="a.err" class="action-err" role="alert">{{ a.err }}</span>
+                </span>
+                <span v-else-if="a.pending && a.confirm" class="pending">
                   <span class="action">{{ a.merged ? '✓ Merged' : a.undone ? 'Merge undone' : (a.label || 'Merge these items') }}</span>
                   <button v-if="!a.merged && !a.undone" class="bug-btn merge-btn" :disabled="a.busy"
                           @click="confirmMerge(a)">{{ a.busy ? 'Merging…' : 'Merge' }}</button>
@@ -250,6 +277,7 @@ async function send(text) {
         </div>
       </section>
     </transition>
+    <VaultPassphraseModal v-if="asking" mode="set" @close="answer(false)" @done="answer(true)" />
   </div>
 </template>
 
@@ -277,7 +305,7 @@ async function send(text) {
 .linkish { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 0.8rem; }
 .ai-tag { font-size: 0.66rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
 .ai-tag.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-.ai-tag.off { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.ai-tag.off { background: var(--danger-soft); color: var(--danger-text); border-color: transparent; }
 
 .pbody { flex: 1; overflow-y: auto; padding: 16px; }
 .empty { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -294,7 +322,7 @@ async function send(text) {
   text-align: left; white-space: pre-wrap; font-size: 0.88rem; background: var(--surface-2);
 }
 .turn.user .bubble { background: var(--accent-soft); color: var(--accent); }
-.bubble.err { background: var(--danger-soft); color: var(--danger); }
+.bubble.err { background: var(--danger-soft); color: var(--danger-text); }
 
 .actions { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
 .bug-btn { font-size: .8rem; padding: 5px 10px; border-radius: 8px; cursor: pointer;
@@ -306,7 +334,7 @@ async function send(text) {
   border-radius: 999px; padding: 2px 9px;
 }
 .pending { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.action-err { font-size: 0.74rem; color: var(--danger); }
+.action-err { font-size: 0.74rem; color: var(--danger-text); }
 .thinking { font-size: 0.85rem; }
 
 .pfoot { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }

@@ -274,7 +274,8 @@ def execute_tool(gid: str, name: str, args: dict):
         if not it:
             return {"error": "no matching item"}
         if not it.hidden and not vault.can_hide(vault.group_for(gid)):
-            return {"id": it.id, "error": vault.NO_PASSPHRASE}
+            return {"id": it.id, "name": it.name, "needsVaultPassphrase": True,
+                    "error": vault.NO_PASSPHRASE}
         it.hidden = True
         db.session.flush()  # stage only — the request owns the single commit
         return {"id": it.id, "hidden": it.name,
@@ -467,7 +468,8 @@ def execute_tool(gid: str, name: str, args: dict):
 def actions_from_trace(trace: list[dict]) -> list[dict]:
     """The data-changing tool calls in a turn, for the UI to show what was done —
     plus each merge the model proposed, as a PENDING action carrying the ids the
-    panel's Merge button posts to REST (the model itself can't merge, HH-04)."""
+    panel's Merge button posts to REST (the model itself can't merge, HH-04), and each
+    hide that waits for the first vault passphrase, which only a person can set."""
     out = []
     for t in trace:
         res = t.get("result")
@@ -481,6 +483,10 @@ def actions_from_trace(trace: list[dict]) -> list[dict]:
                         "label": f"Merge “{res['source']['name']}” into “{res['keep']['name']}”",
                         "confirm": {"op": "merge_items", "keepId": res["keep"]["id"],
                                     "sourceId": res["source"]["id"]}})
+        elif t["tool"] == "hide_item" and res.get("needsVaultPassphrase"):
+            out.append({"tool": t["tool"], "pending": True, "result": res,
+                        "label": f"Hide “{res['name']}” in the vault",
+                        "confirm": {"op": "hide_item", "itemId": res["id"]}})
     return out
 
 

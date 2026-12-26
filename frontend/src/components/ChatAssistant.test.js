@@ -23,6 +23,7 @@ vi.mock('../api', () => {
         return {}
       }),
       post: vi.fn(),
+      patch: vi.fn(),
     },
     streamPost: vi.fn(async (path, body, onEvent) => {
       for (const ev of streamEvents) onEvent(ev)
@@ -184,5 +185,28 @@ describe('ChatAssistant', () => {
       expect(w.find('.merge-btn').exists()).toBe(true)
       w.unmount()
     })
+  })
+
+  it('sets the first vault passphrase as a step of a hide that the assistant proposed', async () => {
+    let configured = false
+    api.get.mockImplementation(async (url) => (url === '/settings/chat' ? { stream: true }
+      : url === '/diagnostics' ? diagnostics : url === '/vault/status' ? { configured }
+        : url === '/me' ? { isOwner: true } : {}))
+    api.post.mockImplementation(async () => { configured = true; return {} })
+    streamEvents = [{ type: 'done', sessionId: 's1', reply: 'There is no vault passphrase.', actions: [
+      { tool: 'hide_item', pending: true, label: 'Hide “Laptop” in the vault', confirm: { op: 'hide_item', itemId: 'i1' } }] }]
+    const w = await mountOpen()
+    await say(w, 'Hide my laptop')
+    await w.find('.hide-btn').trigger('click')
+    await flushPromises()
+    expect(api.patch).not.toHaveBeenCalled()
+    const fields = w.findAll('[aria-modal="true"] input[type="password"]')
+    expect(fields).toHaveLength(2)
+    for (const f of fields) await f.setValue('open sesame')
+    await w.find('[aria-modal="true"] form').trigger('submit')
+    await flushPromises()
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+    expect(w.text()).toContain('✓ Hidden in the vault')
+    w.unmount()
   })
 })
