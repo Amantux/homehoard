@@ -16,7 +16,7 @@ from ._validation import json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
-from .lookup import location_path_str
+from .lookup import item_word_match, location_path_str
 from ..services import money, thumbnails
 from ..services import vault
 
@@ -307,12 +307,6 @@ def list_items():
     else:
         q = vault.visible(q)
 
-    search = args.get("q")
-    if search:
-        like = f"%{search}%"
-        q = q.filter(db.or_(Item.name.ilike(like), Item.description.ilike(like),
-                            Item.search_text.ilike(like), Item.barcode.ilike(like)))
-
     location_ids = args.getlist("locations")
     if location_ids:
         q = q.filter(Item.location_id.in_(location_ids))
@@ -349,7 +343,23 @@ def list_items():
         from ..services.report_dates import today_local
         q = q.filter(expiring_clause(today_local(current_group())))
 
+    # The text search comes last: ?similar=true (the Items page) runs the same query
+    # again with the palette's word matcher when the exact text finds nothing. Both
+    # look only at rows this session can see, so a hidden item that matches exactly
+    # gives the same answer as no item at all.
+    search = (args.get("q") or "")
+    similar = False
+    if search:
+        like = f"%{search}%"
+        every = q
+        q = every.filter(db.or_(Item.name.ilike(like), Item.description.ilike(like),
+                                Item.search_text.ilike(like), Item.barcode.ilike(like)))
     total = q.count()
+    if (search.strip() and not total
+            and args.get("similar", "false").lower() == "true"):
+        q = every.filter(item_word_match(search))
+        total = q.count()
+        similar = total > 0
 
     order_col = {
         "name": Item.name,
@@ -391,6 +401,7 @@ def list_items():
             "page": page,
             "pageSize": per_page,
             "total": total,
+            "similar": similar,  # these are near matches: nothing matched the text itself
         }
     )
 
