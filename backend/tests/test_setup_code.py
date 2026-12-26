@@ -79,7 +79,7 @@ class _Lines(logging.Handler):
         self.lines.append(record.getMessage())
 
 
-def test_the_first_account_needs_the_code_and_uses_it_up(make_app):
+def test_the_first_account_needs_the_code_and_uses_it_up(make_app, capsys):
     app = make_app()
     c = app.test_client()
     # create_app reconfigures the root logger, so listen on the logger itself.
@@ -90,7 +90,12 @@ def test_the_first_account_needs_the_code_and_uses_it_up(make_app):
     finally:
         logging.getLogger("homehoard.auth").removeHandler(seen)
     code = _code(app)
-    assert any(code in line and _code_file(app) in line for line in seen.lines)
+    printed = capsys.readouterr().err.splitlines()
+    # One line: the README tells people to grep for "setup code".
+    assert any("setup code" in line and code in line and _code_file(app) in line
+               for line in printed)
+    # The log reaches a file that debug keys and other local users can read.
+    assert not any(code in line for line in seen.lines)
     assert stat.S_IMODE(os.stat(_code_file(app)).st_mode) == 0o600
 
     assert c.get(_STATUS).get_json() == {"setupCodeRequired": True}

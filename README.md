@@ -522,7 +522,7 @@ python seed.py          # optional demo data
 python run.py           # serves http://localhost:7745
 ```
 
-With authentication on, the first account needs the setup code. HomeHoard logs it when you
+With authentication on, the first account needs the setup code. HomeHoard prints it when you
 first try to register, and saves it in `<HBOX_DATA_DIR>/.setup_code`.
 
 Frontend (hot reload, sends `/api` to :7745):

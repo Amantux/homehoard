@@ -4,7 +4,7 @@ With sign-in on, whoever registers first becomes the owner. On a fresh
 standalone install anyone who can reach the port first could be that person.
 So until a real account exists, POST /users/register asks for a code that only
 the operator can read: it is generated once, kept in ``<DATA_DIR>/.setup_code``
-(0600), and printed in the container log at startup. Using it deletes it.
+(0600), and printed to the container's output at startup. Using it deletes it.
 
 Not used as a Home Assistant add-on (HA already decides who gets in, and the
 first HA user is the owner) or in open mode (DISABLE_AUTH: there is no sign-in
@@ -17,6 +17,7 @@ import hmac
 import logging
 import os
 import secrets
+import sys
 
 from flask import current_app
 
@@ -169,9 +170,12 @@ def announce() -> None:
         if not current_app.config["ALLOW_REGISTRATION"]:
             return  # nobody can register anyway
         code = ensure()
-        _LOGGER.warning(
-            "No account exists yet. To create the first (owner) account, open "
-            "HomeHoard, select Register and enter this setup code: %s "
-            "(also in %s; HomeHoard deletes it after use).", _formatted(code), path())
+        # Printed, never logged. The log also goes to a file other local users
+        # and debug keys can read, its redaction can mistake a code for an API
+        # key, and LOG_LEVEL=ERROR would hide it.
+        print("No account exists yet. To create the first (owner) account, open "
+              "HomeHoard, select Register and enter this setup code: "
+              f"{_formatted(code)} (also in {path()}; HomeHoard deletes it after "
+              "use).", file=sys.stderr, flush=True)
     except Exception as exc:  # noqa: BLE001 - best-effort, boot must go on
         _LOGGER.warning("could not prepare the setup code: %s", type(exc).__name__)
