@@ -48,7 +48,10 @@ async function remove(l) {
     <div v-for="l in labels" :key="l.id" class="card" style="display:flex;flex-direction:column;gap:8px">
       <div class="row">
         <span class="color-dot" :style="{ background: l.color || 'var(--accent)' }"></span>
-        <strong style="flex:1">{{ l.name }}</strong>
+        <router-link class="label-link" :to="{ path: '/items', query: { label: l.id } }">
+          <strong>{{ l.name }}</strong>
+          <span class="muted">{{ l.itemCount || 0 }} item{{ l.itemCount === 1 ? '' : 's' }} →</span>
+        </router-link>
       </div>
       <div class="muted" style="font-size:0.85rem;min-height:1.2em">{{ l.description }}</div>
       <div class="row" style="gap:6px">
@@ -72,3 +75,10 @@ async function remove(l) {
       </div>
   </BaseModal>
 </template>
+
+<style scoped>
+.label-link { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 10px; }
+.label-link strong { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.label-link .muted { font-size: 0.85rem; white-space: nowrap; }
+.label-link:hover strong { color: var(--accent); }
+</style>
