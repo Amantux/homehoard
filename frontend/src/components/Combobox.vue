@@ -4,6 +4,7 @@
 // with a message that says what to do. A parent that submits calls resolve()
 // first and stops when it returns false.
 import { ref, computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { tellApart } from '../utils/tellApart'
 
 const uid = 'combo-' + getCurrentInstance().uid
 const listId = uid + '-list'
@@ -11,8 +12,10 @@ const optId = (i) => `${uid}-opt-${i}`
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  // [{ id, label, sublabel?, name? }] — `name` is what a person would type when
-  // the label says more than that ("House › Kitchen" has the name "Kitchen").
+  // [{ id, label, sublabel?, name?, detail?, createdAt? }] — `name` is what a
+  // person would type when the label says more than that ("House › Kitchen" has
+  // the name "Kitchen"). `detail` and `createdAt` show only on rows that would
+  // otherwise look the same.
   options: { type: Array, default: () => [] },
   placeholder: { type: String, default: 'Search…' },
   allowCreate: { type: Boolean, default: false },
@@ -31,22 +34,23 @@ const input = ref(null)
 const open = ref(false)
 const highlight = ref(-1)
 
-const selected = computed(() => props.options.find((o) => o.id === props.modelValue) || null)
+const rows = computed(() => tellApart(props.options))
+const selected = computed(() => rows.value.find((o) => o.id === props.modelValue) || null)
 const display = computed(() => (selected.value ? selected.value.label : ''))
 
 // Case and spaces do not matter: "tool box" is "Toolbox".
 const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, '')
 function filterBy(text) {
   const term = norm(text)
-  if (!term || props.remote) return props.options
-  return props.options.filter((o) => norm(o.label).includes(term))
+  if (!term || props.remote) return rows.value
+  return rows.value.filter((o) => norm(o.label).includes(term))
 }
 // Options that the text names exactly: by full label, else by name.
 function exactMatches(text) {
   const term = norm(text)
   if (!term) return []
-  const byLabel = props.options.filter((o) => norm(o.label) === term)
-  return byLabel.length ? byLabel : props.options.filter((o) => norm(o.name) === term)
+  const byLabel = rows.value.filter((o) => norm(o.label) === term)
+  return byLabel.length ? byLabel : rows.value.filter((o) => norm(o.name) === term)
 }
 
 const filtered = computed(() => filterBy(typed.value))

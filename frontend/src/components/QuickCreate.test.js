@@ -287,4 +287,30 @@ describe('QuickCreate', () => {
     const [, body] = api.post.mock.calls[0]
     expect(body.expiresOn).toBeNull()
   })
+
+  it('asks about typed text only while its field is on the screen', async () => {
+    await mountIt()
+    const ui = useUI()
+    const kind = (name) => wrapper.findAll('.type-picker button').find((b) => b.text().includes(name)).trigger('click')
+    await wrapper.get('input[aria-label="Location"]').setValue('zzz')
+    await button(/^Cancel/).trigger('click')
+    expect(ui.confirmRequest?.title).toBe('Discard this item?')
+    ui.resolveConfirm(false)
+    await flushPromises()
+    await kind('Label')
+    await button(/^Cancel/).trigger('click')
+    expect(ui.confirmRequest).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('a selected bin replaces the text typed as the location', async () => {
+    withPlaces()
+    await mountIt()
+    await wrapper.get('input[aria-label="Location"]').setValue('zzz')
+    await wrapper.get('input[aria-label="Bin"]').setValue('red toolbox')
+    await wrapper.get('input[aria-label="Bin"]').trigger('keydown', { key: 'Enter' })
+    await button(/^Cancel/).trigger('click')
+    expect(useUI().confirmRequest).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
 })

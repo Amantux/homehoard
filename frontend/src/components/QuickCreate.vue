@@ -7,6 +7,7 @@ import { useUI } from '../stores/ui'
 import Combobox from './Combobox.vue'
 import PhotoCapture from './PhotoCapture.vue'
 import { indexById, pathString } from '../locationTree'
+import { itemCount } from '../utils/tellApart'
 import { parseQuickAdd } from '../quickParse'
 import BaseModal from './BaseModal.vue'
 import Field from './Field.vue'
@@ -90,6 +91,7 @@ watch(kind, () => (fieldErrors.value = {}))  // an item's field error isn't a bi
 
 // An item placed in a bin inherits that bin's location, so mirror it in the UI.
 watch(binId, (id) => {
+  if (id) locationText.value = '' // the bin replaces it, and its field is gone
   const b = bins.value.find((x) => x.id === id)
   if (b && b.location) locationId.value = b.location.id
 })
@@ -97,11 +99,12 @@ watch(binId, (id) => {
 const byId = computed(() => indexById(locations.value))
 const locationOptions = computed(() =>
   locations.value
-    .map((l) => ({ id: l.id, label: pathString(l, byId.value), name: l.name }))
+    .map((l) => ({ id: l.id, label: pathString(l, byId.value), name: l.name, detail: itemCount(l.itemCount), createdAt: l.createdAt }))
     .sort((a, b) => a.label.localeCompare(b.label)),
 )
 const binOptions = computed(() =>
-  bins.value.map((b) => ({ id: b.id, label: b.name, sublabel: b.location?.name || '' })),
+  bins.value.map((b) => ({
+    id: b.id, label: b.name, sublabel: b.location?.name || '', detail: itemCount(b.itemCount), createdAt: b.createdAt })),
 )
 
 // --- Create bins/locations on the fly from the comboboxes ------------------
@@ -196,7 +199,7 @@ const taskItemBox = ref(null)
 const scheduledDate = ref('')
 const itemMatches = ref([])
 const taskItemOptions = computed(() => itemMatches.value.map((i) => (
-  { id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' })))
+  { id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt })))
 let itemTimer
 let itemSeq = 0
 function searchItems(term) {
@@ -226,10 +229,19 @@ const expiryIsPast = computed(() => {
 })
 
 // Typed data that closing the sheet would lose. A selected place is not typed.
+// Only the fields that this kind shows: a question about text that is not on the
+// screen makes no sense.
 const saved = ref(false)
-const dirty = computed(() => !saved.value && !!(smart.value.trim() || name.value.trim() || description.value.trim()
-  || code.value.trim() || photo.value || expiresOn.value || locationText.value.trim() || binText.value.trim()
-  || taskItemText.value.trim() || scheduledDate.value || pickedLabels.value.length))
+const dirty = computed(() => {
+  if (saved.value) return false
+  const typed = [name.value, description.value]
+  const k = kind.value
+  if (k === 'item') typed.push(smart.value, expiresOn.value, binText.value, pickedLabels.value.join())
+  if (k === 'item' || k === 'bin') typed.push(locationText.value, photo.value ? 'photo' : '')
+  if (k === 'task') typed.push(taskItemText.value, scheduledDate.value)
+  else if (k !== 'label') typed.push(code.value)
+  return typed.some((t) => t.trim())
+})
 
 const kinds = [
   { id: 'item', label: 'Item', icon: '📦' },

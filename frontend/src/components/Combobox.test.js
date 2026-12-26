@@ -180,4 +180,12 @@ describe('Combobox', () => {
     await input().setValue('garage')
     expect(wrapper.find('.combo-create').exists()).toBe(false)
   })
+
+  it('two options with the same name show how they differ', async () => {
+    wrapper = mount(Combobox, { props: { options: [
+      { id: 'a', label: 'Garage', detail: '3 items' }, { id: 'b', label: 'Garage', detail: '0 items' },
+    ] } })
+    await input().trigger('focus')
+    expect(wrapper.findAll('[role="option"]').map((o) => o.text())).toEqual(['Garage3 items', 'Garage0 items'])
+  })
 })
