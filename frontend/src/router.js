@@ -21,7 +21,7 @@ const routes = [
   { path: '/locations', component: Locations, meta: { title: 'Locations' } },
   { path: '/locations/:id', component: () => import('./views/LocationDetail.vue'), meta: { title: 'Location' } },
   { path: '/labels', component: () => import('./views/Labels.vue'), meta: { title: 'Labels' } },
-  { path: '/labels/print', component: () => import('./views/LabelSheet.vue'), meta: { title: 'Print labels' } },
+  { path: '/labels/print', component: () => import('./views/LabelSheet.vue'), meta: { title: 'Print QR stickers' } },
   { path: '/maintenance', component: () => import('./views/Maintenance.vue'), meta: { title: 'Maintenance' } },
   { path: '/checkouts', component: () => import('./views/Checkouts.vue'), meta: { title: 'Checked out' } },
   { path: '/restock', component: () => import('./views/Restock.vue'), meta: { title: 'Restock' } },

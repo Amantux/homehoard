@@ -225,7 +225,7 @@ function printSheet() {
 
 <template>
   <div class="page-head no-print">
-    <h1>Print QR labels</h1>
+    <h1>Print QR stickers</h1>
     <span class="badge">{{ selectedCount }} selected</span>
     <div class="grow"></div>
     <button :disabled="!canPrint" @click="printSheet">

@@ -220,7 +220,10 @@ async function undoBought(r) {
           <td class="what">
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
             <span v-if="expiry(r)" class="badge" :class="expiry(r).tone" style="margin-left:6px">{{ expiry(r).text }}</span>
+            <span v-if="r.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
             <RowReason :reason="r.reason" :row="r" />
+            <span v-if="expiry(r)?.tone === 'danger'" class="old-stock">The {{ r.onHand }} on hand
+              {{ Number(r.onHand) === 1 ? 'is' : 'are' }} expired. After you buy new stock, change the expiry date on the item page.</span>
             <!-- In the name cell, not beside the one-tap button: that cell is
                  the row's single action (the focus hand-off counts on it).
                  @click.stop: acting must not also navigate. -->
@@ -269,6 +272,7 @@ async function undoBought(r) {
 .restock-table .badge { white-space: nowrap; }
 .buy input { width: 84px; min-height: 36px; text-align: center; font-variant-numeric: tabular-nums; }
 .act { text-align: right; }
+.old-stock { display: block; font-size: 0.82rem; }
 .restock-table tr.done td { color: var(--muted); }
 /* Low AND expiring: a warning edge on the row's first cell — the same visual
    language as the dashboard's "Needs attention" cards. Every row here is low,
