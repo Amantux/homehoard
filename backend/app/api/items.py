@@ -1072,8 +1072,8 @@ def describe_item(item_id):
 
     item = _get(item_id)
     if not enrich.enabled():
-        return jsonify({"error": "Web search is off. To turn it on, set an Ollama "
-                                 "search key (HBOX_OLLAMA_SEARCH_KEY)."}), 409
+        return jsonify({"error": "Web search is not set up. Open Tools → AI provider, "
+                                 "then enter an “Ollama web search key”."}), 409
     result = enrich.describe(_describe_fields(item))
     if not result:
         return jsonify({"error": "The web search found no description for this item."}), 422
@@ -1100,7 +1100,9 @@ def identify_item(code):
         return jsonify({"error": "This barcode is not valid."}), 400
     if not current_app.config.get("BARCODE_LOOKUP"):
         return jsonify({"status": "disabled",
-                        "error": "Barcode lookup is off. To turn it on, set HBOX_BARCODE_LOOKUP."}), 409
+                        "error": "Barcode lookup is off. To turn it on, open the "
+                                 "HomeHoard configuration in Home Assistant and turn on "
+                                 "“Online barcode lookup”."}), 409
     hit = identify_barcode(code)
     if not hit:
         return jsonify({"status": "not_found", "code": code})

@@ -10,6 +10,7 @@ import { startStocktake } from '../composables/useStocktake'
 import { count as nOf, dateTime, difference, placeLink, placeName } from '../utils/stocktake'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import TabBar from '../components/TabBar.vue'
 import StocktakeRow from '../components/StocktakeRow.vue'
 import StocktakeScanner from '../components/StocktakeScanner.vue'
 import { useLoader } from '../components/useLoader'
@@ -388,10 +389,10 @@ async function countAgain() {
           </ul>
         </StocktakeScanner>
 
-        <div class="tabs">
+        <TabBar>
           <button class="tab" :class="tab === 'todo' && 'active'" @click="show('todo')">To count <span class="badge">{{ left.length }}</span></button>
           <button class="tab" :class="tab === 'done' && 'active'" @click="show('done')">Counted <span class="badge">{{ done.length }}</span></button>
-        </div>
+        </TabBar>
         <input v-if="here.length > 15" v-model="find" type="search" class="find" aria-label="Find an item in this count"
                placeholder="Find an item in this count…" />
 

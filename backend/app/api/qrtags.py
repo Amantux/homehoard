@@ -58,6 +58,20 @@ def _get_tag(tag_id) -> QrTag:
     return tag
 
 
+def code_taken_error(code: str) -> str | None:
+    """Why this household cannot link ``code`` again, naming the record that has it,
+    or None when it is free. Asks vault.readable_tags, so a hidden item is never
+    named and its code reads as free while the vault is locked."""
+    tags = vault.readable_tags(current_group().id, code)
+    if not tags:
+        return None
+    holder = tags[0].target
+    if holder is None:
+        return "This code is already linked to something else. Use a different code."
+    return (f"This code is already linked to the {tags[0].kind} “{holder.name}”. "
+            "Use a different code, or remove it there first.")
+
+
 @bp.get("/qr-tags")
 @login_required
 def list_tags():
@@ -102,8 +116,9 @@ def create_tag():
         # a refusal could only mean something hidden holds it. Its token stays generated
         # for the same reason: tokens are unique across every household, so one that was
         # the code would clash, or come back different, whenever anyone else holds it.
-        if vault.readable_tags(current_group().id, value):
-            return jsonify({"error": "This code is already in use."}), 409
+        taken = code_taken_error(value)
+        if taken:
+            return jsonify({"error": taken}), 409
         tag.code = value
         tag.code_format = data.get("codeFormat", "barcode")
     else:

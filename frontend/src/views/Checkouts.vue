@@ -3,16 +3,15 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { shortDate } from '../format'
-import { useUI } from '../stores/ui'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import SnoozeControl from '../components/SnoozeControl.vue'
 import { useLoader } from '../components/useLoader'
 import { useSnooze } from '../components/useSnooze'
+import { useCheckIn } from '../composables/useCheckIn'
 import { isSnoozed } from '../utils/snooze'
 
 const router = useRouter()
-const ui = useUI()
 const rows = ref([])
 const checkingIn = ref('') // item id with a pending check-in, so its button shows state
 
@@ -35,17 +34,11 @@ const sorted = computed(() =>
   [...rows.value].sort((a, b) => (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0)))
 const overdueCount = computed(() => rows.value.filter((r) => r.overdue).length)
 
+const doCheckIn = useCheckIn(() => load())
 async function checkIn(row) {
   checkingIn.value = row.id
-  try {
-    await api.post(`/items/${row.id}/checkin`, {})
-    ui.toast(`Checked in ${row.name}`)
-    await load()
-  } catch (e) {
-    ui.error(e.message || `Cannot check in ${row.name}.`)
-  } finally {
-    checkingIn.value = ''
-  }
+  await doCheckIn(row)
+  checkingIn.value = ''
 }
 </script>
 

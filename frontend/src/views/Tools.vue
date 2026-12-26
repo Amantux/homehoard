@@ -498,8 +498,8 @@ const actions = [
     <h2>AI descriptions</h2>
     <p class="muted">HomeHoard looks online (Ollama web search) for each item that has no description and saves a
       short description. Search
-      then uses this description too. This needs an Ollama web search key in the AI provider settings, the
-      add-on options or <code>HBOX_OLLAMA_SEARCH_KEY</code>. You can leave this page while the task
+      then uses this description too. This needs an “Ollama web search key”. Enter it in AI provider on
+      this page. You can leave this page while the task
       runs. For one item, use ✨ Describe on the item page.</p>
     <div v-if="!enrichActive">
       <label style="display:block;max-width:520px;margin-bottom:8px">

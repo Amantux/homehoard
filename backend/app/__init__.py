@@ -286,7 +286,7 @@ def _register_browser_origin_guards(app):
         _LOGGER.warning("open mode: refused a request for unknown host %s",
                         scrub(request.host or ""))
         return jsonify({"error": "HomeHoard does not know the address of this request. "
-                                 "Set public_url (HBOX_PUBLIC_URL) to the address where "
+                                 "Set public_url in the HomeHoard configuration to the address where "
                                  "you open HomeHoard, or turn on authentication.",
                         "requestId": request_id_var.get()}), 421
 
@@ -615,13 +615,13 @@ def _register_errors(app):
 
     @app.errorhandler(413)
     def too_large(e):
-        # Names the limit and how to change it: "upload too large" with no
-        # number is a dead end, and video hits this far more often than photos.
+        # Names the limit and what to do: "upload too large" with no number is
+        # a dead end, and video hits this far more often than photos. How to
+        # change the limit is in docs/configuration.md (MAX_UPLOAD_MB).
         limit = app.config.get("MAX_UPLOAD_MB", 50)
         return jsonify({
             "error": f"This file is larger than the {limit} MB upload limit. "
-                     "Use a smaller file, or add a link to a video instead. To "
-                     "change the limit outside the add-on, set HBOX_MAX_UPLOAD_MB."
+                     "Use a smaller file, or add a link to a video instead."
         }), 413
 
     @app.errorhandler(429)

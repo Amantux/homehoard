@@ -226,3 +226,114 @@ def test_the_apps_own_edit_can_still_correct_a_completed_date(auth_client):
 
     assert r.status_code == 200
     assert r.get_json()["completedDate"].startswith("2026-01-02")
+
+
+# --- reopen: the Undo of "Mark done" -----------------------------------------
+
+def _reopen(auth_client, item, entry, next_id=None):
+    return auth_client.post(
+        f"/api/v1/items/{item['id']}/maintenance/{entry['id']}/reopen", json={"nextId": next_id})
+
+
+def test_undo_done_opens_the_job_and_takes_the_next_one_away(auth_client):
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    before = _entries(auth_client, item["id"])
+    done = _done(auth_client, item, entry).get_json()
+    assert done["nextId"]
+
+    assert _reopen(auth_client, item, entry, done["nextId"]).status_code == 200
+    assert _entries(auth_client, item["id"]) == before
+    assert _reopen(auth_client, item, entry).status_code == 409  # already open
+
+
+def test_undo_done_without_next_id_leaves_no_second_open_job(auth_client):
+    """A REST client that drops nextId: the unchanged next job still goes away."""
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    before = _entries(auth_client, item["id"])
+    _done(auth_client, item, entry)
+
+    assert _reopen(auth_client, item, entry).status_code == 200
+    assert _entries(auth_client, item["id"]) == before
+
+
+def test_undo_done_without_next_id_is_refused_when_the_next_job_changed(auth_client):
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    next_id = _done(auth_client, item, entry).get_json()["nextId"]
+    auth_client.put(f"/api/v1/items/{item['id']}/maintenance/{next_id}", json={"name": "Other"})
+    before = _entries(auth_client, item["id"])
+
+    assert _reopen(auth_client, item, entry).status_code == 409
+    assert _entries(auth_client, item["id"]) == before
+
+
+def test_the_list_says_which_jobs_belong_to_an_archived_or_sold_item(auth_client):
+    """Done is refused on these, so the page must know not to offer it."""
+    for name, gone in (("Kept", {}), ("Old", {"archived": True}), ("Sold", {"soldDate": "2026-01-01"})):
+        item = _make_item(auth_client, name)
+        _overdue_recurring(auth_client, item)
+        if gone:
+            auth_client.patch(f"/api/v1/items/{item['id']}", json=gone)
+    rows = auth_client.get("/api/v1/maintenance").get_json()["entries"]
+    assert {r["itemName"]: (r["itemArchived"], r["itemSold"]) for r in rows} == {
+        "Kept": (False, False), "Old": (True, False), "Sold": (False, True)}
+
+
+def test_done_on_a_one_shot_job_adds_no_next_and_can_be_undone(auth_client):
+    item = _make_item(auth_client)
+    entry = auth_client.post(f"/api/v1/items/{item['id']}/maintenance",
+                             json={"name": "Repair hinge"}).get_json()
+    assert _done(auth_client, item, entry).get_json()["nextId"] is None
+    assert _reopen(auth_client, item, entry).get_json()["completedDate"] is None
+
+
+@pytest.mark.parametrize("change", [{"scheduledDate": "2030-01-01"}, {"name": "Other"},
+                                    {"completedDate": "2026-12-01"}])
+def test_undo_done_never_deletes_a_next_job_that_changed(auth_client, change):
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    next_id = _done(auth_client, item, entry).get_json()["nextId"]
+    auth_client.put(f"/api/v1/items/{item['id']}/maintenance/{next_id}", json=change)
+    before = _entries(auth_client, item["id"])
+
+    assert _reopen(auth_client, item, entry, next_id).status_code == 409
+    assert _entries(auth_client, item["id"]) == before
+
+
+def test_undo_done_cannot_delete_another_items_job(auth_client):
+    """nextId comes from the caller: a job of another item is never touched."""
+    item, other = _make_item(auth_client), _make_item(auth_client, "Boiler")
+    entry, same_job = _overdue_recurring(auth_client, item), _overdue_recurring(auth_client, other)
+    _done(auth_client, item, entry)
+    others_next = _done(auth_client, other, same_job).get_json()["nextId"]
+
+    _reopen(auth_client, item, entry, others_next)
+
+    assert others_next in [e["id"] for e in _entries(auth_client, other["id"])]
+
+
+def test_two_done_taps_at_once_add_one_next_job(app, auth_client, monkeypatch):
+    import threading
+    import time
+
+    from app.api import maintenance
+    item = _make_item(auth_client)
+    entry = _overdue_recurring(auth_client, item)
+    token, real = auth_client.environ_base["HTTP_AUTHORIZATION"], maintenance._parse_dt
+    monkeypatch.setattr(maintenance, "_parse_dt", lambda v: (time.sleep(0.4), real(v))[1])
+    codes, gate = [], threading.Barrier(2)
+
+    def tap():
+        gate.wait()
+        codes.append(app.test_client().put(
+            f"/api/v1/items/{item['id']}/maintenance/{entry['id']}",
+            json={"completedDate": "2026-11-06", "onlyIfOpen": True},
+            headers={"Authorization": token}).status_code)
+
+    taps = [threading.Thread(target=tap) for _ in range(2)]
+    [t.start() for t in taps]
+    [t.join(30) for t in taps]
+    assert sorted(codes) == [200, 409]
+    assert len(_entries(auth_client, item["id"])) == 2

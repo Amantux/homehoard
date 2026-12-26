@@ -358,7 +358,7 @@ describe('Report inventory data-completeness', () => {
   it('links every missing gap to the item list filter', async () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    const links = wrapper.findAllComponents({ name: 'RouterLink' }).filter((l) => l.text().endsWith('→'))
+    const links = wrapper.findAllComponents({ name: 'RouterLink' }).filter((l) => l.element.closest('.gap-links'))
     const gaps = []
     for (const l of links) {
       const to = l.props('to') || {}

@@ -78,7 +78,12 @@ def update_checkout(item_id):
     if "person" in data:
         item.checked_out_to = (data.get("person") or "").strip()
     if "due" in data:
-        item.checkout_due = _due(data)
+        due = _due(data)
+        # A new due day is a new round: the snooze was for the old one, and must
+        # never mask the item going overdue again. Same day = keep the snooze.
+        if (due and due.date()) != (item.checkout_due and item.checkout_due.date()):
+            item.checkout_snoozed_until = None
+        item.checkout_due = due
 
     # Mirror the edits onto the open "out" entry so the history stays accurate.
     out_entry = next(
@@ -119,6 +124,33 @@ def check_in(item_id):
     # Back home: the checkout snooze ends with the checkout, in the same commit
     # — a stale snooze must never mask the next round. Low stock keeps its own.
     item.checkout_snoozed_until = None
+    db.session.commit()
+    return jsonify(item_out(item))
+
+
+@bp.post("/items/<item_id>/checkin/undo")
+@login_required
+def undo_check_in(item_id):
+    """Take back a check-in: the item is out again with the same person, date and
+    due date, and the check-in leaves the history.
+
+    ``entryId`` names the check-in to take back (checkoutHistory[0] in its
+    answer). An Undo can be late: if anything happened to the item's checkout
+    since then, it is refused, never applied to a later round."""
+    item = _get_item(item_id)
+    lock_item(item)
+    entries = sorted(item.checkout_entries, key=lambda e: e.created_at, reverse=True)
+    if (item.checked_out or len(entries) < 2 or entries[0].action != "in"
+            or entries[0].id != json_body().get("entryId") or entries[1].action != "out"):
+        return jsonify({"error": "You cannot undo this check in, because the item "
+                                 "changed after it. Check the item out again."}), 409
+    last_in, last_out = entries[0], entries[1]
+    item.checked_out = True
+    item.checked_out_to = last_out.person
+    item.checked_out_at = last_out.created_at
+    item.checkout_due = last_out.due
+    item.checkout_entries.remove(last_in)
+    db.session.delete(last_in)
     db.session.commit()
     return jsonify(item_out(item))
 
