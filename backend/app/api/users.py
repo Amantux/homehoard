@@ -10,6 +10,7 @@ from ..auth import (
     create_token,
     current_user,
     hash_password,
+    is_known_backdoor_login,
     login_required,
     max_session_age,
     no_api_key,
@@ -236,7 +237,7 @@ def login():
     # Always run a bcrypt verify (against a dummy hash when the user is missing)
     # so response time doesn't reveal whether the account exists.
     valid = verify_password(password, user.password_hash if user else _DUMMY_HASH)
-    if not user or not valid:
+    if not user or not valid or is_known_backdoor_login(user, password):
         _LOGGER.warning("login failed for %s from %s", mask_email(email),
                         scrub(request.remote_addr))
         login_attempts.failed(email)

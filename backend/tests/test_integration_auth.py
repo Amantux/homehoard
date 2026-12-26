@@ -221,21 +221,46 @@ def test_preexisting_backdoor_password_is_rotated_on_upgrade(app):
         db.session.commit()
 
     client = app.test_client()
-    still_works = client.post(
+    refused = client.post(
         "/api/v1/users/login",
         json={"username": DEFAULT_EMAIL, "password": "unused"},
     )
-    assert still_works.status_code == 200  # sanity: the seeded state is exploitable
+    # Refused by login itself, before anything has rotated the stored password.
+    assert refused.status_code == 401
 
-    from app.auth import _default_user
+    from app.auth import _default_user, verify_password
     with app.app_context():
-        _default_user()  # e.g. the startup integration-token mint resolving it
+        user = db.session.query(User).filter_by(email=DEFAULT_EMAIL).one()
+        assert verify_password("unused", user.password_hash)  # sanity: not rotated yet
+        user = _default_user()  # e.g. the startup integration-token mint resolving it
+        assert not verify_password("unused", user.password_hash)
 
     healed = client.post(
         "/api/v1/users/login",
         json={"username": DEFAULT_EMAIL, "password": "unused"},
     )
     assert healed.status_code == 401
+
+
+def test_old_default_password_is_refused_only_for_built_in_accounts(app):
+    from app.auth import hash_password
+    from app.models import Group, User
+
+    with app.app_context():
+        group = Group(name="Home", currency="usd")
+        db.session.add(group)
+        db.session.flush()
+        for email, ha_id in (("ha:abc", "abc"), ("person@example.com", None)):
+            db.session.add(User(name="U", email=email, ha_user_id=ha_id,
+                                password_hash=hash_password("unused"),
+                                is_owner=False, group_id=group.id))
+        db.session.commit()
+
+    client = app.test_client()
+    codes = [client.post("/api/v1/users/login",
+                         json={"username": e, "password": "unused"}).status_code
+             for e in ("ha:abc", "person@example.com")]
+    assert codes == [401, 200]
 
 
 def test_valid_jwt_authenticates_through_reordered_branch(client):

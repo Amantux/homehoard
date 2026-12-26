@@ -150,6 +150,14 @@ def _user_from_jwt(token: str):
 _KNOWN_BACKDOOR_PASSWORD = "unused"
 
 
+def is_known_backdoor_login(user: User, password: str) -> bool:
+    """A sign-in to a built-in account with the literal password old versions gave
+    it. Login must refuse this itself: the rotation below runs only when something
+    loads the account, and a boot that reuses its token never does."""
+    return password == _KNOWN_BACKDOOR_PASSWORD and bool(
+        user.email == DEFAULT_EMAIL or user.ha_user_id)
+
+
 # (user.id, password_hash) pairs already proven NOT to be the backdoor. A bcrypt
 # verify costs ~250 ms and this runs on every open-mode/ingress request, so check
 # each pair once per worker. Keyed on the hash, so any rotation or password
