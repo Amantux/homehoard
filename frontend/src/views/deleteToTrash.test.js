@@ -16,6 +16,7 @@ vi.mock('../api', () => ({
       if (/^\/(items|bins|locations)\/x1$/.test(url)) return { ...RECORD }
       if (url.endsWith('/maintenance')) return { entries: [], costTotal: 0 }
       if (url === '/vault/status') return { configured: false, locked: true, hiddenCount: 0 }
+      if (url.endsWith('/below')) return { itemCount: 0, groups: [], onDelete: { items: 0, bins: 0, locations: 0 } }
       return []
     }),
     post: vi.fn(async () => ({ kind: 'item', id: 'x1', name: 'Thing', notices: [] })),
@@ -50,6 +51,7 @@ async function mountAt(path, pattern, component) {
   await flushPromises()
 }
 async function confirmDelete() {
+  await wrapper.find('button[aria-label="More actions"]').trigger('click')
   await wrapper.findAll('button').find((b) => /^(🗑️? ?)?Delete$/.test(b.text().trim())).trigger('click')
   await flushPromises()
   const { body } = ui.confirmRequest

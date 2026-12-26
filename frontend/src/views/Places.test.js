@@ -117,7 +117,7 @@ describe('places', () => {
       answers['/locations/g/below'] = BELOW
       await open('LocationDetail', '/locations/g')
       await click('Delete')
-      expect(ui.confirmRequest.body).toBe('This also deletes 2 sub-locations and 1 bin. 4 items will lose their place. '
+      expect(ui.confirmRequest.body).toBe('The location moves to the Trash for 30 days, with 2 sub-locations and 1 bin. 4 items will lose their place. '
         + 'HomeHoard does not delete items. Items in this location stay, but lose their location.')
       ui.resolveConfirm(false)
     })
@@ -149,7 +149,7 @@ describe('places', () => {
   describe('a bin page', () => {
     // The page cannot know about items in a locked vault, and must not hint at them.
     // So the same words come up for every bin, also for one with items in it.
-    const DELETE_TEXT = 'This also deletes the photos of the bin. HomeHoard does not delete items. '
+    const DELETE_TEXT = 'The bin moves to the Trash for 30 days, with its photos. HomeHoard does not delete items. '
       + 'Items in this bin stay, but lose their bin.'
 
     it.each([['empty', []], ['full', [item('i1', 'Hammer')]]])('asks the same before a delete: %s', async (_n, items) => {
