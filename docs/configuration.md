@@ -35,7 +35,7 @@ To check a deployment without starting it, use this command. It also prints whic
 settings are not the default and where each one came from:
 
 ```bash
-docker compose run --rm app python3 -m app.config_check
+docker compose run --rm -w /app/backend homehoard python3 -m app.config_check
 ```
 
 ## Settings
