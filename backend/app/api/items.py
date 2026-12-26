@@ -432,7 +432,7 @@ def merge_items(item_id):
         # history into plain view (HH-09); the chat merge preview refuses the same.
         # Only reachable while the vault is unlocked.
         return jsonify({"error": "The duplicate is a hidden item, and the item to keep is "
-                                 "not. The merge would show hidden details to everyone. "
+                                 "not. A merge shows the hidden details to everyone. "
                                  "To merge them, hide the item to keep first."}), 409
 
     # Its QR codes: a code printed for the duplicate should open the item it went into,

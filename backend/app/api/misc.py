@@ -648,7 +648,7 @@ def _whole_database_denied():
         how = ("Unlock the vault on the Items page, then try again. If you forgot the passphrase, "
                "Items > Reset vault deletes the hidden items. A" if vault.configured(group)
                else "Set a vault passphrase on the Items page, unlock the vault, then try again. A")
-        return jsonify({"error": f"This copy would include your hidden items. {how} Home "
+        return jsonify({"error": f"This copy includes hidden items, so the vault must be unlocked. {how} Home "
                                  "Assistant or scripts/backup.py backup still includes "
                                  "everything."}), 403
     return None

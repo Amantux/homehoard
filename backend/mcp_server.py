@@ -1590,7 +1590,7 @@ def _host_mapped_refusal(network, port: int, *, external: bool, require_key: boo
         return None
     return (f"ERROR: homehoard-mcp: the MCP server did not start. Port {port}/tcp "
             f"is published in the add-on's Network tab, but MCP does not need a "
-            f"key, so it would be open to your LAN. Clear the port mapping, or "
+            f"key, so your LAN can use it without one. Clear the port mapping, or "
             f"turn on mcp_expose_external (or mcp_require_key) and create an MCP "
             f"API key.")
 
