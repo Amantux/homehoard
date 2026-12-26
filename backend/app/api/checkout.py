@@ -1,5 +1,5 @@
 """Check items in and out — 'yes it's here' vs 'no, it's out'."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from flask import Blueprint, request, jsonify, abort
 
@@ -7,10 +7,10 @@ from ..extensions import db
 from ..models import Item, CheckoutEntry
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body, list_limit, snooze_until
+from ._validation import abort_fields, json_body, list_limit, snooze_until
 from ..schemas.serializers import item_out, item_summary, checkout_out, iso
 from ..services.alerts import CHECKOUT_DUE_SOON_DAYS
-from ..services.report_dates import is_past_due
+from ..services.report_dates import DUE_HELP, is_past_due, parse_due, today_local
 from ..timeutil import to_local, utcnow
 from ..services import vault
 from ..services.holdings import lock_item
@@ -18,13 +18,13 @@ from ..services.holdings import lock_item
 bp = Blueprint("checkout", __name__)
 
 
-def _parse_dt(value):
-    if not value:
-        return None
+def _due(data):
+    """The body's due date, in the household's time zone. A date nobody can read is a
+    422: it used to be stored as "no due date" behind a 200."""
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parse_due(data.get("due"), today_local(current_group()))
     except ValueError:
-        return None
+        abort_fields({"due": DUE_HELP}, DUE_HELP)
 
 
 def _get_item(item_id) -> Item:
@@ -46,7 +46,7 @@ def check_out(item_id):
     item.checked_out = True
     item.checked_out_to = (data.get("person") or "").strip()
     item.checked_out_at = utcnow()
-    item.checkout_due = _parse_dt(data.get("due"))
+    item.checkout_due = _due(data)
     # A new lend is a new round: a checkout snooze left over from an earlier
     # lend must never mask this one going overdue. The low-stock snooze is
     # another list's and stays.
@@ -78,7 +78,7 @@ def update_checkout(item_id):
     if "person" in data:
         item.checked_out_to = (data.get("person") or "").strip()
     if "due" in data:
-        item.checkout_due = _parse_dt(data.get("due"))
+        item.checkout_due = _due(data)
 
     # Mirror the edits onto the open "out" entry so the history stays accurate.
     out_entry = next(
