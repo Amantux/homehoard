@@ -1,5 +1,9 @@
 <script setup>
-import { ref, computed, getCurrentInstance, onBeforeUnmount } from 'vue'
+// Type-to-find picker. Typed text is never dropped: on leaving the field, text
+// that names exactly one option selects it; anything else stays in the field
+// with a message that says what to do. A parent that submits calls resolve()
+// first and stops when it returns false.
+import { ref, computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 
 const uid = 'combo-' + getCurrentInstance().uid
 const listId = uid + '-list'
@@ -7,113 +11,208 @@ const optId = (i) => `${uid}-opt-${i}`
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
-  options: { type: Array, default: () => [] }, // [{ id, label, sublabel? }]
+  // [{ id, label, sublabel?, name? }] — `name` is what a person would type when
+  // the label says more than that ("House › Kitchen" has the name "Kitchen").
+  options: { type: Array, default: () => [] },
   placeholder: { type: String, default: 'Search…' },
   allowCreate: { type: Boolean, default: false },
   createNoun: { type: String, default: 'item' },
+  creating: { type: Boolean, default: false }, // the parent is saving a `create`
   ariaLabel: { type: String, default: '' },
   // Parent fetches matches itself (via the `search` event); skip the local label filter.
   remote: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue', 'create', 'search'])
 
-const typed = ref('')
+// Text that is not (yet) a selection. A parent can bind it with v-model:text.
+const typed = defineModel('text', { type: String, default: '' })
+const root = ref(null)
+const input = ref(null)
 const open = ref(false)
 const highlight = ref(-1)
 
 const selected = computed(() => props.options.find((o) => o.id === props.modelValue) || null)
 const display = computed(() => (selected.value ? selected.value.label : ''))
 
-const filtered = computed(() => {
-  const term = typed.value.trim().toLowerCase()
+// Case and spaces do not matter: "tool box" is "Toolbox".
+const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, '')
+function filterBy(text) {
+  const term = norm(text)
   if (!term || props.remote) return props.options
-  return props.options.filter((o) => o.label.toLowerCase().includes(term))
-})
+  return props.options.filter((o) => norm(o.label).includes(term))
+}
+// Options that the text names exactly: by full label, else by name.
+function exactMatches(text) {
+  const term = norm(text)
+  if (!term) return []
+  const byLabel = props.options.filter((o) => norm(o.label) === term)
+  return byLabel.length ? byLabel : props.options.filter((o) => norm(o.name) === term)
+}
+
+const filtered = computed(() => filterBy(typed.value))
 const canCreate = computed(() => {
-  const term = typed.value.trim()
-  return (
-    props.allowCreate &&
-    term.length > 0 &&
-    !props.options.some((o) => o.label.toLowerCase() === term.toLowerCase())
-  )
+  const term = norm(typed.value)
+  return props.allowCreate && !!term && !props.options.some((o) => norm(o.label) === term)
 })
 // Rows = filtered options, then (optionally) the create row.
 const rowCount = computed(() => filtered.value.length + (canCreate.value ? 1 : 0))
 
+const pending = computed(() => (open.value ? '' : typed.value.trim()))
+const pendingMessage = computed(() => {
+  if (!pending.value) return ''
+  if (exactMatches(pending.value).length > 1) {
+    return `More than one ${props.createNoun} has the name “${pending.value}”. Select one from the list.`
+  }
+  if (canCreate.value) return `There is no ${props.createNoun} with the name “${pending.value}”.`
+  return `“${pending.value}” is not in the list. Select one from the list.`
+})
+
 function onFocus() {
   clearTimeout(blurTimer)
   open.value = true
-  typed.value = ''
-  highlight.value = -1
+  highlight.value = typed.value ? 0 : -1
   // Only seed an empty list; refetching on every focus spams a remote parent.
-  if (!props.options.length) emit('search', '')
+  if (!props.options.length) emit('search', typed.value.trim())
 }
 function onInput(e) {
-  typed.value = e.target.value
+  const text = e.target.value
+  typed.value = text
   open.value = true
-  highlight.value = 0
-  emit('search', typed.value.trim())
+  // Enter takes the highlighted row: the exact match if there is one, else the
+  // first match. It creates only when nothing matches.
+  highlight.value = Math.max(0, filterBy(text).indexOf(exactMatches(text)[0]))
+  emit('search', text.trim())
 }
 function close() {
   open.value = false
-  typed.value = ''
   highlight.value = -1
 }
-// Delay on focus-out so a mousedown on an option still registers first.
-// Stored so a quick refocus (or unmount) cancels the pending close.
-let blurTimer = null
-function onFocusOut() {
-  clearTimeout(blurTimer)
-  blurTimer = setTimeout(close, 120)
-}
-onBeforeUnmount(() => clearTimeout(blurTimer))
 function pick(option) {
   emit('update:modelValue', option.id)
+  typed.value = ''
   close()
 }
+// Leaving the field, or the parent submits. True when no text is left over.
+function settle() {
+  clearTimeout(blurTimer)
+  close()
+  const text = typed.value.trim()
+  if (!text) { typed.value = ''; return true }
+  const matches = exactMatches(text)
+  if (matches.length === 1) { pick(matches[0]); return true }
+  // The field no longer shows the old selection, so it must not be used.
+  if (props.modelValue) emit('update:modelValue', '')
+  return false
+}
+function resolve() {
+  if (settle()) return true
+  nextTick(() => {
+    root.value?.scrollIntoView?.({ block: 'center' })
+    root.value?.querySelector('.combo-pending button')?.focus({ preventScroll: true })
+  })
+  return false
+}
+defineExpose({ resolve })
+
+// Options can arrive after the text (first load, remote search).
+watch(() => props.options, () => { if (pending.value) settle() })
+// A selection made elsewhere (a created place, a suggestion) replaces the text.
+watch(() => props.modelValue, (id) => { if (id) typed.value = '' })
+watch(open, (is) => {
+  if (is) nextTick(() => root.value?.querySelector('.combo-list')?.scrollIntoView?.({ block: 'nearest' }))
+})
+
+// Delay on focus-out so a mousedown on an option still registers first.
+// Stored so a quick refocus (or unmount) cancels the pending close.
+// While a pointer is down, wait for its release: closing the list moves what is
+// below it, and the click would miss the button that was pressed.
+let blurTimer = null
+let pressed = false
+let leaving = false
+const onPress = () => { pressed = true }
+const onRelease = () => {
+  pressed = false
+  if (leaving) { leaving = false; blurTimer = setTimeout(settle, 0) }
+}
+function onFocusOut() {
+  clearTimeout(blurTimer)
+  if (pressed) leaving = true
+  else blurTimer = setTimeout(settle, 120)
+}
+function onFocusIn() {
+  leaving = false
+  clearTimeout(blurTimer)
+}
+const POINTER = [['pointerdown', onPress], ['pointerup', onRelease], ['pointercancel', onRelease]]
+onMounted(() => POINTER.forEach(([e, fn]) => document.addEventListener(e, fn, true)))
+onBeforeUnmount(() => {
+  clearTimeout(blurTimer)
+  POINTER.forEach(([e, fn]) => document.removeEventListener(e, fn, true))
+})
+
 function doCreate() {
+  if (props.creating) return
+  // The text stays until the new place is selected, so a failed save loses nothing.
   emit('create', typed.value.trim())
   close()
 }
 function clear() {
-  emit('update:modelValue', '')
+  if (props.modelValue) emit('update:modelValue', '')
   typed.value = ''
+  input.value?.focus()
 }
 function onEnter() {
   if (highlight.value < 0) return
   if (highlight.value < filtered.value.length) pick(filtered.value[highlight.value])
   else if (canCreate.value) doCreate()
 }
+// Esc closes an open list only; the sheet around it stays.
+function onEsc(e) {
+  if (!open.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  close()
+}
 function move(delta) {
   if (!open.value) { open.value = true; return }
   const n = rowCount.value
   if (n === 0) return
-  if (highlight.value < 0) { highlight.value = delta > 0 ? 0 : n - 1; return }
-  highlight.value = (highlight.value + delta + n) % n
+  if (highlight.value < 0) highlight.value = delta > 0 ? 0 : n - 1
+  else highlight.value = (highlight.value + delta + n) % n
+  nextTick(() => root.value?.querySelector('.combo-opt.hi')?.scrollIntoView?.({ block: 'nearest' }))
 }
 </script>
 
 <template>
-  <div class="combobox" @focusout="onFocusOut">
+  <div ref="root" class="combobox" @focusout="onFocusOut" @focusin="onFocusIn">
     <div class="combo-input">
       <input
-        :value="open ? typed : display"
+        ref="input"
+        :value="open || typed ? typed : display"
         :placeholder="placeholder"
         :aria-label="ariaLabel || placeholder"
         role="combobox"
         :aria-expanded="open"
         :aria-controls="listId"
         :aria-activedescendant="highlight >= 0 ? optId(highlight) : undefined"
+        :aria-invalid="pendingMessage ? 'true' : undefined"
+        :aria-describedby="pendingMessage ? uid + '-msg' : undefined"
         autocomplete="off"
         @focus="onFocus"
         @input="onInput"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
         @keydown.enter.prevent="onEnter"
-        @keydown.esc.prevent="close"
+        @keydown.esc="onEsc"
       />
-      <button v-if="modelValue && !open" type="button" class="combo-clear"
+      <button v-if="(modelValue || typed) && !open" type="button" class="combo-clear"
               aria-label="Clear" @click="clear">✕</button>
+    </div>
+
+    <div v-if="pendingMessage" class="combo-pending" role="alert">
+      <span :id="uid + '-msg'">{{ pendingMessage }}</span>
+      <button v-if="canCreate" type="button" class="secondary sm" :disabled="creating" @click="doCreate">
+        {{ creating ? 'Creating…' : `Create “${pending}”` }}</button>
     </div>
 
     <ul v-if="open && (filtered.length || canCreate)" :id="listId" class="combo-list" role="listbox">
@@ -136,11 +235,12 @@ function move(delta) {
         :id="optId(filtered.length)"
         role="option"
         class="combo-opt combo-create"
-        :class="{ hi: highlight === filtered.length }"
+        :class="{ hi: highlight === filtered.length, apart: filtered.length }"
         @mousedown.prevent="doCreate"
         @mouseenter="highlight = filtered.length"
       >
-        ＋ Create {{ createNoun }} “{{ typed.trim() }}”
+        <span>＋ Create {{ createNoun }} “{{ typed.trim() }}”</span>
+        <span class="opt-sub">New {{ createNoun }}</span>
       </li>
     </ul>
   </div>
@@ -155,6 +255,12 @@ function move(delta) {
   width: 22px; height: 22px; padding: 0; font-size: 0.72rem;
   background: none; border: none; color: var(--muted); cursor: pointer; border-radius: 5px;
 }
+/* Touch: a 44px target around the same small mark. */
+@media (pointer: coarse) {
+  .combo-input input { padding-right: 46px; }
+  .combo-clear { right: 0; width: 44px; height: 44px; justify-content: center; }
+  .combo-opt { min-height: 44px; align-items: center; }
+}
 .combo-clear:hover { background: var(--surface-2); color: var(--text); }
 .combo-list {
   position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 4px);
@@ -162,13 +268,25 @@ function move(delta) {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius-sm); box-shadow: var(--shadow-lg);
 }
+/* On a phone the list takes its own space, so it never covers the button below
+   the field or runs off the bottom of a sheet. */
+@media (max-width: 720px) {
+  .combo-list { position: static; margin-top: 4px; box-shadow: none; }
+}
+.combo-pending {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  margin-top: 6px; font-size: 0.82rem; color: var(--danger); overflow-wrap: anywhere;
+}
+.combo-pending button { white-space: normal; text-align: left; }
 .combo-opt {
   display: flex; align-items: baseline; gap: 8px;
   padding: 8px 10px; border-radius: 7px; cursor: pointer; font-size: 0.9rem;
 }
 .combo-opt.hi { background: var(--accent-soft); }
 .combo-opt.sel .opt-label { font-weight: 650; color: var(--accent); }
-.opt-label { flex-shrink: 0; }
+.opt-label { overflow-wrap: anywhere; }
 .opt-sub { color: var(--muted); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.combo-create { color: var(--accent); font-weight: 600; }
+.combo-create { color: var(--accent); font-weight: 600; justify-content: space-between; overflow-wrap: anywhere; }
+.combo-create .opt-sub { flex-shrink: 0; font-weight: 400; }
+.combo-create.apart { margin-top: 5px; border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; }
 </style>

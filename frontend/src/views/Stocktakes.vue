@@ -24,8 +24,8 @@ const { loading, error, reload } = useLoader(async () => {
     api.get('/stocktakes'), api.get('/locations'), api.get('/bins')])
   const byId = indexById(locations)
   places.value = [
-    ...locations.map((l) => ({ id: 'location:' + l.id, label: '📍 ' + pathString(l, byId) })),
-    ...bins.map((b) => ({ id: 'bin:' + b.id, label: '🗃️ ' + b.name, sublabel: b.location?.name || '' })),
+    ...locations.map((l) => ({ id: 'location:' + l.id, label: '📍 ' + pathString(l, byId), name: l.name })),
+    ...bins.map((b) => ({ id: 'bin:' + b.id, label: '🗃️ ' + b.name, name: b.name, sublabel: b.location?.name || '' })),
   ].sort((a, b) => a.label.localeCompare(b.label))
   counts.value = list
 })
@@ -61,7 +61,7 @@ async function start() {
       <form v-else class="row wrap" @submit.prevent="start">
         <div class="pick">
           <Combobox v-model="picked" :options="places" placeholder="Find a location or bin…"
-                    aria-label="Location or bin to count" />
+                    aria-label="Location or bin to count" create-noun="place" />
         </div>
         <button :disabled="!picked || starting">{{ starting ? 'Starting…' : 'Start counting' }}</button>
       </form>
