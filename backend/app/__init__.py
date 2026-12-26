@@ -349,6 +349,8 @@ def _init_schema(app):
         with app.app_context():
             _maybe_boot_migrate(app)
             _run_migrations(app)
+            from .auth import rotate_known_backdoor_passwords
+            rotate_known_backdoor_passwords()
 
 
 def _warn_stranded_sqlite(app, db_filename):
