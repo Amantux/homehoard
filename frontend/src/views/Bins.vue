@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
@@ -15,6 +15,12 @@ const bins = ref([])
 const locations = ref([])
 const showCreate = ref(false)
 const form = ref({ name: '', description: '', locationId: '' })
+const dirty = computed(() => !!(form.value.name.trim() || form.value.description.trim()))
+function closeCreate() {
+  showCreate.value = false
+  form.value = { name: '', description: '', locationId: '' }
+  nameError.value = ''
+}
 const nameError = ref('')
 const nameInput = ref(null)
 
@@ -31,8 +37,7 @@ async function create() {
   if (!form.value.name.trim()) { nameError.value = 'Enter a name for the bin.'; nameInput.value?.focus(); return }
   const b = await api.post('/bins', form.value)
   ui.toast('Bin created')
-  showCreate.value = false
-  form.value = { name: '', description: '', locationId: '' }
+  closeCreate()
   router.push('/bins/' + b.id)
 }
 </script>
@@ -68,9 +73,9 @@ async function create() {
     </EmptyState>
   </div>
 
-  <BaseModal v-if="showCreate" @close="showCreate = false" v-slot="{ titleId }">
+  <BaseModal v-if="showCreate" :dirty="dirty" discard-title="Discard this bin?" @close="closeCreate" v-slot="{ titleId, close }">
       <div class="modal-head"><h2 :id="titleId">New bin</h2>
-        <button aria-label="Close" class="ghost icon-btn" @click="showCreate = false">✕</button></div>
+        <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button></div>
       <Field label="Name" :error="nameError"><input ref="nameInput" v-model="form.name" autofocus aria-required="true"
              :aria-invalid="nameError ? 'true' : undefined" @input="nameError = ''" @keyup.enter="create" /></Field>
       <label class="field"><span>Description</span><textarea v-model="form.description" rows="2"></textarea></label>
@@ -78,7 +83,7 @@ async function create() {
         <select v-model="form.locationId"><option value="">None</option>
           <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
       <div class="row" style="justify-content:flex-end">
-        <button class="secondary" @click="showCreate = false">Cancel</button>
+        <button class="secondary" @click="close">Cancel</button>
         <button @click="create">Create</button>
       </div>
   </BaseModal>

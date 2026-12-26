@@ -17,6 +17,11 @@ const q = ref('')
 const showCreate = ref(false)
 const form = ref({ name: '', description: '', parentId: '' })
 const busy = ref(false)
+const dirty = computed(() => !!(form.value.name.trim() || form.value.description.trim()))
+function closeCreate() {
+  showCreate.value = false
+  form.value = { name: '', description: '', parentId: '' }
+}
 
 const byId = computed(() => indexById(locations.value))
 const tree = computed(() => buildTree(locations.value))
@@ -54,8 +59,7 @@ async function create() {
       parentId: form.value.parentId || null,
     })
     ui.toast('Location created')
-    showCreate.value = false
-    form.value = { name: '', description: '', parentId: '' }
+    closeCreate()
     await load()
   } catch (e) {
     ui.error(e.message)
@@ -111,9 +115,9 @@ async function create() {
     </EmptyState>
   </div>
 
-  <BaseModal v-if="showCreate" @close="showCreate = false" v-slot="{ titleId }">
+  <BaseModal v-if="showCreate" :dirty="dirty" discard-title="Discard this location?" @close="closeCreate" v-slot="{ titleId, close }">
       <div class="modal-head"><h2 :id="titleId">New location</h2>
-        <button aria-label="Close" class="ghost icon-btn" @click="showCreate = false">✕</button></div>
+        <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button></div>
       <label class="field"><span>Name</span>
         <input v-model="form.name" autofocus placeholder="e.g. Lake House, or Garage"
                @keyup.enter="create" /></label>
@@ -125,7 +129,7 @@ async function create() {
           <option v-for="o in parentOptions" :key="o.id" :value="o.id">{{ o.path }}</option>
         </select></label>
       <div class="row" style="justify-content:flex-end">
-        <button class="secondary" @click="showCreate = false">Cancel</button>
+        <button class="secondary" @click="close">Cancel</button>
         <button :disabled="!form.name.trim() || busy" @click="create">Create</button>
       </div>
   </BaseModal>
