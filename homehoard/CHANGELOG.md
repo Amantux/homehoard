@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.74
 
 This release fixes about 100 points where testers had to stop, guess or repeat.
 
