@@ -42,7 +42,7 @@ This release fixes about 100 points where testers had to stop, guess or repeat.
   how many.** If the household has a vault passphrase, a full backup download and
   the move to PostgreSQL need an unlocked vault.
 - "Check out" first asks who has the item and when it is due back. Both are optional.
-- A location page also shows the items in its sub-locations.
+- A location page and the location filter on Items also show what is in sub-locations.
 - HomeHoard warns you about a barcode or a bin name that is already in use.
 - On a phone, the assistant opens from the top bar and does not cover buttons.
 - MCP: `update_item` can set a quantity to 0. List results are one JSON object.
