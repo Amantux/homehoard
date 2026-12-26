@@ -67,7 +67,8 @@ The dashboard shows these three steps until you add your first item.
    (API: `POST /items`).
 3. **Open the inventory report.** Select **Reports** under Utilities. The report
    shows the value and insurance data of your items (API: `GET /reports/inventory`,
-   or `GET /reports/inventory.csv` for CSV).
+   or `GET /reports/inventory.csv` for CSV). To see one room or one label, select a
+   filter (API: `?location=<id>`, which includes its sub-locations, and `?label=<id>`).
 
 ## What's new
 
@@ -324,7 +325,9 @@ The card reads the `recent`, `locations` and `items` attributes of the `total_it
   passphrase. See [The vault](#-the-vault-hidden-items).
 - **Photos and files** on items and bins, with a primary photo.
 - **Maintenance** records for each item, with cost totals.
-- **CSV import and export**, compatible with the homebox `HB.*` columns.
+- **CSV import and export**, compatible with the homebox `HB.*` columns. The import also
+  reads plain column names, for example Name, Quantity, Location, Labels and Price. It shows
+  what it found before it changes anything. To see the format, download the sample CSV.
 - **Households** (groups) with invitations, and statistics and reports for each one.
 - **Optional authentication** — sign in with a password, or turn authentication off
   behind Home Assistant Ingress, which already identifies the user.
@@ -573,7 +576,8 @@ For the add-on options, see [`homehoard/DOCS.md`](homehoard/DOCS.md#options).
 ## API
 
 The JSON REST API is under `/api/v1` and follows the homebox routes, for example `/items`,
-`/items/{id}` (GET/PUT/PATCH/DELETE), `/items/import`, `/items/export`, `/locations`,
+`/items/{id}` (GET/PUT/PATCH/DELETE), `/items/import`, `/items/import/preview`,
+`/items/import/sample`, `/items/export`, `/locations`,
 `/locations/tree`, `/labels`, `/groups/statistics`, `/users/login`, `/users/self`,
 `/notifiers`, `/actions/*`, `/qrcode`, `/status`.
 

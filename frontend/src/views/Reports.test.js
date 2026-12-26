@@ -15,7 +15,7 @@ const LIST = [
   { id: 'inventory', title: 'Inventory valuation & insurance summary' },
   { id: 'attention', title: 'Attention digest' },
   { id: 'completeness', title: 'Item data-completeness' },
-  { id: 'stale', title: 'Expiring & stale items' },
+  { id: 'stale', title: 'Expiring & stale items', description: 'Lists the warranties that end soon.' },
 ]
 
 function makeRouter() {
@@ -61,6 +61,8 @@ describe('Reports index', () => {
     expect(wrapper.text()).toContain('Attention digest')
     expect(wrapper.text()).toContain('Item data-completeness')
     expect(wrapper.text()).toContain('Expiring & stale items')
+    expect(wrapper.text()).toContain('Lists the warranties that end soon.')
+    expect(wrapper.text()).not.toContain('Report ID')
   })
 
   it('hands off to the single report route when a report is opened', async () => {

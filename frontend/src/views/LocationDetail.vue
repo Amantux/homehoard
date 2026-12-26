@@ -193,6 +193,7 @@ async function remove() {
       </template>
       <template v-else>
         <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
+        <router-link class="btn secondary" :to="{ path: '/reports/inventory', query: { location: loc.id } }">Report</router-link>
         <button class="danger secondary" @click="remove">Delete</button>
         <button @click="startEdit">Edit</button>
       </template>

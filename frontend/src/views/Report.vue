@@ -1,16 +1,19 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import { useRoute } from 'vue-router'
-import { apiUrl } from '../api'
+import { ref, onMounted, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
 import { shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { loadReport, downloadReportCsv, reportEnvelope } from '../utils/report'
 import { severityLabel } from '../utils/severityLabels'
+import { indexById, pathString } from '../locationTree'
+import EmptyState from '../components/EmptyState.vue'
 import RowReason from '../components/RowReason.vue'
 
 const ui = useUI()
 const route = useRoute()
+const router = useRouter()
 const report = ref(null)
 const loading = ref(true)
 const error = ref('')
@@ -20,13 +23,66 @@ const error = ref('')
 // from the registry, so the frontend just asks for the id it was given.
 const reportId = computed(() => route.params.id || 'inventory')
 
+// The filters live in the URL, so a filtered report can be linked and reloaded.
+// The backend applies them, to the page and the CSV alike.
+const filters = computed(() => {
+  const out = {}
+  for (const key of ['location', 'label']) if (route.query[key]) out[key] = String(route.query[key])
+  return out
+})
+const filtered = computed(() => Object.keys(filters.value).length > 0)
+const query = computed(() => (filtered.value ? '?' + new URLSearchParams(filters.value) : ''))
+function setFilter(key, value) {
+  const next = { ...route.query }
+  if (value) next[key] = value
+  else delete next[key]
+  router.replace({ path: route.path, query: next })
+}
+function clearFilters() { router.replace({ path: route.path }) }
+
+let seq = 0
 async function load() {
+  const mine = ++seq // a newer filter choice wins over a slow older answer
   loading.value = true; error.value = ''
-  try { report.value = await loadReport(reportId.value) }
-  catch (e) { error.value = e.message || 'Cannot load the report.' }
-  finally { loading.value = false }
+  try {
+    const next = await loadReport(reportId.value, query.value)
+    if (mine !== seq) return
+    report.value = next
+    if (next.title) document.title = next.title + ' · HomeHoard'
+    if (next.filterable) loadFilterOptions()
+  } catch (e) {
+    if (mine === seq) error.value = e.message || 'Try again.'
+  } finally {
+    if (mine === seq) loading.value = false
+  }
 }
 onMounted(load)
+watch(query, load)
+
+const locations = ref([])
+const labels = ref([])
+let optionsAsked = false
+async function loadFilterOptions() {
+  if (optionsAsked) return
+  optionsAsked = true
+  try {
+    const [locs, labs] = await Promise.all([api.get('/locations'), api.get('/labels')])
+    const byId = indexById(locs)
+    locations.value = locs.map((l) => ({ id: l.id, name: pathString(l, byId) }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    labels.value = labs
+  } catch (e) {
+    optionsAsked = false
+    ui.error('Cannot load the filters. ' + (e.message || 'Try again.'))
+  }
+}
+const title = computed(() => report.value?.title || 'Report')
+// What the numbers cover, also on paper, where the filter fields do not print.
+const filterText = computed(() => {
+  const f = report.value?.filters || {}
+  return [f.location && `Location: ${f.location.name}, with its sub-locations`,
+    f.label && `Label: ${f.label.name}`].filter(Boolean).join(' · ')
+})
 
 const env = computed(() => reportEnvelope(report.value))
 const cur = computed(() => (env.value.currency || 'usd').toUpperCase())
@@ -49,8 +105,13 @@ const reportDigest = computed(() => {
 // Labels for the needs-attention list. The backend sends kind warranty /
 // checkoutDue and bucket expired / thisWeek / thisMonth; anything unknown
 // falls back to the raw value rather than blanking the cell.
-const KIND_LABEL = { warranty: 'Warranty', checkoutDue: 'Checkout due' }
+const KIND_LABEL = { warranty: 'Warranty', checkoutDue: 'Lent out' }
 const BUCKET_LABEL = { expired: 'Expired', thisWeek: 'This week', thisMonth: 'This month' }
+// A loan past its date is overdue, as on the dashboard; only a warranty expires.
+function dueLabel(e) {
+  if (e.kind === 'checkoutDue' && e.bucket === 'expired') return severityLabel('overdue')
+  return BUCKET_LABEL[e.bucket] || e.bucket
+}
 
 // The expiring section is newer than some payloads; read its counts through
 // optional chaining so an older report still renders. The total decides
@@ -66,9 +127,8 @@ const generated = computed(() => {
 })
 const photoItems = computed(() => (report.value?.items || []).filter((i) => i.imageId))
 // Only the inventory report carries the valuation payload shape (summary with the
-// value/insured/warranty numbers plus item rows). The attention / completeness /
-// stale reports are narrower views over the same data and render through their own
-// layouts, so a chosen report that is not the household inventory must not run the
+// value/insured/warranty numbers plus item rows). The other reports ship their table
+// (``columns`` + ``rows``, the same as their CSV), drawn below; so a chosen report that is not the household inventory must not run the
 // valuation template over them. The check keys on the valuation numbers
 // (``summary.totalValue``) rather than merely having a ``summary`` + ``items``,
 // because the narrower reports also ship a ``summary`` with their own fields.
@@ -94,21 +154,43 @@ const missingFields = computed(() => {
 // Attention: the ranked rows the backend puts in the report summary — one per
 // item whose warranty lapsed/approaches, that is still checked out past its due
 // date, or whose key facts are missing. The backend orders them expired, then
-// expiring, then stale/incomplete, due date within a level; we only render.
-const SEV_CLASS = { expired: 'sev-expired', expiring: 'sev-expiring', stale: 'sev-stale', incomplete: 'sev-incomplete' }
-const attention = computed(() => report.value?.summary?.attention || [])
+// expiring, then overdue/incomplete, due date within a level; we only render.
+// Items that only lack information are one line with a link, not one row each:
+// in a new household that is nearly every item.
+const SEV_CLASS = { expired: 'sev-danger', overdue: 'sev-danger', expiring: 'sev-expiring' }
+const allAttention = computed(() => report.value?.summary?.attention || [])
+const attention = computed(() => allAttention.value.filter((r) => r.severity !== 'incomplete'))
+const incompleteCount = computed(() =>
+  allAttention.value.filter((r) => (r.reasons || []).includes('incomplete_key_facts')).length)
 function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
+const incompleteLink = computed(() => ({ path: '/reports/completeness', query: filters.value }))
+// The item list has no sub-location filter, so a filtered report links to the
+// filtered report about gaps instead.
+function gapLink(key) {
+  return filtered.value ? incompleteLink.value : { path: '/items', query: { missing: key } }
+}
+
+// One cell of a generic report table, as text.
+function cell(value, kind) {
+  if (kind === 'list') return (value || []).join(', ') || '—'
+  if (kind === 'money') return money(value)
+  if (kind === 'date') return shortDate(value)
+  return value === '' || value === null || value === undefined ? '—' : String(value)
+}
+// The first column names the row; it is the heading of its card on a phone.
+const otherColumns = computed(() => (report.value?.columns || []).slice(1))
+const nameKey = computed(() => report.value?.columns?.[0]?.key)
 
 function printPage() { window.print() }
 async function downloadCsv() {
-  try { await downloadReportCsv(reportId.value) }
+  try { await downloadReportCsv(reportId.value, query.value) }
   catch (e) { ui.error('Cannot download the CSV file.') }
 }
 </script>
 
 <template>
   <div class="page-head">
-    <h1>Inventory report</h1>
+    <h1>{{ title }}</h1>
     <div class="grow"></div>
     <div class="no-print" style="display:flex;flex-wrap:wrap;gap:8px">
       <button class="secondary" @click="downloadCsv">⬇️ CSV</button>
@@ -116,11 +198,36 @@ async function downloadCsv() {
     </div>
   </div>
 
+  <p v-if="report?.description" class="muted" style="margin:-8px 0 16px">{{ report.description }}</p>
+
+  <div v-if="report?.filterable || filtered" class="toolbar no-print">
+    <label class="field report-filter">
+      <span>Location (with sub-locations)</span>
+      <select :value="filters.location || ''" @change="setFilter('location', $event.target.value)">
+        <option value="">All locations</option>
+        <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
+      </select>
+    </label>
+    <label class="field report-filter">
+      <span>Label</span>
+      <select :value="filters.label || ''" @change="setFilter('label', $event.target.value)">
+        <option value="">All labels</option>
+        <option v-for="l in labels" :key="l.id" :value="l.id">{{ l.name }}</option>
+      </select>
+    </label>
+    <button v-if="filtered" class="secondary" @click="clearFilters">Clear filters</button>
+  </div>
+  <p v-if="filterText && !loading && !error" class="filter-text"><strong>{{ filterText }}</strong></p>
+
   <div v-if="loading" class="card muted">Loading the report…</div>
 
   <div v-else-if="error" class="card" style="border-color:var(--danger)">
     <strong>Cannot load the report.</strong> <span class="muted">{{ error }}</span>
     <button class="secondary sm no-print" style="margin-left:8px" @click="load">Retry</button>
+  </div>
+
+  <div v-else-if="filtered && report && isInventory && report.summary.totalItems === 0" class="card">
+    <EmptyState icon="🔍" title="No items here" hint="No item has this location and label. Change or clear the filters." />
   </div>
 
   <div v-else-if="report && isInventory && report.summary.totalItems === 0" class="card">
@@ -156,45 +263,47 @@ async function downloadCsv() {
       <div class="card">
         <strong>Data completeness:</strong>
         <span v-if="!missingFields.length" class="chip">✓ No information missing</span>
-        <span v-for="f in missingFields" :key="f.key" class="chip">{{ f.label }}: {{ f.count }}</span>
-        <div v-if="missingFields.length" class="row no-print">
-          <router-link v-for="f in missingFields" :key="'fl-' + f.key" class="secondary sm"
-            :to="{ path: '/items', query: { missing: f.key } }">{{ f.label }} →</router-link>
+        <div v-if="missingFields.length" class="gap-links">
+          <router-link v-for="f in missingFields" :key="f.key" :to="gapLink(f.key)">{{ f.label }}: {{ f.count }}</router-link>
         </div>
       </div>
     </div>
 
     <!-- Attention: what needs the household's eye right now, most urgent first -->
     <div class="card">
-      <strong>Attention:</strong>
-      <div v-if="!attention.length" class="muted">Nothing needs attention.</div>
+      <h2>Needs attention</h2>
+      <div v-if="!attention.length && !incompleteCount" class="muted">Nothing needs attention.</div>
       <ul v-else class="attention-list">
         <li v-for="r in attention" :key="r.id" class="row attention-row">
           <span class="chip" :class="sevClass(r.severity)">{{ severityLabel(r.severity) }}</span>
-          <router-link class="fill" :to="'/items/' + r.id">{{ r.name }}</router-link>
+          <router-link :to="'/items/' + r.id">{{ r.name }}</router-link>
           <span class="muted">{{ r.gap }}</span>
-          <span class="txt-sm muted">{{ r.due ? shortDate(r.due) : '—' }}</span>
+        </li>
+        <li v-if="incompleteCount" class="row attention-row">
+          <span class="chip sev-incomplete">Incomplete</span>
+          <router-link :to="incompleteLink">{{ incompleteCount }} item{{ incompleteCount === 1 ? '' : 's' }}</router-link>
+          <span class="muted">The purchase price, purchase date or warranty is missing.</span>
         </li>
       </ul>
     </div>
 
-    <!-- Needs attention: warranties about to lapse and checkouts about to fall due -->
+    <!-- Warranties about to lapse and loans about to fall due -->
     <div class="card needs-attention">
-      <h2>Needs attention</h2>
+      <h2>Due dates</h2>
       <div class="sum-grid">
-        <div class="sum"><div class="v">{{ report.expiring?.counts?.expired ?? 0 }}</div><div class="l">Expired</div></div>
+        <div class="sum"><div class="v">{{ report.expiring?.counts?.expired ?? 0 }}</div><div class="l">Expired or overdue</div></div>
         <div class="sum"><div class="v">{{ report.expiring?.counts?.thisWeek ?? 0 }}</div><div class="l">This week</div></div>
         <div class="sum"><div class="v">{{ report.expiring?.counts?.thisMonth ?? 0 }}</div><div class="l">This month</div></div>
       </div>
-      <div v-if="expiringTotal > 0" class="table-scroll" role="region" aria-label="Needs attention" tabindex="0">
-        <table>
-          <thead><tr><th>Item</th><th>Kind</th><th>Due date</th><th>Bucket</th></tr></thead>
+      <div v-if="expiringTotal > 0" class="table-scroll" role="region" aria-label="Due dates" tabindex="0">
+        <table class="phone-cards">
+          <thead><tr><th>Item</th><th>Kind</th><th>Date</th><th>State</th></tr></thead>
           <tbody>
             <tr v-for="e in report.expiring?.items || []" :key="`${e.kind}-${e.id}-${e.due}`">
               <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link></td>
-              <td>{{ KIND_LABEL[e.kind] || e.kind }}</td>
-              <td>{{ shortDate(e.due) }}</td>
-              <td>{{ BUCKET_LABEL[e.bucket] || e.bucket }}</td>
+              <td data-label="Kind">{{ KIND_LABEL[e.kind] || e.kind }}</td>
+              <td data-label="Date">{{ shortDate(e.due) }}</td>
+              <td data-label="State">{{ dueLabel(e) }}</td>
             </tr>
           </tbody>
         </table>
@@ -234,7 +343,7 @@ async function downloadCsv() {
     <div class="card">
       <h2>Items ({{ report.items.length }})</h2>
       <div class="table-scroll" role="region" aria-label="Items" tabindex="0">
-        <table class="items">
+        <table class="items phone-cards">
           <thead><tr>
             <th>Item</th><th>Location</th><th>Serial</th><th>Purchased</th>
             <th class="num">Qty</th><th class="num">Unit</th><th class="num">Value</th><th>Insured</th><th>Warranty</th>
@@ -245,14 +354,14 @@ async function downloadCsv() {
                 <strong>{{ it.name }}</strong>
                 <RowReason :reason="it.reason" :row="it" />
               </td>
-              <td>{{ it.location || '—' }}</td>
-              <td class="muted">{{ it.serialNumber || '—' }}</td>
-              <td>{{ shortDate(it.purchaseDate) }}</td>
-              <td class="num">{{ it.quantity }}</td>
-              <td class="num">{{ money(it.purchasePrice) }}</td>
-              <td class="num">{{ money(it.lineValue) }}</td>
-              <td>{{ it.insured ? '✓' : '—' }}</td>
-              <td><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
+              <td data-label="Location" class="txt">{{ it.location || '—' }}</td>
+              <td data-label="Serial" class="muted txt">{{ it.serialNumber || '—' }}</td>
+              <td data-label="Purchased">{{ shortDate(it.purchaseDate) }}</td>
+              <td data-label="Quantity" class="num">{{ it.quantity }}</td>
+              <td data-label="Unit price" class="num">{{ money(it.purchasePrice) }}</td>
+              <td data-label="Value" class="num">{{ money(it.lineValue) }}</td>
+              <td data-label="Insured">{{ it.insured ? 'Yes' : 'No' }}</td>
+              <td data-label="Warranty"><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
             </tr>
           </tbody>
         </table>
@@ -272,31 +381,77 @@ async function downloadCsv() {
     </div>
   </div>
 
-  <div v-else class="card">
-    <p class="muted">HomeHoard cannot show this report on a page yet.</p>
+  <div v-else-if="!report?.rows?.length" class="card">
+    <EmptyState v-if="filtered" icon="🔍" title="Nothing to show" hint="No item in this report has this location and label. Change or clear the filters." />
+    <EmptyState v-else icon="✨" title="Nothing to show" hint="No item belongs in this report now." />
+  </div>
+
+  <!-- Every other report: its own table, the same columns and rows as its CSV. -->
+  <div v-else class="card report">
+    <p class="muted" style="margin-top:0">{{ report.rows.length }} row{{ report.rows.length === 1 ? '' : 's' }} · created {{ generated }}</p>
+    <div class="table-scroll" role="region" :aria-label="title" tabindex="0">
+      <table class="phone-cards">
+        <thead><tr>
+          <th v-for="c in report.columns" :key="c.key" :class="{ num: c.kind === 'money' }">{{ c.label }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(row, n) in report.rows" :key="n">
+            <td>
+              <router-link v-if="row.itemId" :to="'/items/' + row.itemId"><strong>{{ row[nameKey] }}</strong></router-link>
+              <strong v-else>{{ row[nameKey] }}</strong>
+            </td>
+            <td v-for="c in otherColumns" :key="c.key" :data-label="c.label" :class="{ num: c.kind === 'money', txt: c.kind === 'text' || c.kind === 'list' }">{{ cell(row[c.key], c.kind) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .sum-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:14px; }
 .sum { border:1px solid var(--border); border-radius:8px; padding:14px 16px; background:var(--surface-2); }
-.sum .v { font-size:1.5rem; font-weight:650; font-variant-numeric:tabular-nums; }
+.sum .v { font-size:clamp(1rem,4vw,1.5rem); overflow-wrap:anywhere; font-weight:650; font-variant-numeric:tabular-nums; }
 .sum .l { color:var(--muted,#777); font-size:0.82rem; margin-top:2px; }
-.cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-@media (max-width:640px){ .cols{ grid-template-columns:1fr; } }
-.duo { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-@media (max-width:640px){ .duo{ grid-template-columns:1fr; } }
+.cols { margin-top:16px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-bottom:16px; }
+.cols > .card { margin-top:0; }
+@media screen and (max-width:640px){ .cols{ grid-template-columns:minmax(0,1fr); } }
+.duo { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-bottom:16px; }
+.duo > .card { margin-top:0; }
+@media screen and (max-width:640px){ .duo{ grid-template-columns:minmax(0,1fr); } }
 table { width:100%; border-collapse:collapse; font-size:0.9rem; }
 th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--border,#eee); }
-@media (max-width:640px){ .items td:first-child{ min-width:150px; } } /* the name stays readable; the table scrolls */
+/* Long names break; a short word or a date in another column does not. */
+td:first-child, td.txt, .attention-row > * { overflow-wrap:anywhere; }
+td.txt { min-width:90px; }
+td:first-child { min-width:120px; }
+.cols td:first-child { min-width:60px; }
+@media screen and (max-width:374px) { .cols th, .cols td { padding:5px 4px; } }
+/* A wide table is a list of cards on a phone: each cell is a "Label  value" line. */
+@media screen and (max-width:640px) {
+  .phone-cards, .phone-cards tbody, .phone-cards tr { display:block; }
+  .phone-cards thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .phone-cards tr { padding:10px 0; border-bottom:1px solid var(--border); }
+  .phone-cards tr:last-child { border-bottom:none; }
+  .phone-cards td { display:flex; justify-content:space-between; gap:12px; padding:3px 0; border:none; text-align:right; overflow-wrap:anywhere; min-width:0; }
+  .phone-cards td:first-child { display:block; text-align:left; font-size:1rem; }
+  .phone-cards td:first-child a { display:flex; align-items:center; min-height:44px; }
+  .phone-cards td::before { content:attr(data-label); color:var(--muted); text-align:left; flex:none; }
+  .phone-cards td:first-child::before { content:none; }
+}
+.report-filter { margin:0; flex:1 1 200px; max-width:320px; min-width:0; }
+.toolbar { align-items:flex-end; }
+.filter-text { margin:0 0 12px; overflow-wrap:anywhere; }
+.gap-links { display:flex; flex-wrap:wrap; gap:0 18px; margin-top:6px; }
+.gap-links a { white-space:nowrap; display:inline-flex; align-items:center; min-height:32px; }
+@media (pointer:coarse) { .page-head button, .toolbar button, .toolbar select { min-height:44px; } .gap-links a, .attention-row > a { display:inline-flex; align-items:center; min-height:44px; } }
 .num { text-align:right; font-variant-numeric:tabular-nums; }
 .chip { display:inline-block; margin-right:6px; padding:2px 8px; border-radius:999px; background:var(--surface-2); font-size:0.8rem; }
-.chip.sev-expired { background: var(--danger); color: #fff; }
+.chip.sev-danger { background: var(--danger); color: #fff; }
 .chip.sev-expiring { background: var(--warning); color: #fff; }
-.chip.sev-stale { background: var(--warning); color: #fff; }
 .chip.sev-incomplete { background: var(--surface-2); color: var(--muted); border:1px solid var(--border); }
 .attention-list { list-style:none; margin:10px 0 0; padding:0; }
-.attention-row { flex-wrap:wrap; }
+.attention-row { flex-wrap:wrap; gap:4px 10px; padding:4px 0; }
 .photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
 .photos figure { margin:0; }
 .photos img { width:100%; height:120px; object-fit:cover; border-radius:6px; border:1px solid var(--border); }

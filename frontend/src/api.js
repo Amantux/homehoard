@@ -113,7 +113,8 @@ export const api = {
   // (GET /api/v1/reports lists them) and builds a single one from it
   // (GET /api/v1/reports/<id>).
   getReports: () => request('GET', '/reports'),
-  getReport: (id) => request('GET', '/reports/' + encodeURIComponent(id)),
+  // `query` is '' or '?location=…&label=…'.
+  getReport: (id, query = '') => request('GET', '/reports/' + encodeURIComponent(id) + query),
 }
 
 // POST that consumes a newline-delimited-JSON (NDJSON) streaming response,
