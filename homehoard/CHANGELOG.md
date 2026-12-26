@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Security**
+
+- **The first-account setup code is no longer written to HomeHoard's log files.**
+  It still appears in the container's output at startup and in
+  `/data/.setup_code`. This only matters on a standalone install that has no
+  account yet.
+
 ## 1.1.72
 
 **Security**
