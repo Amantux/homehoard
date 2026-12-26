@@ -10,6 +10,8 @@ import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
 import { indexById, pathString } from '../locationTree'
 import ErrorState from '../components/ErrorState.vue'
+import TabBar from '../components/TabBar.vue'
+import HeadMenu from '../components/HeadMenu.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
 
@@ -192,9 +194,9 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
-        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
-        <button class="danger secondary" @click="remove">Delete</button>
         <button @click="startEdit">Edit</button>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this location' }}</button>
+        <HeadMenu><button class="danger secondary" @click="remove">Delete</button></HeadMenu>
       </template>
     </div>
 
@@ -209,12 +211,12 @@ async function remove() {
     </div>
     <p v-else-if="loc.description" class="muted">{{ loc.description }}</p>
 
-    <div class="tabs">
+    <TabBar>
       <button class="tab" :class="tab==='items'&&'active'" @click="tab='items'">Items <span class="badge">{{ loc.items?.length||0 }}</span></button>
       <button class="tab" :class="tab==='bins'&&'active'" @click="tab='bins'">Bins <span class="badge">{{ loc.bins?.length||0 }}</span></button>
       <button class="tab" :class="tab==='sub'&&'active'" @click="tab='sub'">Sub-locations <span class="badge">{{ loc.children?.length||0 }}</span></button>
       <button class="tab" :class="tab==='qr'&&'active'" @click="tab='qr'">QR codes</button>
-    </div>
+    </TabBar>
 
     <div v-show="tab==='items'">
       <div class="toolbar" style="flex-wrap:wrap;gap:8px">

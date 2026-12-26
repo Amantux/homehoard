@@ -12,6 +12,7 @@ from ..schemas.serializers import bin_out, bin_summary, item_summary
 from ..services.holdings import lock_item, resync_item, primary_holding, resync_bin_holdings
 from ..services import thumbnails, vault
 from .lookup import location_path_str
+from .qrtags import code_taken_error
 
 bp = Blueprint("bins", __name__)
 
@@ -66,8 +67,9 @@ def create_bin():
         # Reject a code already in use BEFORE creating the bin, so a taken barcode
         # never leaves an orphan bin behind (mirrors POST /qr-tags' 409, and why a
         # hidden item's code reads as free).
-        if vault.readable_tags(current_group().id, code):
-            return jsonify({"error": "This code is already in use."}), 409
+        taken = code_taken_error(code)
+        if taken:
+            return jsonify({"error": taken}), 409
     b = Bin(
         name=data.get("name", ""),
         description=data.get("description", ""),

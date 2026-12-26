@@ -115,6 +115,8 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
 .content { padding: 26px 28px calc(104px + env(safe-area-inset-bottom)); max-width: 1240px; width: 100%; }
 .page-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 .page-head .grow { flex: 1; }
+/* A long name without spaces wraps; it must not widen the page or a dialog. */
+.page-head h1, .breadcrumb > *, .modal-head h2, .toast > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- Buttons ---------- */
 button, .btn {
@@ -141,6 +143,7 @@ button.sm { padding: 5px 10px; font-size: 0.82rem; }
 @media (pointer: coarse) {
   button.icon-btn { width: 44px; height: 44px; }
   button.sm, .btn.sm { min-height: 44px; min-width: 44px; justify-content: center; }
+  .tab, .page-head button { min-height: 44px; }
 }
 
 /* ---------- Cards ---------- */

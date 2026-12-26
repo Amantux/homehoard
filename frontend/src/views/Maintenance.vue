@@ -5,6 +5,7 @@ import { api } from '../api'
 import { money, shortDate, loadCurrency } from '../format'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
+import MaintenanceDone from '../components/MaintenanceDone.vue'
 import SnoozeControl from '../components/SnoozeControl.vue'
 import { useLoader } from '../components/useLoader'
 import { useSnooze } from '../components/useSnooze'
@@ -16,7 +17,7 @@ const filter = ref('both')
 
 // useLoader: a failed load previously left `loading` true forever (the
 // permanent-skeleton failure), and a thrown filter change did the same.
-const { loading, error, reload: load } = useLoader(async () => {
+const { loading, error, reload: load, refresh } = useLoader(async () => {
   await loadCurrency()
   const p = filter.value === 'both' ? '' : '?status=' + filter.value
   data.value = await api.get('/maintenance' + p)
@@ -24,7 +25,7 @@ const { loading, error, reload: load } = useLoader(async () => {
 
 // An overdue job you can't get to yet can be snoozed: the digest and Home
 // Assistant go quiet on it, this list keeps it, dimmed. Completing the job ends
-// the snooze on the server. Both tables show the same entry objects.
+// the snooze on the server.
 const { snoozing, snooze, clear } = useSnooze({
   url: (m) => `/items/${m.itemId}/maintenance/${m.id}/snooze`,
   apply: (m, until) => {
@@ -34,13 +35,12 @@ const { snoozing, snooze, clear } = useSnooze({
 })
 const canSnooze = (m) => m.status !== 'completed' && (m.overdue || isSnoozed(m.snoozedUntil))
 
-const scheduled = computed(() => data.value.entries.filter((e) => e.status === 'scheduled'))
-// Say the status in words; the badge colour alone doesn't convey "overdue".
-function statusLabel(m) {
-  if (m.status === 'completed') return 'Done'
-  if (m.overdue) return 'Overdue'
-  return m.status === 'scheduled' ? 'Scheduled' : m.status
-}
+// Each job shows once: open jobs under Upcoming, the soonest first and those with
+// no date last; done jobs under Completed.
+const scheduled = computed(() => data.value.entries.filter((e) => e.status === 'scheduled')
+  .sort((a, b) => (a.scheduledDate || '9999').localeCompare(b.scheduledDate || '9999')))
+const completed = computed(() => data.value.entries.filter((e) => e.status === 'completed'))
+const doneFor = ref(null) // the job in the "Mark done" dialog
 </script>
 
 <template>
@@ -60,36 +60,36 @@ function statusLabel(m) {
   <template v-else-if="data.entries.length">
     <div v-if="scheduled.length" class="card" style="margin-bottom:16px">
       <h2>Upcoming</h2>
-      <div class="table-scroll" role="region" aria-label="Upcoming maintenance" tabindex="0">
-      <table><tbody>
-        <tr v-for="m in scheduled" :key="m.id" class="clickable" :class="{ snoozed: isSnoozed(m.snoozedUntil) }" @click="router.push('/items/'+m.itemId)">
-          <td><router-link :to="'/items/' + m.itemId" @click.stop><strong>{{ m.name }}</strong></router-link> <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span></td>
-          <td>{{ m.itemName }}</td>
-          <td><span v-if="m.overdue" class="badge danger">Overdue</span> {{ shortDate(m.scheduledDate) }}
+      <ul class="jobs">
+        <li v-for="m in scheduled" :key="m.id" :class="{ snoozed: isSnoozed(m.snoozedUntil) }">
+          <div class="job">
+            <router-link :to="'/items/' + m.itemId"><strong>{{ m.name }}</strong></router-link>
+            <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span>
+            <div class="muted txt-sm">{{ m.itemName }}<template v-if="m.description"> · {{ m.description }}</template></div>
+          </div>
+          <div class="when">
+            <span v-if="m.overdue" class="badge danger">Overdue</span>
+            {{ m.scheduledDate ? shortDate(m.scheduledDate) : 'No date' }}
+            <span v-if="m.cost" class="muted"> · {{ money(m.cost) }}</span>
             <!-- Only an overdue job nags, so only it (or one already snoozed)
-                 offers a snooze — under its date, the widest cell, so a phone
-                 keeps the table on screen. @click.stop: acting must not also
-                 navigate. -->
-            <div v-if="canSnooze(m)" @click.stop>
-              <SnoozeControl :item="m.name" :snoozed-until="m.snoozedUntil" :busy="!!snoozing[m.id]"
-                             @snooze="snooze(m, $event)" @clear="clear(m)" />
-            </div>
-          </td>
-          <td>{{ money(m.cost) }}</td>
-        </tr>
-      </tbody></table>
-      </div>
+                 offers a snooze. -->
+            <SnoozeControl v-if="canSnooze(m)" :item="m.name" :snoozed-until="m.snoozedUntil" :busy="!!snoozing[m.id]"
+                           @snooze="snooze(m, $event)" @clear="clear(m)" />
+          </div>
+          <button class="secondary sm" :aria-label="`Mark ${m.name} done`" @click="doneFor = m">Mark done</button>
+        </li>
+      </ul>
     </div>
 
-    <div class="card card-flush">
+    <div v-if="completed.length" class="card card-flush">
+      <h2 class="table-title">Completed</h2>
       <table>
-        <thead><tr><th>Task</th><th>Item</th><th>Status</th><th>Date</th><th>Cost</th></tr></thead>
+        <thead><tr><th>Task</th><th>Item</th><th>Date</th><th>Cost</th></tr></thead>
         <tbody>
-          <tr v-for="m in data.entries" :key="m.id" class="clickable" :class="{ snoozed: isSnoozed(m.snoozedUntil) }" @click="router.push('/items/'+m.itemId)">
+          <tr v-for="m in completed" :key="m.id" class="clickable" @click="router.push('/items/'+m.itemId)">
             <td><router-link :to="'/items/' + m.itemId" @click.stop><strong>{{ m.name }}</strong></router-link> <span v-if="m.recurMonths" class="badge" :title="`Repeats every ${m.recurMonths} months`">↻ {{ m.recurMonths }}mo</span><div class="muted" style="font-size:0.8rem">{{ m.description }}</div></td>
             <td>{{ m.itemName }}</td>
-            <td><span class="badge" :class="m.status==='completed'?'ok':(m.overdue?'danger':'')">{{ statusLabel(m) }}</span></td>
-            <td>{{ shortDate(m.completedDate || m.scheduledDate) }}</td>
+            <td>{{ shortDate(m.completedDate) }}</td>
             <td>{{ money(m.cost) }}</td>
           </tr>
         </tbody>
@@ -100,4 +100,15 @@ function statusLabel(m) {
     <EmptyState icon="🔧" title="No maintenance records"
                 hint="To add maintenance, open an item and select its Maintenance tab." />
   </div>
+  <MaintenanceDone v-if="doneFor" :job="doneFor" @close="doneFor = null" @changed="refresh" />
 </template>
+
+<style scoped>
+.jobs { list-style: none; margin: 0; padding: 0; }
+.jobs li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.jobs li:last-child { border-bottom: none; padding-bottom: 0; }
+.jobs li.snoozed { color: var(--muted); }
+.job { flex: 2 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.when { flex: 1 1 150px; min-width: 0; }
+.table-title { margin: 0; padding: 16px 16px 4px; }
+</style>

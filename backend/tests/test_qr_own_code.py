@@ -61,3 +61,25 @@ def test_generating_still_works_and_is_a_different_source(auth_client):
 
     assert r.status_code in (200, 201)
     assert r.get_json()["source"] == "generated"
+
+
+def test_the_refusal_names_the_record_that_has_the_code(auth_client):
+    box = auth_client.post("/api/v1/bins", json={"name": "Cables box", "code": "BOX-1"}).get_json()
+    assert box["id"]
+    r = _link_own(auth_client, _item(auth_client, "Blender"), "BOX-1")
+    assert r.get_json()["error"].startswith("This code is already linked to the bin “Cables box”.")
+
+
+def test_a_hidden_holder_is_not_named_while_locked(auth_client, app):
+    """A hidden item's code is on a visible item too: only the visible one is named."""
+    from app.extensions import db
+    from app.models import Item
+    secret, visible = _item(auth_client, "Secret safe"), _item(auth_client, "Lamp")
+    _link_own(auth_client, secret, "BOTH-1")
+    with app.app_context():
+        db.session.get(Item, secret["id"]).hidden = True
+        db.session.commit()
+    assert _link_own(auth_client, visible, "BOTH-1").status_code == 201
+    r = _link_own(auth_client, _item(auth_client, "Fan"), "BOTH-1")
+    assert r.status_code == 409
+    assert "Lamp" in r.get_json()["error"] and "Secret" not in r.get_data(as_text=True)

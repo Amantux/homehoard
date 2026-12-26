@@ -10,6 +10,8 @@ import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
+import TabBar from '../components/TabBar.vue'
+import HeadMenu from '../components/HeadMenu.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
 
@@ -257,9 +259,9 @@ async function remove() {
         <button @click="save">Save</button>
       </template>
       <template v-else>
-        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
-        <button class="danger secondary" @click="remove">Delete</button>
         <button @click="editing=true">Edit</button>
+        <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
+        <HeadMenu><button class="danger secondary" @click="remove">Delete</button></HeadMenu>
       </template>
     </div>
 
@@ -272,11 +274,11 @@ async function remove() {
     </div>
     <p v-else-if="bin.description" class="muted">{{ bin.description }}</p>
 
-    <div class="tabs">
+    <TabBar>
       <button class="tab" :class="tab==='items'&&'active'" @click="tab='items'">Items <span class="badge">{{ bin.itemCount }}</span></button>
       <button class="tab" :class="tab==='photos'&&'active'" @click="tab='photos'">Photos <span class="badge">{{ bin.attachments.length }}</span></button>
       <button class="tab" :class="tab==='qr'&&'active'" @click="tab='qr'">QR codes</button>
-    </div>
+    </TabBar>
 
     <div v-show="tab==='items'">
       <div class="toolbar" style="flex-wrap:wrap;gap:8px">

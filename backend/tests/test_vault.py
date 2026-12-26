@@ -1188,12 +1188,14 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /items/<item_id>/attachments
     DELETE,PUT      /items/<item_id>/attachments/<attachment_id>
     POST            /items/<item_id>/checkin
+    POST            /items/<item_id>/checkin/undo
     PATCH,POST      /items/<item_id>/checkout
     DELETE,POST     /items/<item_id>/checkout/snooze
     POST            /items/<item_id>/describe
     POST            /items/<item_id>/holdings
     POST            /items/<item_id>/maintenance
     DELETE,PUT      /items/<item_id>/maintenance/<entry_id>
+    POST            /items/<item_id>/maintenance/<entry_id>/reopen
     DELETE,POST     /items/<item_id>/maintenance/<entry_id>/snooze
     POST            /items/<item_id>/maintenance/<entry_id>/videos
     DELETE,POST     /items/<item_id>/snooze
@@ -2996,14 +2998,15 @@ def test_a_code_this_session_can_see_is_still_taken(auth_client, app):
     generated = _tag(auth_client, _item(auth_client, "Visible Generated"))
     _secret_with_tag(auth_client, app, source="external", code="TAG-4711")
 
-    def refused(code):
+    def refused(code, holder):
         for r in (_link(auth_client, mine, code),
                   auth_client.post("/api/v1/bins", json={"name": "Crate", "code": code})):
             assert r.status_code == 409, r.get_data(as_text=True)
-            assert r.get_json() == {"error": "This code is already in use."}
+            assert r.get_json() == {"error": f"This code is already linked to the item “{holder}”. "
+                                             "Use a different code, or remove it there first."}
 
-    refused("TAG-0001")
-    refused(generated["token"])
+    refused("TAG-0001", "Visible Holder")
+    refused(generated["token"], "Visible Generated")
     assert _link(auth_client, mine, "TAG-4711").status_code == 201, "locked: it reads as free"
     _unlock(auth_client)
     assert auth_client.post("/api/v1/bins", json={"name": "Crate", "code": "TAG-4711"}).status_code == 409
