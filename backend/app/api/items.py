@@ -587,7 +587,13 @@ def undo_merge():
             rows.append(row)
         collected[key] = rows
 
-    _refuse_hide_without_passphrase(src, keep.group_id)  # before the row exists
+    # Reached only if the vault was reset after the merge. The restored item would be
+    # hidden with nothing to show it again, so the owner sets a passphrase first.
+    if src.get("hidden") and not vault.can_hide(vault.group_for(keep.group_id)):
+        abort(409, description="Nothing was restored. The merged item was hidden, and there "
+                               "is no vault passphrase now. A household owner must first set "
+                               "one: on the Items page, select Set vault passphrase. Then "
+                               "undo the merge again.")
     item = Item(name=src.get("name", ""), group_id=keep.group_id)
     _allocate_asset_id(item, keep.group_id)    # adds + flushes inside a savepoint
     # The snapshot is in the exact shape _apply accepts, so restore IS apply.
