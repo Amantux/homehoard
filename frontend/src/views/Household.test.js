@@ -66,6 +66,35 @@ describe('the Household page', () => {
     await flushPromises()
   }
 
+  it('resets the password of a member after a yes, and shows it until Done', async () => {
+    await mountPage()
+    api.post.mockResolvedValueOnce({ temporaryPassword: 'ABCD-EFGH' })
+    await btn(row('Sam'), 'Reset password').trigger('click')
+    await flushPromises()
+    expect(ui.confirmRequest.body).toContain('signed out')
+    await answer(false)
+    expect(api.post).not.toHaveBeenCalled()
+    await btn(row('Sam'), 'Reset password').trigger('click')
+    await answer(true)
+    expect(api.post).toHaveBeenCalledWith('/groups/members/u2/reset-password', {})
+    expect(wrapper.text()).toContain('ABCD-EFGH')
+    expect(wrapper.text()).toContain('sam@example.com')
+    expect(document.activeElement).toBe(wrapper.get('.hh-temporary').element)
+    await btn(wrapper, 'Done').trigger('click')
+    expect(wrapper.text()).not.toContain('ABCD-EFGH')
+  })
+
+  it('offers no reset for yourself, another owner, a Home Assistant user or with auth off', async () => {
+    members = [ME, member({ id: 'u3', name: 'Olga', isOwner: true }), member({ id: 'u4', name: 'Hal', ha: true }),
+      member({ id: 'u5', name: 'Local', builtIn: true })]
+    await mountPage()
+    expect(btn(wrapper, 'Reset password')).toBeUndefined()
+    wrapper.unmount()
+    members = [ME, member()]
+    await mountPage({ authDisabled: true })
+    expect(btn(wrapper, 'Reset password')).toBeUndefined()
+  })
+
   it('lists members with their role and marks you', async () => {
     await mountPage()
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)

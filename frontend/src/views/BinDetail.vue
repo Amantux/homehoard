@@ -5,6 +5,7 @@ import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
@@ -17,6 +18,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const showCapture = ref(false)
 // The camera serves two things on this page — the BIN's own photo and a photo
@@ -219,14 +221,15 @@ async function countHere() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'This also deletes the photos of the bin. It does not delete the items in it.', confirmLabel: 'Delete bin', danger: true }))) return
+  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'The bin moves to the Trash for 30 days, with its photos. The items in it stay, without a bin.', confirmLabel: 'Delete bin', danger: true }))) return
+  let gone
   try {
-    await api.del('/bins/' + id)
+    gone = await api.del('/bins/' + id)
   } catch (e) {
     ui.error(e.message)
     return
   }
-  ui.toast('Bin deleted')
+  ui.toast('Bin moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/bins')
 }
 </script>

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { api } from '../api'
 import { useAuth } from '../stores/auth'
 import { useUI } from '../stores/ui'
@@ -106,6 +106,36 @@ async function removeMember(m) {
   await act(m, () => api.del(`/groups/members/${m.id}`), `Removed ${m.name} from the household`)
 }
 
+// --- forgotten passwords ------------------------------------------------------
+
+// Who has a HomeHoard password that an owner may reset (api/groups.py): not another
+// owner's, and nobody's with auth disabled.
+const canReset = (m) => invitesApply.value && !m.isOwner && !m.ha && !m.builtIn && m.id !== meId.value
+// Like an invitation code: it exists only in the response, so it stays here until dismissed.
+const temporary = ref(null)
+const temporaryBox = ref(null)
+
+async function resetPassword(m) {
+  const ok = await confirm({
+    title: `Reset the password of ${m.name}?`,
+    body: `${m.name} is signed out on every device. You get a temporary password to give to them. They choose a new password when they sign in.`,
+    confirmLabel: 'Reset password',
+    danger: true,
+  })
+  if (!ok) return
+  busyId.value = m.id
+  try {
+    const { temporaryPassword } = await api.post(`/groups/members/${m.id}/reset-password`, {})
+    temporary.value = { name: m.name, email: m.email, password: temporaryPassword }
+    await nextTick()
+    temporaryBox.value?.focus()
+  } catch (e) {
+    ui.error(e.message)
+  } finally {
+    busyId.value = ''
+  }
+}
+
 // --- invitations -------------------------------------------------------------
 
 const form = ref({ uses: 1, days: 7 })
@@ -139,10 +169,11 @@ async function createInvite() {
   }
 }
 
-function copyCode() {
-  navigator.clipboard.writeText(created.value.token).then(
-    () => ui.toast('Code copied'),
-    () => ui.error('Cannot copy. Select the code and copy it yourself.'))
+function copy(text, done) {
+  const failed = () => ui.error('Cannot copy. Select the text and copy it yourself.')
+  // No clipboard on a plain http address.
+  if (!navigator.clipboard) return failed()
+  return navigator.clipboard.writeText(text).then(() => ui.toast(done), failed)
 }
 
 const now = () => Date.now()
@@ -196,6 +227,16 @@ async function revoke(inv) {
         <p class="muted m-0">People who share {{ auth.user?.groupName || 'this household' }}. Owners can
           invite people, remove them and make other members owners.</p>
       </div>
+      <div v-if="temporary" ref="temporaryBox" class="hh-code hh-temporary" role="status" tabindex="-1">
+        <p class="m-0"><strong>Copy this temporary password now. HomeHoard shows it only once.</strong></p>
+        <div class="hh-code-row">
+          <code class="hh-token">{{ temporary.password }}</code>
+          <button class="secondary sm" @click="copy(temporary.password, 'Password copied')">Copy password</button>
+        </div>
+        <p class="muted txt-sm m-0">Give it to {{ temporary.name }}. They sign in with {{ temporary.email }} and this
+          password. Then HomeHoard asks them to choose a new one.</p>
+        <div><button class="secondary sm" @click="temporary = null">Done</button></div>
+      </div>
       <table class="hh-members">
         <thead><tr><th>Member</th><th>Role</th><th class="hh-actions-col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>
@@ -215,6 +256,8 @@ async function revoke(inv) {
                 <button v-else class="secondary sm" :disabled="busyId === m.id || !!demoteBlocked(m)"
                         :title="demoteBlocked(m) || undefined" @click="setOwner(m, false)">
                   {{ m.id === meId ? 'Step down' : 'Remove owner status' }}</button>
+                <button v-if="canReset(m)" class="secondary sm" :disabled="busyId === m.id"
+                        @click="resetPassword(m)">Reset password</button>
                 <button class="secondary sm" :disabled="busyId === m.id || !!removeBlocked(m)"
                         :title="removeBlocked(m) || undefined" @click="removeMember(m)">Remove</button>
               </div>
@@ -240,7 +283,7 @@ async function revoke(inv) {
         <p class="m-0"><strong>Copy this code now. HomeHoard shows it only once.</strong></p>
         <div class="hh-code-row">
           <code class="hh-token">{{ created.token }}</code>
-          <button class="secondary sm" @click="copyCode">Copy code</button>
+          <button class="secondary sm" @click="copy(created.token, 'Code copied')">Copy code</button>
         </div>
         <p class="muted txt-sm m-0">Send the code to the person. On the sign-in page, they select
           <em>Need an account? Register</em> and enter the code in <em>Invitation code</em>.
@@ -305,6 +348,7 @@ async function revoke(inv) {
   background: var(--surface-2); border: 1px solid var(--border);
   border-left: 3px solid var(--warning); border-radius: var(--radius-sm);
 }
+.hh-temporary { margin: 0 20px 16px; }
 .hh-code-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hh-token {
   flex: 1 1 260px; min-width: 0; padding: 8px 10px; overflow-wrap: anywhere;

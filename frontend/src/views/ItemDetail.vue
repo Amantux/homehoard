@@ -5,6 +5,7 @@ import { api, apiUrl } from '../api'
 import { money, shortDate, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import QrPanel from '../components/QrPanel.vue'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -14,6 +15,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const showCapture = ref(false)
 
@@ -139,14 +141,15 @@ async function doMove() {
 }
 
 async function remove() {
-  if (!(await confirm({ title: `Delete “${item.value.name}”?`, body: 'This also deletes its placements, photos, maintenance and checkout history. You cannot undo this.', confirmLabel: 'Delete item', danger: true }))) return
+  if (!(await confirm({ title: `Delete “${item.value.name}”?`, body: 'The item moves to the Trash for 30 days, with its photos and history. You can restore it from there.', confirmLabel: 'Delete item', danger: true }))) return
+  let gone
   try {
-    await api.del('/items/' + id)
+    gone = await api.del('/items/' + id)
   } catch (e) {
     ui.error(e.message)
     return
   }
-  ui.toast('Item deleted')
+  ui.toast('Item moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/items')
 }
 

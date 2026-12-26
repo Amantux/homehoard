@@ -23,6 +23,7 @@ const setupCodeRequired = ref(false)
 const setupCode = ref('')
 const error = ref('')
 const busy = ref(false)
+const showForgot = ref(false)
 
 async function toggleMode() {
   error.value = ''
@@ -87,6 +88,19 @@ async function submit() {
           {{ mode === 'login' ? 'Sign in' : 'Create account' }}
         </button>
       </form>
+      <template v-if="mode === 'login'">
+        <button type="button" class="ghost forgot" :aria-expanded="showForgot ? 'true' : 'false'"
+                aria-controls="forgot-help" @click="showForgot = !showForgot">Forgot your password?</button>
+        <div v-if="showForgot" id="forgot-help" class="forgot-help txt-sm">
+          <p><strong>If you are a member:</strong> ask an owner of your household. The owner opens
+            <em>Household</em> and selects <em>Reset password</em> next to your name. You get a temporary password.</p>
+          <p><strong>If you are an owner:</strong> the person who runs the server can reset your password with
+            this command. Replace EMAIL with your email.</p>
+          <code>docker compose exec -w /app/backend homehoard python3 -m app.reset_password EMAIL</code>
+          <p><strong>If you use Home Assistant:</strong> open HomeHoard from the Home Assistant sidebar. You do
+            not need a HomeHoard password there.</p>
+        </div>
+      </template>
       <p class="muted" style="text-align:center;margin-top:16px">
         <a href="#" @click.prevent="toggleMode">
           {{ mode === 'login' ? 'Need an account? Register' : 'Have an account? Sign in' }}</a>
@@ -94,3 +108,11 @@ async function submit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.forgot { width: 100%; min-height: 44px; justify-content: center; margin-top: 8px; color: var(--accent); }
+.forgot-help { padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.forgot-help p { margin: 0 0 8px; }
+.forgot-help p:last-child { margin-bottom: 0; }
+.forgot-help code { display: block; margin-bottom: 12px; overflow-wrap: anywhere; user-select: all; }
+</style>

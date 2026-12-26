@@ -5,6 +5,7 @@ import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import { startStocktake } from '../composables/useStocktake'
 import ItemCard from '../components/ItemCard.vue'
 import QrPanel from '../components/QrPanel.vue'
@@ -17,6 +18,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 const id = route.params.id
 const loc = ref(null)
 const path = ref([])
@@ -154,14 +156,15 @@ async function countHere() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'This also deletes its sub-locations and bins. It does not delete the items in them, but they will have no location.', confirmLabel: 'Delete location', danger: true }))) return
+  if (!(await confirm({ title: `Delete location “${loc.value.name}”?`, body: 'The location moves to the Trash for 30 days, with its sub-locations and bins. The items in them stay, but they have no location.', confirmLabel: 'Delete location', danger: true }))) return
+  let gone
   try {
-    await api.del('/locations/' + id)
+    gone = await api.del('/locations/' + id)
   } catch (e) {
     ui.error(e.message)
     return
   }
-  ui.toast('Location deleted')
+  ui.toast('Location moved to the Trash', 'success', { action: undo([gone?.trashId]) })
   router.push('/locations')
 }
 </script>

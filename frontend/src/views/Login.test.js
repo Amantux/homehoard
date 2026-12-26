@@ -44,6 +44,19 @@ describe('Login', () => {
     await flushPromises()
   }
 
+  it('explains a forgotten password without asking for an email or calling the server', async () => {
+    await mountAt('/login')
+    const toggle = wrapper.findAll('button').find((b) => b.text() === 'Forgot your password?')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const help = wrapper.get('#forgot-help').text()
+    expect(help).toContain('ask an owner')
+    expect(help).toContain('python3 -m app.reset_password EMAIL')
+    expect(api.get).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('submit calls auth.login(email, password)', async () => {
     await mountAt('/login')
     await fillAndSubmit()

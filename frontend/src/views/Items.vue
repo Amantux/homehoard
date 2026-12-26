@@ -7,6 +7,7 @@ import { money, expiryBadge } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useTrash } from '../composables/useTrash'
 import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
@@ -16,6 +17,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { undo } = useTrash()
 
 const items = ref([])
 const total = ref(0)
@@ -142,7 +144,7 @@ const { loading, error, reload: load } = useLoader(async () => {
 // --- Bulk actions ---------------------------------------------------------
 // The API has no batch endpoint; at home-inventory scale a handful of
 // sequential PATCH/DELETE calls is fine. We run them in order, then reload.
-async function runBulk(label, fn) {
+async function runBulk(label, fn, undoAction = () => null) {
   const targets = selectedItems.value
   if (!targets.length || busy.value) return
   busy.value = true
@@ -153,7 +155,7 @@ async function runBulk(label, fn) {
       await fn(it)
       ok++
     }
-    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`)
+    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`, 'success', { action: undoAction() })
   } catch (e) {
     // Persistent error toast (see ui.toast): names how many succeeded so a
     // partial failure can't be missed. Successful items are reflected by the
@@ -303,8 +305,9 @@ async function deleteSelected() {
   // Name what is about to go: up to 5 items, then a count of the rest.
   const names = selectedItems.value.slice(0, 5).map((i) => i.name).join(', ')
   const more = n > 5 ? ` and ${n - 5} more` : ''
-  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. This also deletes their placements, photos, maintenance and checkout history. You cannot undo this.`, confirmLabel: 'Delete', danger: true }))) return
-  await runBulk('Deleted', (it) => api.del('/items/' + it.id))
+  if (!(await confirm({ title: `Delete ${n} item${n === 1 ? '' : 's'}?`, body: `${names}${more}. The items move to the Trash for 30 days, with their photos and history. You can restore them from there.`, confirmLabel: 'Delete', danger: true }))) return
+  const gone = []
+  await runBulk('Deleted', async (it) => gone.push((await api.del('/items/' + it.id))?.trashId), () => undo(gone))
 }
 
 let timer

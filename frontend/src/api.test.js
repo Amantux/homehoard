@@ -53,6 +53,14 @@ describe('write hook', () => {
   })
   afterEach(() => { setWriteHook(null); vi.unstubAllGlobals() })
 
+  it('a delete that went to the Trash gives its trash id', async () => {
+    const gone = { ...res(204, '', ''), headers: { get: (h) => (h === 'x-homehoard-trash-id' ? 't1' : null) } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(gone))
+    expect(await api.del('/items/1')).toEqual({ trashId: 't1' })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(200, { id: 'h' }, 'application/json')))
+    expect(await api.del('/holdings/1')).toEqual({ id: 'h' })
+  })
+
   it('fires on a successful write, not on GET or a failed write', async () => {
     const hook = vi.fn()
     setWriteHook(hook)

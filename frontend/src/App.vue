@@ -21,7 +21,7 @@ const route = useRoute()
 const auth = useAuth()
 const ui = useUI()
 
-const bare = computed(() => route.meta.public || route.path.startsWith('/t/'))
+const bare = computed(() => route.meta.public || route.meta.bare || route.path.startsWith('/t/'))
 const showCreate = ref(false)
 const showScanner = ref(false)
 const showSearch = ref(false)
@@ -49,7 +49,7 @@ function closeUserMenu(returnFocus) {
 const menuOpen = ref(false)
 // Start the live-sync poller the moment a login lands (startLiveSync is
 // idempotent, so a hot-reload or double-fire is harmless); stop it on logout.
-watch(() => auth.isAuthed, (ok) => { if (ok) ui.startLiveSync(api); else ui.stopLiveSync() })
+watch(() => auth.isAuthed && !auth.mustChangePassword, (ok) => { if (ok) ui.startLiveSync(api); else ui.stopLiveSync() })
 // Any successful local write refreshes the open views immediately.
 setWriteHook(() => ui.dataChanged())
 // A 401 ends the session in place: no navigation, so the open view and any
@@ -71,7 +71,7 @@ onMounted(() => {
   // Live sync: only when authenticated — the poller would just 401 on the
   // login screen (auth store logs the user in via a route change, and the
   // watcher below starts it then).
-  if (auth.isAuthed) ui.startLiveSync(api)
+  if (auth.isAuthed && !auth.mustChangePassword) ui.startLiveSync(api)
   window
     .matchMedia('(prefers-color-scheme: dark)')
     .addEventListener('change', () => ui.applyTheme())
@@ -118,6 +118,7 @@ const nav = [
         <router-link to="/tools" class="nav-link"><span class="ico">🛠️</span> Tools</router-link>
         <router-link to="/review" class="nav-link"><span class="ico">🗂️</span> Review</router-link>
         <router-link to="/duplicates" class="nav-link"><span class="ico">⧉</span> Duplicates</router-link>
+        <router-link to="/trash" class="nav-link"><span class="ico">🗑️</span> Trash</router-link>
         <router-link to="/database" class="nav-link"><span class="ico">🗄️</span> Database</router-link>
         <router-link to="/household" class="nav-link"><span class="ico">👥</span> Household</router-link>
         <router-link to="/reports" class="nav-link"><span class="ico">📄</span> Reports</router-link>
