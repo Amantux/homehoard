@@ -138,6 +138,15 @@ def summary():
     exp_30 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=30)]
     exp_90 = [i for i in warranty_items if today <= i.warranty_expires.date() <= today + timedelta(days=_EXPIRING_WINDOW_DAYS)]
 
+    # Loaded before the rows that say where an item is: while this list is held, each
+    # location and parent comes from the session, not from one more query per row.
+    locations = (
+        db.session.query(Location)
+        .filter_by(group_id=gid)
+        .order_by(Location.name.asc())
+        .all()
+    )
+
     # Expired or expiring within the digest window — the same helper the
     # notifier digest calls, so the dashboard/HA can never disagree with it.
     expiring = _expiring_items(gid, today)
@@ -158,12 +167,6 @@ def summary():
     named = vault.never_hidden(db.session.query(Item).filter(Item.group_id == gid))
     recent_items = named.order_by(Item.created_at.desc()).limit(6).all()
     checked_out_items = named.filter(Item.checked_out.is_(True)).all()
-    locations = (
-        db.session.query(Location)
-        .filter_by(group_id=gid)
-        .order_by(Location.name.asc())
-        .all()
-    )
 
     from ..services.restock import in_several_places, restock_suggestions
     # include_hidden=False, NOT the default, for the same reason as the lists above;
