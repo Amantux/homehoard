@@ -108,6 +108,16 @@ describe('places', () => {
       expect(wrapper.find('.tab.active .badge').text()).toBe('1')
     })
 
+    it('Edit goes to the name, and Save goes back to Edit', async () => {
+      await open('LocationDetail', '/locations/g')
+      await click('Edit')
+      expect(document.activeElement).toBe(wrapper.get('#location-edit input').element)
+      await wrapper.get('#location-edit').trigger('submit')
+      await flushPromises()
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(button('Edit').element)
+    })
+
     it('has no such group when there is nothing below', async () => {
       await open('LocationDetail', '/locations/g')
       expect(wrapper.find('details.below').exists()).toBe(false)
@@ -170,6 +180,37 @@ describe('places', () => {
       await flushPromises()
       expect(router.currentRoute.value.path).toBe('/bins')
       expect(api.get).not.toHaveBeenCalled()
+    })
+
+    it('a new name or place that makes a twin warns before the save', async () => {
+      answers['/bins'] = [answers['/bins/b'], { id: 'x', name: 'Cables', locationId: 'w' }, { id: 'y', name: 'Red toolbox', locationId: 'w' }]
+      api.put.mockImplementation(async () => answers['/bins/b'])
+      await open('BinDetail', '/bins/b')
+      await click('Edit')
+      const name = wrapper.get('#bin-edit input')
+      expect(document.activeElement).toBe(name.element)
+      expect(wrapper.find('.warn-note').exists()).toBe(false) // a twin from before the edit
+      await name.setValue('cables')
+      expect(wrapper.get('.warn-note').text()).toContain('“Garage › Workbench” already has a bin with the name “Cables”.')
+      await name.trigger('keydown', { key: 'Enter' }) // to the button, not past the warning
+      expect(document.activeElement).toBe(button('Save anyway').element)
+      await click('Save anyway')
+      expect(api.put).toHaveBeenCalledTimes(1)
+      expect(document.activeElement).toBe(button('Edit').element)
+    })
+
+    it('a save that is faster than the list of bins still warns', async () => {
+      await open('BinDetail', '/bins/b')
+      let answer
+      const get = api.get.getMockImplementation()
+      api.get.mockImplementation((url) => (url === '/bins' ? new Promise((r) => { answer = r }) : get(url)))
+      await click('Edit')
+      await wrapper.get('#bin-edit input').setValue('cables')
+      await click('Save')
+      answer([{ id: 'x', name: 'Cables', locationId: 'w' }])
+      await flushPromises()
+      expect(api.put).not.toHaveBeenCalled()
+      expect(wrapper.find('.warn-note').exists()).toBe(true)
     })
 
     it('gives the full path of each location in the form', async () => {

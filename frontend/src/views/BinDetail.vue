@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, loadCurrency } from '../format'
@@ -16,6 +16,7 @@ import HeadMenu from '../components/HeadMenu.vue'
 import Combobox from '../components/Combobox.vue'
 import { useLoader } from '../components/useLoader'
 import { locationOptions } from '../locationTree'
+import { binTwin, twinText } from '../utils/binTwin'
 
 const route = useRoute()
 const router = useRouter()
@@ -135,16 +136,55 @@ const { loading, error, reload } = useLoader(async () => {
   }
 })
 
+// Edit goes to the first field; Save and Cancel go back to Edit.
+const nameInput = ref(null)
+const editButton = ref(null)
+const otherBins = ref([])
+let was = '' // the name and place before the edit: a twin from before is no news
+let binsLoaded = Promise.resolve()
+const twin = computed(() => (editing.value && was !== nameAndPlace()
+  ? binTwin(otherBins.value, bin.value.name, bin.value.locationId, id) : null))
+const nameAndPlace = () => [bin.value.name, bin.value.locationId || ''].join('\n')
+function startEdit() {
+  was = nameAndPlace()
+  binsLoaded = api.get('/bins').then((list) => { otherBins.value = list }, () => {})
+  editing.value = true
+  nextTick(() => nameInput.value?.focus())
+}
+function endEdit() {
+  editing.value = false
+  nextTick(() => editButton.value?.focus())
+}
+async function cancelEdit() {
+  endEdit()
+  await load()
+}
+
+const saveButton = ref(null)
+// Enter must not go past a warning that has just come up. It goes to the button.
+function onEnter(e) {
+  if (!twin.value) return
+  e.preventDefault()
+  saveButton.value?.focus()
+}
+const saving = ref(false)
 async function save() {
+  if (saving.value) return
+  const shown = !!twin.value
+  saving.value = true
   try {
+    await binsLoaded
+    if (twin.value && !shown) return // it says so now; the next Save goes on
     bin.value = await api.put('/bins/' + id, {
       name: bin.value.name, description: bin.value.description,
       locationId: bin.value.locationId || null,
     })
-    editing.value = false
+    endEdit()
     ui.toast('Saved')
   } catch (e) {
     ui.error(e.message)
+  } finally {
+    saving.value = false
   }
 }
 async function addItem() {
@@ -273,23 +313,26 @@ async function remove() {
       <span class="badge">{{ money(bin.totalPrice) }}</span>
       <div class="grow"></div>
       <template v-if="editing">
-        <button class="secondary" @click="editing=false;load()">Cancel</button>
-        <button @click="save">Save</button>
+        <button class="secondary" @click="cancelEdit">Cancel</button>
+        <button ref="saveButton" type="submit" form="bin-edit" :disabled="saving">{{ twin ? 'Save anyway' : 'Save' }}</button>
       </template>
       <div v-else class="head-actions">
-        <button @click="editing=true">Edit</button>
+        <button ref="editButton" @click="startEdit">Edit</button>
         <button class="secondary" :disabled="counting" @click="countHere">{{ counting ? 'Opening…' : 'Count this bin' }}</button>
         <HeadMenu><button class="danger secondary" @click="remove">Delete</button></HeadMenu>
       </div>
     </div>
 
-    <div v-if="editing" class="card">
-      <label class="field"><span>Name</span><input v-model="bin.name" /></label>
+    <form v-if="editing" id="bin-edit" class="card" style="margin-bottom:16px" @submit.prevent="save">
+      <label class="field"><span>Name</span><input ref="nameInput" v-model="bin.name" @keydown.enter="onEnter" /></label>
+      <div role="status">
+        <p v-if="twin" class="warn-note">{{ twinText(twin, places.find((l) => l.id === twin.locationId)?.path, 'Save anyway') }}</p>
+      </div>
       <label class="field"><span>Description</span><textarea v-model="bin.description" rows="2"></textarea></label>
       <label class="field"><span>Location</span>
         <select v-model="bin.locationId"><option value="">None</option>
           <option v-for="l in places" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
-    </div>
+    </form>
     <p v-else-if="bin.description" class="muted">{{ bin.description }}</p>
 
     <TabBar>

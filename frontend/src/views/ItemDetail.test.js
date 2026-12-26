@@ -72,6 +72,75 @@ describe('Item page', () => {
     expect(api.put.mock.calls[0][1].quantity).toBe(0)
   })
 
+  const field = (label) => w.findAll('label.field').find((l) => l.text().startsWith(label)).find('input')
+
+  it('Edit goes to the name, Enter in a field saves once, and the focus goes back to Edit', async () => {
+    await item()
+    await w.findAll('.tab')[1].trigger('click') // the fields are on another tab
+    await button('Edit').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(field('Name').element)
+    expect(w.find('.tab.active').text()).toBe('Details')
+    api.put.mockImplementation(async (_u, body) => ({ ...base, ...body, labels: [] }))
+    await field('Name').setValue('New name')
+    // Enter in a field is a submit of its form, by the form's submit button.
+    expect(button('Save').attributes()).toMatchObject({ type: 'submit', form: w.get('form').attributes('id') })
+    w.get('form').trigger('submit')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(button('Edit').element)
+  })
+
+  it('does not save an item without a name', async () => {
+    await item()
+    await button('Edit').trigger('click')
+    await field('Name').setValue(' ')
+    await w.get('form').trigger('submit')
+    expect(api.put).not.toHaveBeenCalled()
+    expect(w.get('.field-error').text()).toBe('Enter a name for the item.')
+  })
+
+  it('Archive goes to Restore, and Restore goes to Edit', async () => {
+    await item()
+    api.patch.mockImplementation(async (_u, body) => ({ ...base, ...body }))
+    await button('Archive').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(button('Restore').element)
+    await button('Restore').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(button('Edit').element)
+  })
+
+  it('says before a save that something else has the barcode', async () => {
+    await item({ barcode: '111' })
+    const get = api.get.getMockImplementation()
+    const holders = { 111: 'Other blender', 222: 'Red toolbox' }
+    api.get.mockImplementation(async (url) => {
+      const c = url.split('/barcode/')[1]
+      return c ? { status: 'registered', kind: 'bin', targetId: 'b', target: { name: holders[c] } } : get(url)
+    })
+    api.put.mockImplementation(async (_u, body) => ({ ...base, ...body, labels: [] }))
+    await button('Edit').trigger('click')
+    await field('Barcode').setValue('222')
+    await button('Save').trigger('click')
+    await flushPromises()
+    expect(api.put).not.toHaveBeenCalled()
+    expect(w.get('.warn-note').text()).toContain('The bin “Red toolbox” already has this barcode.')
+    await field('Barcode').trigger('keydown', { key: 'Enter' }) // to the button, not past the warning
+    expect(document.activeElement).toBe(button('Save anyway').element)
+    await button('Save anyway').trigger('click')
+    await flushPromises()
+    expect(api.put.mock.calls[0][1].barcode).toBe('222')
+
+    // A barcode that did not change is not news.
+    await button('Edit').trigger('click')
+    await field('Name').setValue('X')
+    await button('Save').trigger('click')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledTimes(2)
+  })
+
   it('a late Undo keeps what is typed in the edit form', async () => {
     await item()
     api.patch.mockImplementation(async (_u, body) => ({ ...base, ...body }))
