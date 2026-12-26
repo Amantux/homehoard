@@ -11,6 +11,7 @@ import ItemCard from '../components/ItemCard.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
+import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -351,7 +352,7 @@ watch(expiring, (on) => {
     </div>
     <select v-model="locationFilter" style="width:auto" aria-label="Filter by location">
       <option value="">All locations</option>
-      <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
+      <option v-for="l in locationOptions(locations)" :key="l.id" :value="l.id">{{ l.path }}</option>
     </select>
     <select v-model="labelFilter" style="width:auto" aria-label="Filter by label">
       <option value="">All labels</option>
@@ -396,10 +397,10 @@ watch(expiring, (on) => {
             style="width:auto" @change="moveSelected">
       <option value="">Move to…</option>
       <optgroup label="Bins">
-        <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ b.name }}</option>
+        <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ binLabel(b) }}</option>
       </optgroup>
       <optgroup label="Locations">
-        <option v-for="l in locations" :key="'l' + l.id" :value="'loc:' + l.id">📍 {{ l.name }}</option>
+        <option v-for="l in locationOptions(locations)" :key="'l' + l.id" :value="'loc:' + l.id">📍 {{ l.path }}</option>
       </optgroup>
     </select>
     <select v-model="labelTarget" :disabled="busy || !labels.length" aria-label="Add label to selected"

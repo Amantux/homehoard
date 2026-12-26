@@ -9,6 +9,7 @@ import QrPanel from '../components/QrPanel.vue'
 import PhotoCapture from '../components/PhotoCapture.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
+import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -458,7 +459,7 @@ async function addMaint() {
               <label class="field fill"><span>Add to a bin</span>
                 <select v-model="placement.binId">
                   <option value="">(select a bin)</option>
-                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ b.name }}</option>
+                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ binLabel(b) }}</option>
                 </select></label>
               <label class="field" style="width:88px"><span>Qty</span>
                 <input type="number" min="1" v-model.number="placement.quantity" /></label>
@@ -480,12 +481,12 @@ async function addMaint() {
                 <input type="number" min="0" v-model.number="item.targetQuantity" placeholder="—" /></label>
               <label class="field fill"><span>Bin</span>
                 <select v-model="binId" @change="onBinChange"><option value="">None</option>
-                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ binLabel(b) }}</option></select></label>
               <label class="field fill">
                 <span>Location{{ binId ? ' (from bin)' : '' }}</span>
                 <select v-model="locationId" :disabled="!!binId">
                   <option value="">None</option>
-                  <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
+                  <option v-for="l in locationOptions(locations)" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
             </div>
             <label class="field"><span>Labels</span>
               <select multiple v-model="selectedLabels" size="4">
@@ -655,7 +656,7 @@ async function addMaint() {
       <label class="field"><span>To bin</span>
         <select v-model="moveForm.toBinId">
           <option value="">(no bin)</option>
-          <option v-for="b in bins" :key="b.id" :value="b.id">{{ b.name }}</option>
+          <option v-for="b in bins" :key="b.id" :value="b.id">{{ binLabel(b) }}</option>
         </select></label>
       <label class="field"><span>Quantity to move (max {{ moveFor.quantity }})</span>
         <input type="number" min="1" :max="moveFor.quantity" v-model.number="moveForm.quantity" /></label>

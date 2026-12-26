@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import Combobox from '../components/Combobox.vue'
+import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -76,7 +77,10 @@ async function resolve() {
   }
   state.value = 'unknown'
   const [bins, locs] = await Promise.all([api.get('/bins'), api.get('/locations')])
-  targets.value = { bin: bins, location: locs }
+  targets.value = {
+    bin: bins.map((b) => ({ id: b.id, name: binLabel(b) })),
+    location: locationOptions(locs).map((l) => ({ id: l.id, name: l.path })),
+  }
 }
 
 async function checkOut() {

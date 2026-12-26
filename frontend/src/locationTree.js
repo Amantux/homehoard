@@ -8,6 +8,20 @@ export function indexById(locations) {
   return byId
 }
 
+// Options for any place where a location is selected: the full path, because two
+// homes can each have a Garage. Sorted by path, so children follow their parent.
+export function locationOptions(locations) {
+  const byId = indexById(locations)
+  return locations
+    .map((l) => ({ id: l.id, path: pathString(l, byId) }))
+    .sort((a, b) => a.path.localeCompare(b.path))
+}
+
+// A bin in a plain <option>: names can repeat, so the location tells them apart.
+export function binLabel(bin) {
+  return bin.location ? `${bin.name} (${bin.location.name})` : bin.name
+}
+
 // Attach a `children` array to each node and return the roots (parent === null),
 // each sorted by name. Non-destructive: works on shallow copies.
 export function buildTree(locations) {
