@@ -12,7 +12,7 @@ from ..models import (AiSuggestion, Item, ItemField, ItemHolding, Label, Locatio
                       Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
 from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
-from ._validation import json_body, snooze_until
+from ._validation import abort_fields, json_body, snooze_until
 from ..schemas.serializers import item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, resync_item, primary_holding
@@ -145,14 +145,16 @@ def _validate_quantity(data: dict) -> None:
     Postgres). Called on every item write path."""
     if "quantity" not in data or data["quantity"] is None:
         return
-    from ..utils_validation import to_quantity
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
     # to_quantity refuses NaN/Infinity (they slip past `< 0` and then 500 or
     # serialize as the invalid-JSON token Infinity), more than 3 decimal places
     # and > 999999999.999 — the Numeric(12, 3) column would otherwise round.
     q = to_quantity(data["quantity"])
+    if quantity_too_large(data["quantity"]):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if q is None or q < 0:
-        abort(422, description="quantity must be a non-negative number with at "
-                               "most 3 decimal places")
+        abort_fields({"quantity": "Enter 0 or more, with at most 3 decimal places."},
+                     "quantity must be a non-negative number with at most 3 decimal places")
     data["quantity"] = q
 
 
@@ -630,7 +632,7 @@ def restock_restocked(item_id):
     from floats on the client.
     """
     from ..services.restock import restock_state
-    from ..utils_validation import to_quantity
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 
     # One purchase at a time per item, each judged on what the last one left, so
     # simultaneous taps can't each write "the count I read + N" and lose all but
@@ -660,6 +662,8 @@ def restock_restocked(item_id):
     # to_quantity too, because restock_state hands it back as a JSON int/float.
     raw = json_body().get("quantity")
     bought = to_quantity(state["suggestedQuantity"] if raw is None else raw)
+    if quantity_too_large(raw):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if bought is None or bought <= 0:
         abort(422, description="quantity must be a positive number with at most "
                                "3 decimal places")
