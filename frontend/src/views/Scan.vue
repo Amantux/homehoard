@@ -13,6 +13,8 @@ const state = ref('resolving') // resolving | unknown | action
 const code = ref('')
 const kind = ref('item')
 const targetId = ref('')
+const targetText = ref('') // typed, not selected yet
+const targetBox = ref(null)
 const targets = ref({ bin: [], location: [] })
 // Items are searched server-side (no full preload): the list can exceed any page size.
 const itemMatches = ref([])
@@ -20,7 +22,7 @@ let searchTimer = null
 let searchSeq = 0
 // Picked option is kept in the list so the combobox can still show it after a new search.
 const itemOptions = computed(() => itemMatches.value
-  .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' })))
+  .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt })))
 function searchItems(term) {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(async () => {
@@ -133,6 +135,7 @@ async function addItemHere() {
 }
 
 async function linkExisting() {
+  if (kind.value === 'item' && !targetBox.value.resolve()) return
   if (!targetId.value) return
   busy.value = true
   try {
@@ -228,13 +231,13 @@ onMounted(resolve)
 
         <p class="muted" style="font-size:0.85rem">Or link this code to something in the inventory:</p>
         <div class="row">
-          <select aria-label="Record type" v-model="kind" @change="targetId=''" style="width:auto">
+          <select aria-label="Record type" v-model="kind" @change="targetId=''; targetText=''" style="width:auto">
             <option value="item">Item</option>
             <option value="bin">Bin</option>
             <option value="location">Location</option>
           </select>
           <div v-if="kind === 'item'" style="flex:1;min-width:0">
-            <Combobox v-model="targetId" :options="itemOptions" remote
+            <Combobox ref="targetBox" v-model="targetId" v-model:text="targetText" :options="itemOptions" remote
                       placeholder="Search items…" aria-label="Record"
                       @search="searchItems" />
           </div>
@@ -242,7 +245,7 @@ onMounted(resolve)
             <option value="">Select…</option>
             <option v-for="t in targets[kind]" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
-          <button class="secondary" :disabled="!targetId || busy" @click="linkExisting">Link</button>
+          <button class="secondary" :disabled="(!targetId && !targetText.trim()) || busy" @click="linkExisting">Link</button>
         </div>
 
         <div class="row" style="justify-content:flex-end;margin-top:14px">

@@ -25,6 +25,6 @@ def test_abort_fields_body(fields_route, auth_client):
 
 
 def test_plain_422_has_no_fields_key(auth_client):
-    r = auth_client.post("/api/v1/items", json={"name": "Junk", "quantity": "abc"})
+    r = auth_client.post("/api/v1/items", json={"name": "Junk", "purchasePrice": -1})
     assert r.status_code == 422
     assert "fields" not in r.get_json()

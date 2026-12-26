@@ -7,15 +7,18 @@ import BaseModal from './BaseModal.vue'
 
 const ui = useUI()
 // A completed navigation cancels any open confirmation: the page that asked is
-// gone, so the dialog must not linger over the next one.
-const off = useRouter().afterEach((_to, _from, failure) => { if (!failure) ui.resolveConfirm(false) })
+// gone, so the dialog must not linger over the next one. A sheet's own history
+// entry (useSheetHistory) stays on the same page and does not count.
+const off = useRouter().afterEach((to, from, failure) => {
+  if (!failure && to.fullPath !== from.fullPath) ui.resolveConfirm(false)
+})
 // If the dialog unmounts while a request is open (template swap on a 401
 // redirect) the awaiting caller must still settle.
 onBeforeUnmount(() => { off(); ui.resolveConfirm(false) })
 </script>
 
 <template>
-  <BaseModal v-if="ui.confirmRequest" :title="ui.confirmRequest.title" width="420px"
+  <BaseModal v-if="ui.confirmRequest" :title="ui.confirmRequest.title" width="420px" :history="false"
              @close="ui.resolveConfirm(false)">
     <p v-if="ui.confirmRequest.body" style="margin:0 0 16px">{{ ui.confirmRequest.body }}</p>
     <template #footer>

@@ -132,6 +132,12 @@ export const useUI = defineStore('ui', {
     // enough time to read, decide and click — but still auto-dismiss: the
     // action is a convenience, not a modal decision.
     toast(message, type = 'success', { action = null } = {}) {
+      // The same message again replaces the old toast: a second tap must not
+      // stack a copy, but it is a new event, so it is shown and announced anew.
+      if (!action) {
+        const same = this.toasts.find((t) => t.message === message && t.type === type && !t.action)
+        if (same) this.dismiss(same.id)
+      }
       const id = ++toastId
       this.toasts.push({ id, message, type, action })
       // Errors persist until dismissed; success/info auto-dismiss.

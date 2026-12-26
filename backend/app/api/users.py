@@ -109,9 +109,10 @@ _REGISTERED = {"message": "You are registered. Sign in to continue."}
 @bp.get("/users/register/status")
 def register_status():
     """Public, for the sign-in page: whether registering now needs the setup code
-    (a standalone install with no account yet: see app/setup_code.py). Nothing
-    else, and never the code."""
-    return jsonify({"setupCodeRequired": bool(setup_code.required())})
+    (a standalone install with no account yet: see app/setup_code.py), and the
+    password rule that register() applies. Nothing else, and never the code."""
+    return jsonify({"setupCodeRequired": bool(setup_code.required()),
+                    "minPasswordLength": current_app.config["MIN_PASSWORD_LENGTH"]})
 
 
 _SETUP_CODE_WRONG = {

@@ -59,7 +59,7 @@ onUnmounted(stop)
 <template>
   <BaseModal card-style="width:min(520px,100%)" @close="close" v-slot="{ titleId }">
       <div class="modal-head">
-        <h2 :id="titleId">📷 Take a photo</h2>
+        <h2 :id="titleId">{{ error ? '🖼️ Add a photo' : '📷 Take a photo' }}</h2>
         <button class="ghost icon-btn" aria-label="Close" @click="close">✕</button>
       </div>
 

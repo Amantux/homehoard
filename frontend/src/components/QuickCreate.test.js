@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
@@ -26,6 +27,7 @@ vi.mock('../api', () => {
 
 const { api, ApiError } = await import('../api')
 const QuickCreate = (await import('./QuickCreate.vue')).default
+const { useUI } = await import('../stores/ui')
 
 describe('QuickCreate', () => {
   let wrapper
@@ -38,26 +40,191 @@ describe('QuickCreate', () => {
   })
   afterEach(() => wrapper?.unmount())
 
-  async function mountIt() {
+  async function mountIt(props = {}) {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
         { path: '/', component: { template: '<div/>' } },
         { path: '/items/:id', component: { template: '<div/>' } },
+        { path: '/maintenance', component: { template: '<div/>' } },
       ],
     })
     router.push('/')
     await router.isReady()
-    wrapper = mount(QuickCreate, { global: { plugins: [router] }, attachTo: document.body })
+    wrapper = mount(QuickCreate, { props, global: { plugins: [router] }, attachTo: document.body })
     await flushPromises()
     return router
   }
   const nameInput = () => wrapper.get('input[aria-label="Name"]')
   const createBtn = () => wrapper.findAll('button').find((b) => /^Create item/.test(b.text()))
 
-  it('an empty name cannot be submitted: button disabled, Enter posts nothing', async () => {
+  const posts = () => api.post.mock.calls.map(([url, body]) => [url, body])
+  const button = (re) => wrapper.findAll('button').find((b) => re.test(b.text()))
+  const PLACES = {
+    '/locations': [{ id: 'h', name: 'House' }, { id: 'k', name: 'Kitchen', parent: { id: 'h', name: 'House' } }],
+    '/bins': [{ id: 'b', name: 'Red toolbox', location: { id: 'h', name: 'House' } }],
+  }
+  const withPlaces = () => api.get.mockImplementation(async (url) => PLACES[url] || [])
+
+  it('a typed location that exists is used, though nobody selected it from the list', async () => {
+    withPlaces()
     await mountIt()
-    expect(createBtn().attributes('disabled')).toBeDefined()
+    await nameInput().setValue('Kettle')
+    await wrapper.get('input[aria-label="Location"]').trigger('focus')
+    await wrapper.get('input[aria-label="Location"]').setValue('kitchen ')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts()[0][1].locationId).toBe('k')
+  })
+
+  it('a typed location or bin that does not exist stops the save, stays, and is one tap from existing', async () => {
+    withPlaces()
+    await mountIt()
+    await nameInput().setValue('Kettle')
+    const loc = wrapper.get('input[aria-label="Location"]')
+    await loc.trigger('focus')
+    await loc.setValue('Pantry')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(loc.element.value).toBe('Pantry')
+    expect(wrapper.text()).toContain('There is no location with the name “Pantry”.')
+
+    api.post.mockImplementationOnce(async () => { throw new Error('offline') })
+    await button(/^Create “Pantry”/).trigger('click')
+    await flushPromises()
+    expect(loc.element.value).toBe('Pantry') // a failed create keeps the text
+
+    api.post.mockImplementationOnce(async () => ({ id: 'p' }))
+    await button(/^Create “Pantry”/).trigger('click')
+    await flushPromises()
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts().at(-1)[1].locationId).toBe('p')
+  })
+
+  it('the same holds for the location of a new bin', async () => {
+    withPlaces()
+    await mountIt({ initialKind: 'bin' })
+    await nameInput().setValue('Box A')
+    await wrapper.get('input[aria-label="Location"]').setValue('Pantry')
+    await button(/^Create bin/).trigger('click')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    await wrapper.get('input[aria-label="Location"]').setValue('Kitchen')
+    await button(/^Create bin/).trigger('click')
+    await flushPromises()
+    expect(posts()).toEqual([['/bins', { name: 'Box A', description: '', locationId: 'k' }]])
+  })
+
+  it('a quick-add place that does not exist is not dropped in silence', async () => {
+    withPlaces()
+    await mountIt()
+    const quick = wrapper.get('input[aria-label="Quick add"]')
+    await quick.setValue('Book on gardening')
+    await quick.trigger('keyup', { key: 'Enter' })
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    await button(/^Continue without it/).trigger('click')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts()[0][1].name).toBe('Book')
+  })
+
+  it('says when the place is kept for the next item, and clears it in one tap', async () => {
+    withPlaces()
+    await mountIt()
+    await nameInput().setValue('Kettle')
+    await wrapper.get('input[aria-label="Location"]').setValue('Kitchen')
+    await button(/^Save/).trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This is the same place as the last item.')
+    await button(/^Clear$/).trigger('click')
+    expect(wrapper.text()).not.toContain('same place as the last item')
+    await nameInput().setValue('Toaster')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts().at(-1)[1].locationId).toBeNull()
+  })
+
+  it('Escape asks before it discards typed data, and only then', async () => {
+    await mountIt()
+    const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    const ui = useUI()
+    await nameInput().setValue('Kettle')
+    esc()
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(ui.confirmRequest.title).toBe('Discard this item?')
+    ui.resolveConfirm(false)
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(nameInput().element.value).toBe('Kettle')
+
+    await nameInput().setValue('')
+    esc()
+    await flushPromises()
+    expect(ui.confirmRequest).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('warns about a past expiry date but does not block it', async () => {
+    await mountIt()
+    await nameInput().setValue('Milk')
+    await wrapper.get('input[type="date"]').setValue('2999-01-01')
+    expect(wrapper.text()).not.toContain('This date is in the past.')
+    await wrapper.get('input[type="date"]').setValue('2020-01-01')
+    expect(wrapper.text()).toContain('This date is in the past.')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(posts()[0][1].expiresOn).toBe('2020-01-01')
+  })
+
+  it('shows a quantity error at the quantity', async () => {
+    await mountIt()
+    api.post.mockImplementationOnce(async () => {
+      throw new ApiError({ status: 422, message: 'x', fields: { quantity: 'The quantity is too large.' } })
+    })
+    await nameInput().setValue('Nuts')
+    await createBtn().trigger('click')
+    await flushPromises()
+    expect(wrapper.get('input[type="number"]').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('.field-error').text()).toBe('The quantity is too large.')
+  })
+
+  it('creates a maintenance task for the item that it asks for', async () => {
+    vi.useFakeTimers()
+    api.get.mockImplementation(async (url) => (url.startsWith('/items?')
+      ? { items: [{ id: 'i1', name: 'Boiler' }] } : []))
+    const router = await mountIt({ initialKind: 'task' })
+    await nameInput().setValue('Change the filter')
+    await button(/^Create task/).trigger('click')
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Select the item that needs this task.')
+    await wrapper.get('input[aria-label="Item"]').setValue('boiler')
+    await vi.advanceTimersByTimeAsync(300)
+    vi.useRealTimers()
+    await button(/^Create task/).trigger('click')
+    await flushPromises()
+    expect(posts()).toEqual([['/items/i1/maintenance', { name: 'Change the filter', description: '', scheduledDate: null }]])
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/maintenance'))
+  })
+
+  it('with no camera API, Add photo opens the file picker at once', async () => {
+    await mountIt()
+    const click = vi.spyOn(wrapper.get('input[type="file"]').element, 'click').mockImplementation(() => {})
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: undefined })
+    await button(/Add photo/).trigger('click')
+    await nextTick()
+    expect(click).toHaveBeenCalledTimes(1)
+    vi.stubGlobal('navigator', window.navigator)
+  })
+
+  it('an empty name is not submitted, and the form says why', async () => {
+    await mountIt()
+    await createBtn().trigger('click')
+    expect(wrapper.get('.field-error').text()).toBe('Enter a name for the item.')
+    expect(document.activeElement).toBe(nameInput().element)
     await nameInput().trigger('keyup', { key: 'Enter' })
     await flushPromises()
     expect(api.post).not.toHaveBeenCalled()
@@ -78,7 +245,7 @@ describe('QuickCreate', () => {
     expect(body.quantity).toBe(3)
     expect(wrapper.emitted('created')).toHaveLength(1)
     expect(wrapper.emitted('close')).toHaveLength(1)
-    expect(router.currentRoute.value.path).toBe('/items/new1')
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/items/new1'))
   })
 
   it('maps an ApiError with fields onto the field error beside the input', async () => {
@@ -119,5 +286,31 @@ describe('QuickCreate', () => {
 
     const [, body] = api.post.mock.calls[0]
     expect(body.expiresOn).toBeNull()
+  })
+
+  it('asks about typed text only while its field is on the screen', async () => {
+    await mountIt()
+    const ui = useUI()
+    const kind = (name) => wrapper.findAll('.type-picker button').find((b) => b.text().includes(name)).trigger('click')
+    await wrapper.get('input[aria-label="Location"]').setValue('zzz')
+    await button(/^Cancel/).trigger('click')
+    expect(ui.confirmRequest?.title).toBe('Discard this item?')
+    ui.resolveConfirm(false)
+    await flushPromises()
+    await kind('Label')
+    await button(/^Cancel/).trigger('click')
+    expect(ui.confirmRequest).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('a selected bin replaces the text typed as the location', async () => {
+    withPlaces()
+    await mountIt()
+    await wrapper.get('input[aria-label="Location"]').setValue('zzz')
+    await wrapper.get('input[aria-label="Bin"]').setValue('red toolbox')
+    await wrapper.get('input[aria-label="Bin"]').trigger('keydown', { key: 'Enter' })
+    await button(/^Cancel/).trigger('click')
+    expect(useUI().confirmRequest).toBeNull()
+    expect(wrapper.emitted('close')).toHaveLength(1)
   })
 })

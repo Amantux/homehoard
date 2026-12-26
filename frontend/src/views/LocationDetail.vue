@@ -22,6 +22,8 @@ const loc = ref(null)
 const path = ref([])
 const allLocations = ref([])
 const addItemId = ref('')
+const addItemText = ref('') // typed, not selected yet
+const addItemBox = ref(null)
 const itemMatches = ref([])         // server search results for the "move here" picker
 let searchTimer = null
 let searchSeq = 0
@@ -30,7 +32,7 @@ const addItemOptions = computed(() => {
   const here = new Set((loc.value?.items || []).map((i) => i.id))
   return itemMatches.value
     .filter((i) => !here.has(i.id))
-    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' }))
+    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt }))
 })
 function searchItems(term) {
   clearTimeout(searchTimer)
@@ -111,7 +113,7 @@ async function createItemHere() {
   }
 }
 async function addItem() {
-  if (!addItemId.value) return
+  if (!addItemBox.value.resolve() || !addItemId.value) return
   // Directly in a location means it's not in a bin.
   try {
     await api.patch('/items/' + addItemId.value, { locationId: id, binId: null })
@@ -225,11 +227,11 @@ async function remove() {
         <button :disabled="!newItemName.trim()" @click="createItemHere">＋ Create here</button>
         <span class="muted" style="align-self:center">or</span>
         <div style="max-width:240px;flex:1 1 180px">
-          <Combobox v-model="addItemId" :options="addItemOptions" remote
+          <Combobox ref="addItemBox" v-model="addItemId" v-model:text="addItemText" :options="addItemOptions" remote
                     placeholder="Move an existing item here…" aria-label="Move an existing item here"
                     @search="searchItems" />
         </div>
-        <button class="secondary" :disabled="!addItemId" @click="addItem">Move here</button>
+        <button class="secondary" :disabled="!addItemId && !addItemText.trim()" @click="addItem">Move here</button>
       </div>
       <div v-if="loc.items?.length" class="card-grid"><ItemCard v-for="i in loc.items" :key="i.id" :item="i" /></div>
       <div v-else class="card muted">There are no items here.</div>

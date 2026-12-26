@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 # digits. Anything outside that would be silently rounded (Postgres) or stored
 # with float drift (SQLite), so the API refuses it instead.
 QTY_MAX = Decimal("999999999.999")
+QTY_TOO_LARGE = "The quantity is too large. Enter 999,999,999 or less."
 
 
 def to_quantity(value):
@@ -24,6 +25,18 @@ def to_quantity(value):
     if not q.is_finite() or abs(q) > QTY_MAX or q.normalize().as_tuple().exponent < -3:
         return None
     return q
+
+
+def quantity_too_large(value) -> bool:
+    """Why to_quantity said no: a real number over QTY_MAX. Callers then say so,
+    rather than name the sign and decimal rules the number does follow."""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        q = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return False
+    return q.is_finite() and q > QTY_MAX
 
 
 def positive_or_none(value):

@@ -29,6 +29,8 @@ const creating = ref(false)
 const bin = ref(null)
 const locations = ref([])
 const addItemId = ref('')
+const addItemText = ref('') // typed, not selected yet
+const addItemBox = ref(null)
 const itemMatches = ref([])         // server search results for the "add existing" picker
 let searchTimer = null
 let searchSeq = 0
@@ -37,7 +39,7 @@ const addItemOptions = computed(() => {
   const inBin = new Set((bin.value?.items || []).map((i) => i.id))
   return itemMatches.value
     .filter((i) => !inBin.has(i.id))
-    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '' }))
+    .map((i) => ({ id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt }))
 })
 function searchItems(term) {
   clearTimeout(searchTimer)
@@ -135,7 +137,7 @@ async function save() {
   }
 }
 async function addItem() {
-  if (!addItemId.value) return
+  if (!addItemBox.value.resolve() || !addItemId.value) return
   try {
     await api.put(`/bins/${id}/items/${addItemId.value}`)
     addItemId.value = ''
@@ -318,11 +320,11 @@ async function remove() {
         </button>
         <span class="muted" style="align-self:center">or</span>
         <div style="max-width:240px;flex:1 1 180px">
-          <Combobox v-model="addItemId" :options="addItemOptions" remote
+          <Combobox ref="addItemBox" v-model="addItemId" v-model:text="addItemText" :options="addItemOptions" remote
                     placeholder="Add an existing item…" aria-label="Add an existing item"
                     @search="searchItems" />
         </div>
-        <button class="secondary" :disabled="!addItemId" @click="addItem">Add to bin</button>
+        <button class="secondary" :disabled="!addItemId && !addItemText.trim()" @click="addItem">Add to bin</button>
       </div>
       <div v-if="bin.items.length" class="card-grid">
         <div v-for="i in bin.items" :key="i.id" class="item-card">

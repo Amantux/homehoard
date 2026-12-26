@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -14,6 +14,9 @@ const labels = ref([])
 const showModal = ref(false)
 const form = ref({ name: '', description: '', color: '#0d9488' })
 const editing = ref(null)
+const opened = ref('') // the form as it was when the sheet opened
+const dirty = computed(() => JSON.stringify(form.value) !== opened.value)
+function openForm() { opened.value = JSON.stringify(form.value); showModal.value = true }
 
 // useLoader: a failed load previously left `loading` true forever — the
 // permanent-skeleton failure the frontend rules exist to prevent.
@@ -21,8 +24,8 @@ const { loading, error, reload: load } = useLoader(async () => {
   labels.value = await api.get('/labels')
 })
 
-function openNew() { editing.value = null; form.value = { name: '', description: '', color: '#0d9488' }; showModal.value = true }
-function openEdit(l) { editing.value = l.id; form.value = { name: l.name, description: l.description, color: l.color || '#0d9488' }; showModal.value = true }
+function openNew() { editing.value = null; form.value = { name: '', description: '', color: '#0d9488' }; openForm() }
+function openEdit(l) { editing.value = l.id; form.value = { name: l.name, description: l.description, color: l.color || '#0d9488' }; openForm() }
 
 async function submit() {
   if (editing.value) await api.put('/labels/' + editing.value, form.value)
@@ -39,6 +42,7 @@ async function remove(l) {
   <div class="page-head">
     <h1>Labels</h1><span class="badge">{{ labels.length }}</span>
     <div class="grow"></div>
+    <router-link class="btn secondary" to="/labels/print">🖨️ Print QR labels</router-link>
     <button @click="openNew">＋ New label</button>
   </div>
 
@@ -60,14 +64,15 @@ async function remove(l) {
   <div v-else class="card"><EmptyState icon="🏷️" title="No labels yet" hint="Use labels to group and filter items.">
     <button @click="openNew">Add label</button></EmptyState></div>
 
-  <BaseModal v-if="showModal" @close="showModal = false" v-slot="{ titleId }">
+  <BaseModal v-if="showModal" :dirty="dirty" :discard-title="editing ? 'Discard your changes?' : 'Discard this label?'"
+             @close="showModal = false" v-slot="{ titleId, close }">
       <div class="modal-head"><h2 :id="titleId">{{ editing ? 'Edit' : 'New' }} label</h2>
-        <button aria-label="Close" class="ghost icon-btn" @click="showModal = false">✕</button></div>
+        <button aria-label="Close" class="ghost icon-btn" @click="close">✕</button></div>
       <label class="field"><span>Name</span><input v-model="form.name" autofocus @keyup.enter="submit" /></label>
       <label class="field"><span>Description</span><input v-model="form.description" /></label>
       <label class="field"><span>Color</span><input type="color" v-model="form.color" /></label>
       <div class="row" style="justify-content:flex-end">
-        <button class="secondary" @click="showModal = false">Cancel</button>
+        <button class="secondary" @click="close">Cancel</button>
         <button :disabled="!form.name" @click="submit">Save</button>
       </div>
   </BaseModal>
