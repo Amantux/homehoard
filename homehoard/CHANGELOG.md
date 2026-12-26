@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**Security**
+
+- **Built-in accounts can no longer sign in with a default password.** This is
+  the shared local account and accounts linked to Home Assistant. HomeHoard now
+  replaces any default password left over from early versions when it starts.
+  Your own account does not change.
+- If your install dates from an early version and other people could reach its
+  sign-in page, check your API keys after the update.
+
 ## 1.1.70
 
 **Changed**
