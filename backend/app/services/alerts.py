@@ -259,6 +259,7 @@ def alert_digest(group_id, now=None):
         "expiringSoon": expiring_rows,
         "maintenanceOverdue": [
             {"id": m.id, "name": m.name, "itemId": m.item_id,
+             "itemName": m.item.name if m.item else "",
              "scheduled": m.scheduled_date.date().isoformat(),
              "reason": reasons.make_reason(
                  reasons.MAINTENANCE_OVERDUE,

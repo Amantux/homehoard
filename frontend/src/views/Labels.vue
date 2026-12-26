@@ -55,8 +55,9 @@ async function remove(l) {
         <strong style="flex:1">{{ l.name }}</strong>
       </div>
       <div class="muted" style="font-size:0.85rem;min-height:1.2em">{{ l.description }}</div>
-      <div class="row" style="gap:6px">
+      <div class="row wrap" style="gap:6px">
         <button class="secondary sm" @click="openEdit(l)">Edit</button>
+        <router-link class="btn secondary sm" :aria-label="`Report: ${l.name}`" :to="{ path: '/reports/inventory', query: { label: l.id } }">Report</router-link>
         <button class="danger secondary sm" @click="remove(l)">Delete</button>
       </div>
     </div>

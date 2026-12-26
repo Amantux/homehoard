@@ -466,6 +466,7 @@ def _param_values(w):
         "bins": [w.lockbox],
         "locations": [w.attic],
         "location": [w.loc, w.attic],
+        "label": [w.label, w.secret_label],
         "onlyHidden": ["true"],
         "includeArchived": ["true"],
         "orderBy": ["assetId", "purchasePrice"],
@@ -534,8 +535,8 @@ _SHOWN_WHEN_UNLOCKED = {
     "/api/v1/qr-tags/<tag_id>",
     "/api/v1/qr-tags/resolve/<path:value>",
     "/api/v1/reporting/bill-of-materials",
-    "/api/v1/reports/inventory",
-    "/api/v1/reports/inventory.csv",
+    "/api/v1/reports/<report_id>",
+    "/api/v1/reports/<report_id>.csv",
     "/api/v1/resolve",
     "/api/v1/restock",
     "/api/v1/search",
@@ -880,7 +881,9 @@ def test_no_registered_get_route_leaks_a_hidden_item(auth_client, app):
                             json={"phrase": "open sesame"}).status_code == 200
     opened = _walk(auth_client, urls)
     wrong = sorted((url, s) for (rule, url), (s, _) in opened.items()
-                   if "<" in rule and s != 200 and not rule.endswith("/identify/<code>"))
+                   if "<" in rule and s != 200 and not rule.endswith("/identify/<code>")
+                   # The digest has no filters and says so, vault open or not.
+                   and not (s == 422 and "/reports/attention" in url))
     assert wrong == [], f"never really reached with these arguments: {wrong}"
     shown = {rule for (rule, _), (_, body) in opened.items() if MARK.encode() in body}
     assert _SHOWN_WHEN_UNLOCKED - shown == set(), (
@@ -1199,6 +1202,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     DELETE,POST     /items/<item_id>/snooze
     POST            /items/<item_id>/videos
     POST            /items/import
+    POST            /items/import/preview
     POST            /jobs/<kind>
     POST            /labels
     DELETE,PUT      /labels/<label_id>

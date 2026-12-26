@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { shortDate } from '../format'
 
 vi.mock('../api', () => ({
-  api: { getReports: vi.fn(), getReport: vi.fn() },
+  api: { getReports: vi.fn(), getReport: vi.fn(), get: vi.fn() },
   apiUrl: (p) => '/api/v1' + p,
   getToken: () => 'tok',
 }))
@@ -33,10 +33,6 @@ const INVENTORY = {
     },
   ],
 }
-
-// A narrower registry payload (attention digest): no valuation shape, so it takes
-// the "no printable layout yet" branch instead of the inventory template.
-const DIGEST = { generatedAt: '2026-01-01T00:00:00Z', currency: 'usd', isEmpty: false, counts: {} }
 
 // The GET /reports/inventory payload with data-completeness gaps, in the shape
 // the backend registry sends it: every item row carries its per-item completeness
@@ -89,8 +85,8 @@ function makeGapReport() {
 // one deduplicated, severity-ordered row per item needing attention, carrying
 // the single worst reason's gap and its due date (null when there is none).
 const ATTENTION = [
-  { id: 'i1', name: 'Old Drill', severity: 'expired', reasons: ['warranty_expired'], gap: 'warranty expired on 2026-02-19', due: '2026-02-19T13:00:00+00:00' },
-  { id: 'i2', name: 'Soon Drill', severity: 'expiring', reasons: ['warranty_expiring'], gap: 'warranty expires on 2026-03-31', due: '2026-03-31T13:00:00+00:00' },
+  { id: 'i1', name: 'Old Drill', severity: 'expired', reasons: ['warranty_expired'], gap: 'Warranty expired on 2026-02-19', due: '2026-02-19T13:00:00+00:00' },
+  { id: 'i2', name: 'Soon Drill', severity: 'expiring', reasons: ['warranty_expiring'], gap: 'Warranty expires on 2026-03-31', due: '2026-03-31T13:00:00+00:00' },
 ]
 
 function makeAttentionReport(attention = ATTENTION) {
@@ -205,39 +201,84 @@ describe('Report (registry-driven)', () => {
     expect(wrapper.text()).toContain('No items yet')
   })
 
-  it('renders the fallback for a registered report without a printable layout', async () => {
-    api.getReport.mockResolvedValue(DIGEST)
+  const ATTENTION = {
+    generatedAt: '2026-01-01T00:00:00Z', currency: 'usd', title: 'Needs attention',
+    description: 'Lists what needs attention.', filterable: false, filters: {},
+    columns: [{ key: 'name', label: 'Item', kind: 'text' }, { key: 'state', label: 'State', kind: 'text' },
+      { key: 'missing', label: 'Missing', kind: 'list' }, { key: 'date', label: 'Date', kind: 'date' },
+      { key: 'value', label: 'Value', kind: 'money' }],
+    rows: [
+      { itemId: 'i1', name: 'Projector', state: 'Overdue', missing: ['Photo', 'Label'], date: '2026-12-23', value: 12.5 },
+      { itemId: null, name: '3 more', state: 'Due soon', missing: [], date: '', value: 0 },
+    ],
+  }
+
+  it('draws any registered report from its own columns and rows, under its own title', async () => {
+    api.getReport.mockResolvedValue(ATTENTION)
     const { wrapper: w } = await mountReport('/reports/attention')
     wrapper = w
-    expect(api.getReport).toHaveBeenCalledWith('attention')
-    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
+    expect(wrapper.find('h1').text()).toBe('Needs attention')
+    expect(document.title).toBe('Needs attention · HomeHoard')
+    expect(wrapper.findAll('thead th').map((t) => t.text())).toEqual(['Item', 'State', 'Missing', 'Date', 'Value'])
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows[0].findAll('td').map((t) => t.text())).toEqual(
+      ['Projector', 'Overdue', 'Photo, Label', shortDate('2026-12-23'), '$12.50'])
+    expect(rows[0].find('a').attributes('href')).toBe('/items/i1')
+    expect(rows[1].find('a').exists()).toBe(false)
+    // A phone shows each cell as "Label  value".
+    expect(rows[0].findAll('td')[1].attributes('data-label')).toBe('State')
+    // The digest has no filters.
+    expect(wrapper.find('select').exists()).toBe(false)
   })
 
-  it('renders the item data-completeness report through the shared loader', async () => {
-    const COMPLETENESS = {
-      generatedAt: '2026-01-01T00:00:00Z', currency: 'usd',
-      summary: { totalItems: 1, missing: { hasValue: 1, hasPhoto: 0, hasLocation: 0, hasLabel: 0, hasWarranty: 1, hasPurchaseDate: 0 } },
-      fields: [],
-      items: [],
-    }
-    api.getReport.mockResolvedValue(COMPLETENESS)
-    const { wrapper: w } = await mountReport('/reports/completeness')
+  it('says so when a report has no rows', async () => {
+    api.getReport.mockResolvedValue({ ...ATTENTION, rows: [] })
+    const { wrapper: w } = await mountReport('/reports/attention')
     wrapper = w
-    expect(api.getReport).toHaveBeenCalledWith('completeness')
-    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
+    expect(wrapper.text()).toContain('No item belongs in this report now.')
   })
 
-  it('renders the stale items report through the shared loader', async () => {
-    const STALE = {
-      generatedAt: '2026-01-01T00:00:00Z', currency: 'usd',
-      summary: { totalItems: 1, staleCount: 1, warranty: { lifetime: 0, active: 0, expiring: 0, expired: 1, none: 0 } },
-      items: [],
-    }
-    api.getReport.mockResolvedValue(STALE)
-    const { wrapper: w } = await mountReport('/reports/stale')
-    wrapper = w
-    expect(api.getReport).toHaveBeenCalledWith('stale')
-    expect(wrapper.text()).toContain('HomeHoard cannot show this report on a page yet.')
+  describe('filters', () => {
+    const FILTERED = { ...INVENTORY, title: 'Inventory', filterable: true,
+      filters: { location: { id: 'g', name: 'Garage' } } }
+    beforeEach(() => {
+      api.getReport.mockResolvedValue(FILTERED)
+      api.get.mockImplementation(async (p) => (p === '/labels' ? [{ id: 't', name: 'Tools' }]
+        : [{ id: 'g', name: 'Garage', parent: null }, { id: 'b', name: 'Bench', parent: { id: 'g' } }]))
+    })
+
+    it('takes them from the URL, for the page and the CSV', async () => {
+      const fetchMock = vi.fn(async () => ({ ok: false }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { wrapper: w } = await mountReport('/reports/inventory?location=g&label=t')
+      wrapper = w
+      expect(api.getReport).toHaveBeenCalledWith('inventory', '?location=g&label=t')
+      expect(wrapper.find('.filter-text').text()).toBe('Location: Garage, with its sub-locations')
+      expect(wrapper.findAll('option').map((o) => o.text())).toContain('Garage › Bench')
+      await wrapper.findAll('button').find((b) => b.text().includes('CSV')).trigger('click')
+      expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/reports/inventory.csv?location=g&label=t')
+    })
+
+    it('writes a choice to the URL and loads again; Clear removes it', async () => {
+      const { wrapper: w, router } = await mountReport('/reports/inventory')
+      wrapper = w
+      await wrapper.findAll('select')[0].setValue('b')
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({ location: 'b' })
+      expect(api.getReport).toHaveBeenLastCalledWith('inventory', '?location=b')
+      await wrapper.findAll('button').find((b) => b.text() === 'Clear filters').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.query).toEqual({})
+      expect(api.getReport).toHaveBeenLastCalledWith('inventory')
+    })
+
+    it('can be cleared when the location is gone', async () => {
+      api.getReport.mockRejectedValue(new Error('This location was deleted or never existed. Clear the location filter.'))
+      const { wrapper: w } = await mountReport('/reports/inventory?location=gone')
+      wrapper = w
+      expect(wrapper.text()).toContain('Clear the location filter.')
+      expect(wrapper.findAll('button').some((b) => b.text() === 'Clear filters')).toBe(true)
+    })
   })
 
   it('shows the error state and retries through the shared loader', async () => {
@@ -389,7 +430,7 @@ describe('Report inventory attention', () => {
     const text = wrapper.text()
 
     // Section heading.
-    expect(text).toContain('Attention')
+    expect(text).toContain('Needs attention')
     // Ranked rows: item names.
     expect(text).toContain('Old Drill')
     expect(text).toContain('Soon Drill')
@@ -400,18 +441,29 @@ describe('Report inventory attention', () => {
     expect(chips).toContain('Expiring soon')
 
     // The specific gap per row.
-    expect(text).toContain('warranty expired on 2026-02-19')
-    expect(text).toContain('warranty expires on 2026-03-31')
-
-    // Due date per row, formatted through the shared shortDate helper.
-    expect(text).toContain(shortDate('2026-02-19T13:00:00+00:00'))
-    expect(text).toContain(shortDate('2026-03-31T13:00:00+00:00'))
+    expect(text).toContain('Warranty expired on 2026-02-19')
+    expect(text).toContain('Warranty expires on 2026-03-31')
 
     // One-click link to the item for each ranked row.
     const links = wrapper.findAllComponents({ name: 'RouterLink' })
     const targets = links.map((l) => l.props('to'))
     expect(targets).toContain('/items/i1')
     expect(targets).toContain('/items/i2')
+  })
+
+  it('puts the items that only lack information in one line with a link', async () => {
+    const gap = (id) => ({ id, name: 'Thing ' + id, severity: 'incomplete', reasons: ['incomplete_key_facts'], gap: 'No warranty', due: null })
+    api.getReport.mockResolvedValue(makeAttentionReport([
+      { id: 'p', name: 'Projector', severity: 'overdue', reasons: ['checkout_overdue', 'incomplete_key_facts'],
+        gap: 'Lent out to Sam. Due back on 2026-12-23', due: '2026-12-23' }, gap('a'), gap('b')]))
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    const rows = wrapper.findAll('.attention-list li')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('Overdue')
+    // The projector lacks information too, so the count covers it.
+    expect(rows[1].text()).toContain('3 items')
+    expect(rows[1].find('a').attributes('href')).toBe('/reports/completeness')
   })
 
   it('shows the all-clear line when nothing needs attention', async () => {
@@ -486,7 +538,7 @@ describe('Report inventory needs attention (due soon)', () => {
     const card = wrapper.get('.needs-attention')
     expect(card.findAll('.sum .v').map((n) => n.text())).toEqual(['2', '1', '1'])
     expect(card.findAll('.sum .l').map((n) => n.text()))
-      .toEqual(['Expired', 'This week', 'This month'])
+      .toEqual(['Expired or overdue', 'This week', 'This month'])
   })
 
   it('lists due items with kind, due date and bucket, linking to the item', async () => {
@@ -494,7 +546,7 @@ describe('Report inventory needs attention (due soon)', () => {
     wrapper = w
     const card = wrapper.get('.needs-attention')
     expect(card.findAll('thead th').map((th) => th.text()))
-      .toEqual(['Item', 'Kind', 'Due date', 'Bucket'])
+      .toEqual(['Item', 'Kind', 'Date', 'State'])
 
     const rows = card.findAll('tbody tr')
     expect(rows).toHaveLength(4)
@@ -508,9 +560,14 @@ describe('Report inventory needs attention (due soon)', () => {
     expect(toaster.findAll('td')[2].text()).toContain('2026')
 
     const drill = rowFor('Cordless drill')
-    expect(drill.text()).toContain('Checkout due')
+    expect(drill.text()).toContain('Lent out')
     expect(drill.text()).toContain('This week')
     expect(drill.find('a').attributes('href')).toBe('/items/i12')
+
+    // A loan past its date is overdue, the dashboard's word, never "Expired".
+    const lens = rowFor('Camera lens')
+    expect(lens.text()).toContain('Overdue')
+    expect(lens.text()).not.toContain('Expired')
   })
 
   it('shows a single Nothing due line when all three counts are zero', async () => {

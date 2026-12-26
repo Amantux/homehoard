@@ -1,9 +1,11 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { api, getToken, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import ErrorState from '../components/ErrorState.vue'
+import { downloadFile } from '../utils/report'
+import { isIngress } from '../utils/bugReport'
 
 const ui = useUI()
 const confirm = useConfirm()
@@ -49,22 +51,40 @@ async function migratePg() {
   } finally { pgBusy.value = false }
 }
 
-async function doImport(e) {
-  const file = e.target.files[0]
-  if (!file) return
+// CSV import, in two steps: the server reads the file and says what it means
+// (POST /items/import/preview changes nothing), then the user imports it.
+const fileInput = ref(null)
+const csvPanel = ref(null)
+const csv = ref(null) // { file, error, ...the server's report }
+async function readCsv(path) {
+  const form = new FormData()
+  form.append('csv', csv.value.file)
   busy.value = true
-  try {
-    const form = new FormData()
-    form.append('csv', file)
-    const res = await api.upload('/items/import', form)
-    ui.toast(`Imported ${res.imported} items`)
-  } catch (err) {
-    ui.error('Cannot import the file. ' + err.message)
-  } finally {
-    busy.value = false
-    e.target.value = ''
-  }
+  try { return await api.upload(path, form) }
+  catch (err) { csv.value = { file: csv.value.file, error: err.message || 'Try again.' }; return null }
+  finally { busy.value = false }
 }
+async function chooseCsv(e) {
+  const file = e.target.files[0]
+  e.target.value = '' // so the same file can be chosen again after a fix
+  if (!file) return
+  csv.value = { file }
+  const report = await readCsv('/items/import/preview')
+  if (report) csv.value = { file, ...report }
+  await nextTick()
+  csvPanel.value?.focus()
+}
+async function doImport() {
+  const res = await readCsv('/items/import')
+  if (!res) return
+  csv.value = null
+  ui.toast(`Imported ${items(res.imported)}` + (res.skippedCount ? `. Skipped ${rows(res.skippedCount)}` : ''))
+}
+const items = (n) => `${n} item${n === 1 ? '' : 's'}`
+const rows = (n) => `${n} row${n === 1 ? '' : 's'}`
+// A Homebox file needs no translation; name only what HomeHoard had to interpret.
+const plainColumns = computed(() => (csv.value?.columns || []).filter((c) => !/^hb\./i.test(c.header)))
+const homeboxColumns = computed(() => (csv.value?.columns || []).length - plainColumns.value.length)
 
 const backupBusy = ref(false)
 async function doBackup() {
@@ -91,18 +111,11 @@ async function doBackup() {
   } finally { backupBusy.value = false }
 }
 
-async function doExport() {
-  const res = await fetch(apiUrl('/items/export'), {
-    headers: getToken() ? { Authorization: getToken() } : {},
-  })
-  const url = URL.createObjectURL(await res.blob())
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'homehoard.csv'
-  a.click()
-  URL.revokeObjectURL(url)
-  ui.toast('Export downloaded')
+async function download(path, name, done) {
+  try { await downloadFile(path, name); ui.toast(done) }
+  catch (e) { ui.error('Cannot download the file. Check your connection, then try again.') }
 }
+const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
 </script>
 
 <template>
@@ -110,14 +123,50 @@ async function doExport() {
 
   <div class="card">
     <h2>Import / Export</h2>
-    <p class="muted">The CSV file uses the Homebox format (<code>HB.*</code> columns).</p>
-    <div class="row wrap" style="max-width:420px">
-      <label class="btn" style="flex:1;justify-content:center;cursor:pointer">
-        ⬆️ Import CSV
-        <input type="file" accept=".csv,.tsv" hidden @change="doImport" :disabled="busy" />
-      </label>
-      <button class="secondary" style="flex:1;justify-content:center" @click="doExport">⬇️ Export CSV</button>
+    <p class="muted">Import a HomeHoard or Homebox CSV file, or your own list. Your own list needs one column
+      with the title <strong>Name</strong>. It can also have Quantity, Location, Labels and Price.
+      Put a semicolon between two labels.</p>
+    <div class="row wrap csv-buttons">
+      <button :disabled="busy" @click="fileInput.click()">⬆️ {{ busy ? 'Reading…' : 'Import CSV' }}</button>
+      <button class="secondary" @click="download('/items/export', 'homehoard.csv', 'Export downloaded')">⬇️ Export CSV</button>
+      <button class="secondary" @click="download('/items/import/sample', 'homehoard-sample.csv', 'Sample downloaded')">⬇️ Sample CSV</button>
+      <input ref="fileInput" type="file" accept=".csv,.tsv,.txt" hidden aria-label="CSV file" @change="chooseCsv" />
     </div>
+
+    <section v-if="csv && (csv.error || csv.columns)" ref="csvPanel" tabindex="-1" class="csv-panel"
+             :class="{ bad: csv.error }" aria-label="CSV file check">
+      <h3>{{ csv.file.name }}</h3>
+      <p v-if="csv.error" role="alert">{{ csv.error }}</p>
+      <template v-else>
+        <p v-if="homeboxColumns">HomeHoard found {{ homeboxColumns }} HomeHoard or Homebox column{{ homeboxColumns === 1 ? '' : 's' }}.</p>
+        <template v-if="plainColumns.length">
+          <p>HomeHoard reads your columns like this:</p>
+          <ul class="csv-map">
+            <li v-for="c in plainColumns" :key="c.header">{{ c.header }} <span aria-hidden="true">→</span><span class="sr-only"> means </span> <strong>{{ c.meaning }}</strong></li>
+          </ul>
+        </template>
+        <p v-if="csv.unknownColumns.length">HomeHoard does not know these columns and ignores them:
+          <strong>{{ csv.unknownColumns.join(', ') }}</strong>.</p>
+        <template v-if="csv.skippedCount">
+          <p>HomeHoard will skip {{ rows(csv.skippedCount) }}:</p>
+          <ul>
+            <li v-for="p in csv.skipped" :key="p.row">Row {{ p.row }}: {{ p.reason }}</li>
+            <li v-if="csv.skippedCount > csv.skipped.length">{{ csv.skippedCount - csv.skipped.length }} more</li>
+          </ul>
+        </template>
+        <template v-if="csv.warningCount">
+          <p>HomeHoard cannot read some values:</p>
+          <ul>
+            <li v-for="(p, n) in csv.warnings" :key="n">Row {{ p.row }}: {{ p.reason }}</li>
+            <li v-if="csv.warningCount > csv.warnings.length">{{ csv.warningCount - csv.warnings.length }} more</li>
+          </ul>
+        </template>
+      </template>
+      <div class="row wrap">
+        <button v-if="!csv.error" :disabled="busy" @click="doImport">{{ busy ? 'Importing…' : `Import ${items(csv.importable)}` }}</button>
+        <button class="secondary" :disabled="busy" @click="csv = null">{{ csv.error ? 'Close' : 'Cancel' }}</button>
+      </div>
+    </section>
   </div>
 
   <div class="card" v-if="dbBackend === 'sqlite'">
@@ -125,13 +174,32 @@ async function doExport() {
     <p class="muted" style="max-width:560px">Keep this file in a safe place: it contains your <strong>hidden
       items in plain text</strong>. The backup is a ZIP file with the full database (every item, bin,
       location, user and setting) and all photos and documents. Only the owner of the first household
-      can download it. If that household has hidden items, unlock the vault first. To restore a backup,
-      follow the disaster recovery document. You cannot restore it from this page.</p>
+      can download it. If that household has hidden items, unlock the vault first.</p>
     <button class="secondary" :disabled="backupBusy" @click="doBackup">
       {{ backupBusy ? 'Making backup…' : '⬇️ Download full backup' }}</button>
+    <details class="more">
+      <summary>How to restore a backup</summary>
+      <p v-if="isIngress()">Home Assistant backups include HomeHoard and are easier to restore. Follow
+        <a :href="DOCS + 'homehoard/DOCS.md#backup-and-restore'" target="_blank" rel="noopener">Backup and restore</a>
+        in the add-on documentation.</p>
+      <template v-else>
+        <ol>
+          <li>Stop HomeHoard.</li>
+          <li>In the data folder, delete <code>homehoard.db-wal</code> and <code>homehoard.db-shm</code>.</li>
+          <li>Extract the ZIP file into the data folder. Replace the files that are there.</li>
+          <li>Start HomeHoard.</li>
+        </ol>
+        <p>For checks and file permissions, read the
+          <a :href="DOCS + 'docs/runbooks/restore-failure.md'" target="_blank" rel="noopener">restore steps</a> and the
+          <a :href="DOCS + 'docs/disaster-recovery.md'" target="_blank" rel="noopener">disaster recovery document</a>.</p>
+      </template>
+    </details>
   </div>
 
-  <div class="card" v-if="dbBackend === 'sqlite'">
+  <details class="card advanced">
+  <summary><h2>Advanced: database server</h2>
+    <span class="muted">PostgreSQL, and one database for more apps. Most homes do not need this.</span></summary>
+  <div v-if="dbBackend === 'sqlite'">
     <h2>Move to PostgreSQL</h2>
     <p class="muted">HomeHoard uses its built-in SQLite database, which is correct for most homes. To use an
       external PostgreSQL database, enter the URL of an <strong>empty</strong> database. HomeHoard copies
@@ -146,16 +214,16 @@ async function doExport() {
       {{ pgBusy ? 'Copying…' : 'Copy data' }}</button>
     <p v-if="pgResult" class="muted" style="margin-top:10px">✓ Copied {{ pgResult.total }} rows. {{ pgResult.next }}</p>
   </div>
-  <div class="card" v-else>
+  <div v-else>
     <h2>PostgreSQL</h2>
     <p class="muted" style="margin:0">HomeHoard uses an external PostgreSQL database.</p>
   </div>
 
-  <div class="card" v-if="dbTargetError">
+  <div v-if="dbTargetError">
     <h2>Share this database with your other apps</h2>
     <ErrorState :message="dbTargetError" @retry="loadDbTarget" />
   </div>
-  <div class="card" v-else-if="dbTarget">
+  <div v-else-if="dbTarget">
     <h2>Share this database with your other apps</h2>
     <template v-if="dbTarget.backend === 'postgresql'">
       <p class="muted" style="max-width:560px">Edibl, HomeHoard and myMeal can use one PostgreSQL server. They can also use one
@@ -177,4 +245,25 @@ async function doExport() {
         <code>*_DATABASE_URL</code> in each app to the same server.</p>
     </template>
   </div>
+  </details>
 </template>
+
+<style scoped>
+.csv-buttons > button { flex: 1 1 150px; max-width: 220px; justify-content: center; min-height: 44px; }
+.csv-panel { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow-wrap: anywhere; }
+.csv-panel.bad { border-color: var(--danger); }
+.csv-panel p { margin: 10px 0 4px; }
+.csv-panel ul { margin: 0 0 8px; padding-left: 20px; }
+.csv-panel .row { margin-top: 14px; }
+.csv-panel button { min-height: 44px; }
+.csv-map { columns: 2 180px; }
+summary { cursor: pointer; min-height: 44px; }
+@media (pointer: coarse) { button { min-height: 44px; } }
+.more { margin-top: 10px; }
+.more summary { display: list-item; padding: 10px 0; color: var(--accent); }
+.more ol { margin: 0; padding-left: 20px; }
+.advanced > summary h2 { display: inline; }
+.advanced > summary .muted { display: block; margin-top: 4px; font-size: 0.85rem; }
+.advanced > div { margin-top: 20px; }
+.advanced code, .advanced li { overflow-wrap: anywhere; }
+</style>
