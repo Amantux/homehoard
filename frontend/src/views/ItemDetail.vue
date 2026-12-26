@@ -402,7 +402,7 @@ async function addMaint() {
       <ItemCheckout v-if="item.checkedOut" :item="item" :ask="askCheckout" :check-in="checkIn"
                     @updated="onCheckout" @asked="askCheckout = false" />
 
-      <div class="row top" style="gap:16px;align-items:stretch">
+      <div class="item-cols">
         <div class="card fill">
           <template v-if="!editing">
             <p v-if="item.description">{{ item.description }}</p>
@@ -496,7 +496,7 @@ async function addMaint() {
           </template>
         </div>
 
-        <div v-if="primaryImg || item.attachments.length" class="card" style="width:280px;flex-shrink:0">
+        <div v-if="primaryImg || item.attachments.length" class="card item-photo">
           <div class="thumb" style="border-radius:10px;aspect-ratio:1;background:var(--surface-2);display:grid;place-items:center;overflow:hidden">
             <img v-if="primaryImg" :src="primaryImg" :alt="item.name" style="width:100%;height:100%;object-fit:cover" />
             <span v-else style="font-size:48px">📦</span>
@@ -638,6 +638,16 @@ async function addMaint() {
 </template>
 
 <style scoped>
+/* The photo stands beside the details, and above them on a phone. */
+.item-cols { display: flex; gap: 16px; align-items: stretch; }
+.item-cols > .fill { flex: 1; min-width: 0; }
+.item-cols > .card { margin: 0; }
+.item-photo { width: 280px; flex-shrink: 0; }
+@media (max-width: 720px) {
+  .item-cols { flex-direction: column-reverse; }
+  .item-photo { width: 100%; }
+  .item-photo > .thumb { max-width: 240px; margin: 0 auto; }
+}
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px;
   margin-bottom: 16px; border-color: var(--warning); }
 .notice p { flex: 1 1 220px; margin: 0; }

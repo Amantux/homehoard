@@ -118,7 +118,7 @@ const tiles = () => [
          household gets a calm dashboard. Each line goes to where you act on it. -->
     <div v-if="attention?.any" class="card" style="margin-bottom:16px;border-left:3px solid var(--danger)">
       <h2 style="margin:0 0 8px">Needs attention</h2>
-      <div class="stack" style="gap:6px">
+      <div class="stack brief" style="gap:6px">
         <router-link v-if="attention.overdueLends.length" to="/checkouts" class="row" style="gap:8px;align-items:flex-start">
           <span class="badge danger">{{ attention.overdueLends.length }} {{ severityLabel('overdue') }}</span>
           <!-- Each lend names who has it and, under it, the rule that flagged it
@@ -211,6 +211,9 @@ const tiles = () => [
 </template>
 
 <style scoped>
+/* A long name wraps beside its badge; it must not widen the page. */
+.brief a > .badge { flex: none; }
+.brief a > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .price-hint { margin: 10px 0 0; }
 .price-hint a { padding: 12px 0; } /* a larger tap area; the line keeps its height */
 /* A five-figure total must fit half a phone screen. */

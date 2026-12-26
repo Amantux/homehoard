@@ -155,7 +155,7 @@ button.sm, .btn.sm { padding: 5px 10px; font-size: 0.82rem; }
 @media (pointer: coarse) {
   button.icon-btn { width: 44px; height: 44px; }
   button.sm, .btn.sm { min-height: 44px; min-width: 44px; justify-content: center; }
-  .tab, .page-head button { min-height: 44px; }
+  .tab, .page-head button, .modal button { min-height: 44px; }
 }
 
 /* ---------- Cards ---------- */

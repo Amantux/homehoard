@@ -160,7 +160,7 @@ async function submit() {
       </div>
 
       <div class="divider"></div>
-      <div class="row" style="gap:8px;align-items:center">
+      <div class="row wrap" style="gap:8px;align-items:center">
         <button class="ghost sm" @click="searchExisting">🔍 Search existing issues</button>
         <div class="grow"></div>
         <button class="secondary" @click="close()">Cancel</button>
