@@ -333,7 +333,7 @@ async function revoke(inv) {
             <td>{{ day(inv.createdAt) }}</td>
             <td>{{ day(inv.expiresAt) }} <span v-if="inviteState(inv) === 'Expired'" class="badge warn">Expired</span>
               <div class="hh-sub hh-created-inline">Created {{ day(inv.createdAt) }}</div></td>
-            <td class="num"><span v-if="inviteState(inv) === 'Used up'" class="badge">Used up</span>
+            <td class="num"><span v-if="inviteState(inv) === 'Used up'" class="badge hh-nowrap">Used up</span>
               <template v-else>{{ inv.uses }}</template></td>
             <td class="hh-actions">
               <button v-if="inviteState(inv)" class="secondary sm" :disabled="revokingId === inv.id"
@@ -354,6 +354,7 @@ async function revoke(inv) {
 .hh-head { padding: 20px 20px 12px; }
 .hh-sub { color: var(--muted); font-size: 0.82rem; margin-top: 2px; overflow-wrap: anywhere; }
 .hh-role-inline, .hh-created-inline { display: none; }
+.hh-nowrap { white-space: nowrap; }
 .hh-you { margin-left: 6px; }
 .hh-owner { color: var(--text); }
 .hh-actions-col { width: 1%; }

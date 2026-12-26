@@ -399,7 +399,7 @@ async function downloadCsv() {
                 <strong>{{ it.name }}</strong>
                 <RowReason :reason="it.reason" :row="it" />
               </td>
-              <td data-label="Location" class="txt">{{ it.location || '—' }}</td>
+              <td data-label="Location" class="txt">{{ it.locationPath || it.location || '—' }}</td>
               <td data-label="Serial" class="muted txt">{{ it.serialNumber || '—' }}</td>
               <td data-label="Purchased">{{ shortDate(it.purchaseDate) }}</td>
               <td data-label="Quantity" class="num">{{ it.quantity }}</td>

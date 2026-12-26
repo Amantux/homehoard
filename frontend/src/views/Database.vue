@@ -220,7 +220,7 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
       <div class="row wrap">
         <router-link v-if="done.undone" to="/trash" class="btn">Open the Trash</router-link>
         <template v-else>
-          <router-link :to="done.link" class="btn">View the imported items</router-link>
+          <router-link :to="done.link" class="btn">View imported items</router-link>
           <button v-if="done.left.length" class="secondary" :disabled="undoing" @click="undoImport">
             {{ undoing ? 'Moving to the Trash…' : 'Undo import' }}</button>
         </template>

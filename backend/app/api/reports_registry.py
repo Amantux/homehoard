@@ -192,6 +192,7 @@ def _row(i, group, now, scope=_EVERYTHING):
         "id": i.id,
         "name": i.name,
         "location": location.name if location else "",
+        "locationPath": location_path_str(location),
         "labels": [lbl.name for lbl in i.labels],
         "serialNumber": i.serial_number or "",
         "purchaseFrom": i.purchase_from or "",

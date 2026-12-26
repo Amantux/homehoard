@@ -688,6 +688,7 @@ def test_a_location_filter_covers_sub_locations_and_only_what_is_there(auth_clie
     assert (r["summary"]["totalItems"], r["summary"]["totalValue"]) == (3, 136.0)
     assert {b["name"]: b["value"] for b in r["byLocation"]} == {
         "Garage": 100.0, "Garage › Workbench": 36.0}
+    assert {i["locationPath"] for i in r["items"]} == {"Garage", "Garage › Workbench"}
     assert r["filters"] == {"location": {"id": rooms["garage"], "name": "Garage"}}
     rows = _csv_rows(auth_client, url.replace("inventory", "inventory.csv"))
     assert sorted(row[0] for row in rows[1:]) == ["Cable", "Drill", "Ladder"]
