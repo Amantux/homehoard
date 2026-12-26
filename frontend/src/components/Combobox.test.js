@@ -147,6 +147,54 @@ describe('Combobox', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([['2']])
   })
 
+  it('the list is not a Tab stop', async () => {
+    wrapper = mount(Combobox, { props: { options: OPTIONS } })
+    await input().trigger('focus')
+    expect(wrapper.get('[role="listbox"]').attributes('tabindex')).toBe('-1')
+  })
+
+  it('Tab settles the text at once, before the focus moves', async () => {
+    wrapper = mount(Combobox, { props: { options: OPTIONS } })
+    await input().trigger('focus')
+    await input().setValue('attic')
+    input().trigger('keydown', { key: 'Tab' })
+    expect(wrapper.emitted('update:modelValue')).toEqual([['c']])
+  })
+
+  it('the clear button names its field', () => {
+    wrapper = mount(Combobox, { props: { options: OPTIONS, modelValue: 'a', createNoun: 'location' } })
+    expect(wrapper.get('.combo-clear').attributes('aria-label')).toBe('Clear location')
+  })
+
+  it('a name that a nested place has comes first; a new one is offered last, as another one', async () => {
+    wrapper = mount(Combobox, { props: { allowCreate: true, createNoun: 'location', options: [
+      { id: 'x', label: 'Attic › Kitchen things', name: 'Kitchen things' }, { id: 'k', label: 'House › Kitchen', name: 'Kitchen' }] } })
+    await input().trigger('focus')
+    await input().setValue('Kitchen')
+    expect(wrapper.findAll('[role="option"]').map((o) => o.text())).toEqual(
+      ['House › Kitchen', 'Attic › Kitchen things', '＋ Create another location “Kitchen”New'])
+    await input().trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('update:modelValue')).toEqual([['k']])
+  })
+
+  it('a name that two places have asks to select one, and does not offer a third', async () => {
+    await typeAndLeave('Shelf', { allowCreate: true, createNoun: 'location', options: [
+      { id: '1', label: 'Garage › Shelf', name: 'Shelf' }, { id: '2', label: 'Attic › Shelf', name: 'Shelf' }] })
+    expect(wrapper.find('.combo-pending button').exists()).toBe(false)
+    wrapper.vm.resolve()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(document.activeElement).toBe(input().element)
+    expect(wrapper.find('.combo-pending').exists()).toBe(true) // the message stays
+  })
+
+  it('the focus goes to the field after Create, and the list stays closed', async () => {
+    await typeAndLeave('Cellar', { allowCreate: true, createNoun: 'bin' })
+    wrapper.get('.combo-pending button').element.focus()
+    await wrapper.get('.combo-pending button').trigger('click')
+    expect(document.activeElement).toBe(input().element)
+    expect(input().attributes('aria-expanded')).toBe('false')
+  })
+
   it('Escape closes the open list only: it does not reach the sheet', async () => {
     const outer = vi.fn()
     document.addEventListener('keydown', outer)

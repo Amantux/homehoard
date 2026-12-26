@@ -40,10 +40,13 @@ const display = computed(() => (selected.value ? selected.value.label : ''))
 
 // Case and spaces do not matter: "tool box" is "Toolbox".
 const norm = (s) => (s || '').toLowerCase().replace(/\s+/g, '')
+// The exact match comes first, so Enter (which takes the first row) selects it.
 function filterBy(text) {
   const term = norm(text)
-  if (!term || props.remote) return rows.value
-  return rows.value.filter((o) => norm(o.label).includes(term))
+  if (!term) return rows.value
+  const exact = exactMatches(text)
+  const found = props.remote ? rows.value : rows.value.filter((o) => norm(o.label).includes(term))
+  return [...exact, ...found.filter((o) => !exact.includes(o))]
 }
 // Options that the text names exactly: by full label, else by name.
 function exactMatches(text) {
@@ -58,6 +61,8 @@ const canCreate = computed(() => {
   const term = norm(typed.value)
   return props.allowCreate && !!term && !props.options.some((o) => norm(o.label) === term)
 })
+// "House › Kitchen" exists and the text is "Kitchen": a new one is possible, but it is a second one.
+const nameTaken = computed(() => exactMatches(typed.value).length > 0)
 // Rows = filtered options, then (optionally) the create row.
 const rowCount = computed(() => filtered.value.length + (canCreate.value ? 1 : 0))
 
@@ -71,8 +76,18 @@ const pendingMessage = computed(() => {
   return `“${pending.value}” is not in the list. Select one from the list.`
 })
 
+// Give the field the focus without opening its list: after a button in or near the
+// field goes away. Not after a touch, where it would bring up the keyboard.
+let quiet = false
+function focus(event) {
+  if (event?.detail && window.matchMedia?.('(pointer: coarse)').matches) return
+  quiet = true
+  input.value?.focus()
+  quiet = false
+}
 function onFocus() {
   clearTimeout(blurTimer)
+  if (quiet) return
   open.value = true
   highlight.value = typed.value ? 0 : -1
   // Only seed an empty list; refetching on every focus spams a remote parent.
@@ -82,9 +97,7 @@ function onInput(e) {
   const text = e.target.value
   typed.value = text
   open.value = true
-  // Enter takes the highlighted row: the exact match if there is one, else the
-  // first match. It creates only when nothing matches.
-  highlight.value = Math.max(0, filterBy(text).indexOf(exactMatches(text)[0]))
+  highlight.value = 0 // Enter creates only when nothing matches
   emit('search', text.trim())
 }
 function close() {
@@ -96,7 +109,8 @@ function pick(option) {
   typed.value = ''
   close()
 }
-// Leaving the field, or the parent submits. True when no text is left over.
+// Leaving the field, or the parent submits. On Tab this runs before the focus moves:
+// a selected bin takes the Location field away, and the focus must not be in it. True when no text is left over.
 function settle() {
   clearTimeout(blurTimer)
   close()
@@ -112,11 +126,13 @@ function resolve() {
   if (settle()) return true
   nextTick(() => {
     root.value?.scrollIntoView?.({ block: 'center' })
-    root.value?.querySelector('.combo-pending button')?.focus({ preventScroll: true })
+    const button = root.value?.querySelector('.combo-pending button')
+    if (button) button.focus({ preventScroll: true })
+    else focus()
   })
   return false
 }
-defineExpose({ resolve })
+defineExpose({ resolve, focus })
 
 // Options can arrive after the text (first load, remote search).
 watch(() => props.options, () => { if (pending.value) settle() })
@@ -159,6 +175,11 @@ function doCreate() {
   // The text stays until the new place is selected, so a failed save loses nothing.
   emit('create', typed.value.trim())
   close()
+}
+// The button goes away when the new place is selected; the focus must not go with it.
+function createPending(event) {
+  doCreate()
+  focus(event)
 }
 function clear() {
   if (props.modelValue) emit('update:modelValue', '')
@@ -208,20 +229,23 @@ function move(delta) {
         @keydown.up.prevent="move(-1)"
         @keydown.enter.prevent="onEnter"
         @keydown.esc="onEsc"
+        @keydown.tab="settle"
       />
       <button v-if="(modelValue || typed) && !open" type="button" class="combo-clear"
-              aria-label="Clear" @click="clear">✕</button>
+              :aria-label="'Clear ' + createNoun" @click="clear">✕</button>
     </div>
 
     <div v-if="pendingMessage" class="combo-pending" role="alert">
       <span :id="uid + '-msg'">{{ pendingMessage }}</span>
-      <button v-if="canCreate" type="button" class="secondary sm" :disabled="creating" @click="doCreate">
+      <button v-if="canCreate && !nameTaken" type="button" class="secondary sm" :disabled="creating" @click="createPending">
         {{ creating ? 'Creating…' : `Create “${pending}”` }}</button>
     </div>
 
     <!-- mousemove, not mouseenter: a list that opens under a resting pointer must
          not move the highlight, or Enter would take (or create) the wrong row. -->
-    <ul v-if="open && (filtered.length || canCreate)" :id="listId" class="combo-list" role="listbox">
+    <!-- tabindex -1: a browser makes a list that scrolls a Tab stop, and Tab must go
+         on to the next field. The arrow keys move in the list. -->
+    <ul v-if="open && (filtered.length || canCreate)" :id="listId" class="combo-list" role="listbox" tabindex="-1">
       <li
         v-for="(o, i) in filtered"
         :key="o.id"
@@ -245,7 +269,7 @@ function move(delta) {
         @mousedown.prevent="doCreate"
         @mousemove="highlight = filtered.length"
       >
-        <span>＋ Create {{ createNoun }} “{{ typed.trim() }}”</span>
+        <span>＋ Create {{ nameTaken ? 'another ' : '' }}{{ createNoun }} “{{ typed.trim() }}”</span>
         <span class="opt-sub">New</span>
       </li>
     </ul>
