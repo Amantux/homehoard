@@ -221,8 +221,11 @@ def _resolve_item_strict(gid, name_or_id):
     rows = vault.visible(
         db.session.query(Item)
         .filter(Item.group_id == gid, Item.name.ilike(f"%{key}%"))).all()
+    from ...api.lookup import item_where  # local: api imports services
+    from ...schemas.serializers import _fmt_asset, iso, num
     decision = resolve_policy.decide(
-        [{"id": r.id, "name": r.name,
+        [{"id": r.id, "name": r.name, "where": item_where(r), "quantity": num(r.quantity),
+          "assetId": _fmt_asset(r.asset_id) if r.asset_id else None, "createdAt": iso(r.created_at),
           "labels": [lb.name for lb in r.labels],
           "description": r.description or "", "notes": r.notes or ""}
          for r in rows],
@@ -254,7 +257,16 @@ def _item_brief(gid, it) -> dict:
                         "location": (h.location.name if h.location else None),
                         "bin": (h.bin.name if h.bin else None)} for h in it.holdings]
         or [{"quantity": num(it.quantity), "where": item_where(it)}],
+        **_loan(it),
     }
+
+
+def _loan(it) -> dict:
+    """Who has a lent item: its place is then not where it is."""
+    if not it.checked_out:
+        return {}
+    due = iso_utc(it.checkout_due)
+    return {"lentOut": True, "lentTo": it.checked_out_to or "", "dueBack": due[:10] if due else None}
 
 
 def execute_tool(gid: str, name: str, args: dict):
@@ -323,7 +335,8 @@ def execute_tool(gid: str, name: str, args: dict):
         it = _find_item(gid, args.get("name_or_id", ""))
         if not it:
             return {"error": "no matching item"}
-        return {"id": it.id, "name": it.name, "placements": _item_brief(gid, it)["placements"]}
+        return {"id": it.id, "name": it.name, **_loan(it),
+                "placements": _item_brief(gid, it)["placements"]}
 
     if name == "list_locations":
         rows = (db.session.query(Location).filter_by(group_id=gid)

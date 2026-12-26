@@ -183,6 +183,22 @@ def near(query: str, rows, limit: int = MAX_NEAR) -> list:
     return [hit[3] for hit in sorted(hits, key=lambda h: h[:3])[:limit]]
 
 
+# "where are my batteries?" -> "batteries". Only the words around the name go, so a name
+# that has one of them inside ("Lord of the Rings") stays whole. English only.
+_FILLER = (r"(?:(?:where|what|who)['’]?s|where|what|which|who|how|many|much|is|are|was|were|has|have|had|"
+           r"do|does|did|can(?=\s+(?:i|we|you)\b)|could|i|we|you|my|our|the|a|an|any|some|there|"
+           r"find|show|tell|me|please|put|got|keep|kept|store|stored|borrowed|in)")
+_LEADING = re.compile(rf"^(?:{_FILLER}\s+)+", re.IGNORECASE)
+_TRAILING = re.compile(r"(?:\s+(?:please|now|left|kept|stored|do|did|i|we|you|have|got|put|keep|is|are))+$",
+                       re.IGNORECASE)
+
+
+def without_question(query: str) -> str:
+    """The thing a question is about, or the query itself if it is not a question."""
+    text = " ".join((query or "").split()).strip("?!.,;: ")
+    return _TRAILING.sub("", _LEADING.sub("", text)) or query
+
+
 def candidate_out(row, matched_on, score=None) -> dict:
     """The shape a caller shows a user when asking which thing was meant."""
     name, labels, description = _from_dict(row)
@@ -198,6 +214,10 @@ def candidate_out(row, matched_on, score=None) -> dict:
         "where": row.get("where") or "",
         "matchedOn": matched_on,
     }
+    # What tells two of the same name in the same place apart.
+    for key in ("quantity", "assetId", "createdAt"):
+        if row.get(key) is not None:
+            out[key] = row[key]
     if row.get("type"):
         out["type"] = row["type"]
     if score is not None:

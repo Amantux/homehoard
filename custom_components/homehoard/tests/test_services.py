@@ -190,3 +190,14 @@ async def test_an_unknown_name_is_reported_not_guessed(hass, aioclient_mock):
 
     assert result["status"] == "not_found"
     assert _calls(aioclient_mock, "post", "/checkout") == []
+
+
+def test_two_that_sound_the_same_are_told_apart_by_asset_id():
+    said = services.speak_candidates({"candidates": [
+        {"name": "Bike pump", "where": "Garage", "assetId": "000-004"},
+        {"name": "Bike pump", "where": "Garage", "assetId": "000-031"},
+        {"name": "Floor pump", "where": "Garage", "assetId": "000-005"},
+    ]})
+    assert "Bike pump in Garage with asset ID 000-004" in said
+    assert "Bike pump in Garage with asset ID 000-031" in said
+    assert "or Floor pump in Garage. Which" in said

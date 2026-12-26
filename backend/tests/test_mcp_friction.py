@@ -170,8 +170,10 @@ def test_quantity_zero_is_a_value(rest):
     assert "Pass at least one field" in _reply("update_item", name_or_id="Flour")
     assert "0 or more" in _reply("update_item", name_or_id="Flour", quantity=-1)
     assert _qty(rest, item) == 2
-    assert _reply("update_item", name_or_id="Flour", quantity=0) == "Changed Flour (quantity)."
+    assert _reply("update_item", name_or_id="Flour", quantity=0) == \
+        "Flour: none left (quantity is now 0). The item stays in the inventory."
     assert _qty(rest, item) == 0
+    assert mcp_server.where_is("flour") == "Flour — Unassigned (none left)"
 
 
 def test_a_filled_in_zero_does_not_empty_the_stock(rest):
@@ -368,3 +370,124 @@ def test_a_due_word_uses_the_households_day(app, rest, monkeypatch):
     monkeypatch.setattr(report_dates, "utcnow",
                         lambda: datetime(2026, 12, 26, 1, tzinfo=timezone.utc))
     assert "due Saturday 2026-12-26" in mcp_server.check_out_item("Ladder", due="tomorrow")
+
+
+# ---- round 2, 91: a question as people ask it ---------------------------------
+
+@pytest.mark.parametrize("asked,thing", [
+    ("where are my batteries", "batteries"), ("Who has the tent?", "tent"),
+    ("where's my drill", "drill"), ("where is the flour?", "flour"),
+    ("How many batteries do we have", "batteries"), ("where can I find the can opener", "can opener"),
+    ("where did I put the tent", "tent"), ("what is in the attic", "attic"),
+    ("AA batteries", "AA batteries"), ("Whole wheat flour", "Whole wheat flour"),
+    ("Lord of the Rings", "Lord of the Rings"), ("where", "where"), ("who is", "is"), ("", "")])
+def test_the_thing_a_question_is_about(asked, thing):
+    assert resolve.without_question(asked) == thing
+
+
+def test_a_question_finds_what_the_word_finds(rest):
+    attic = _make(rest, "/locations", name="Attic")
+    _item(rest, "AA batteries")
+    _item(rest, "Tent", locationId=attic["id"])
+    _item(rest, "The Hobbit")
+    _item(rest, "Hobbit poster", notes="the big one")
+    assert mcp_server.where_is("where are my batteries") == mcp_server.where_is("batteries")
+    assert mcp_server.where_is("who has the tent?") == "Tent — Attic"
+    assert mcp_server.search_inventory("where is my tent")[0]["name"] == "Tent"
+    assert mcp_server.get_item("the tent")["name"] == "Tent"
+    # The words as they are win when a name has them.
+    assert mcp_server.get_item("the hobbit")["name"] == "The Hobbit"
+    # "the" in a note does not stand in the way of the item itself.
+    assert "Tent" in mcp_server.where_is("the tent")
+    assert "Did you mean AA batteries" in mcp_server.where_is("where are my battries")
+
+
+def test_a_question_does_not_hint_at_a_hidden_item(app, rest):
+    asked = ("where is my telescope", "who has the telescpe?", "the telescope")
+    tools = (mcp_server.where_is, mcp_server.search_inventory, mcp_server.get_item)
+    absent = [t(q) for t in tools for q in asked]
+    attic = _make(rest, "/locations", name="Attic")
+    item = _item(rest, "Telescope", locationId=attic["id"], quantity=0)
+    rest.post(f"/items/{item['id']}/checkout", json={"person": "Priya"})
+    assert "Priya" in mcp_server.where_is(asked[0])
+    assert mcp_server.where_is("attic") == "Attic (location, 1 item: Telescope)"
+    _set_phrase(rest)
+    _hide(app, item)
+    assert [t(q) for t in tools for q in asked] == absent
+    assert mcp_server.where_is("attic") == "Attic (location, 0 items)"
+    assert "contents" not in mcp_server.search_inventory("attic")[0]
+
+
+# ---- round 2, 92 and 101: a lent item -----------------------------------------
+
+def test_a_lent_item_says_so_first(rest):
+    garage = _make(rest, "/locations", name="Garage")
+    _item(rest, "Tent", locationId=garage["id"])
+    assert "lentOut" not in mcp_server.get_item("Tent")
+    assert "lentOut" not in mcp_server.search_inventory("tent")[0]
+    mcp_server.check_out_item("Tent", person="Priya", due="2026-12-31")
+    loan = "to Priya, due back 2026-12-31"
+    assert mcp_server.where_is("tent") == f"Tent — lent out {loan}. Its usual place: Garage"
+    assert mcp_server.search_inventory("tent")[0]["lentOut"] == loan
+    assert next(iter(mcp_server.get_item("tent").items())) == ("lentOut", loan)
+    again = mcp_server.check_out_item("Tent", person="Carol")
+    assert f"already checked out {loan}. Nothing was changed." in again
+    assert "set_checkout_details" in again and "check_in_item" in again
+
+
+def test_the_chat_assistant_knows_who_has_it(app, rest, gid):
+    from app.services.ai.agent import execute_tool
+    item = _item(rest, "Tent")
+    with app.app_context():
+        own = db.session.get(Item, item["id"]).group_id
+    rest.post(f"/items/{item['id']}/checkout", json={"person": "Priya", "due": "2026-12-31"})
+    with app.test_request_context():
+        for tool in ("where_is", "get_item"):
+            out = execute_tool(own, tool, {"name_or_id": "tent"})
+            assert (out["lentTo"], out["dueBack"]) == ("Priya", "2026-12-31")
+
+
+# ---- round 2, 93, 95, 97, 98 --------------------------------------------------
+
+def test_a_place_names_what_is_in_it(rest):
+    attic = _make(rest, "/locations", name="Attic")
+    for name in ("Tree", "Boots", "Lights", "Coat"):
+        _item(rest, name, locationId=attic["id"])
+    out = mcp_server.where_is("attic")
+    assert out.startswith("Attic (location, 4 items: Boots, Coat, Lights and 1 more)")
+    assert "get_location_contents" in out
+    assert mcp_server.search_inventory("attic")[0]["contents"] == ["Boots", "Coat", "Lights"]
+
+
+def test_candidates_that_look_the_same_differ_by_something(rest):
+    house = _make(rest, "/locations", name="House")
+    garage = _make(rest, "/locations", name="Garage", parentId=house["id"])
+    for n in (1, 2):
+        _item(rest, "Bike pump", quantity=n, locationId=garage["id"])
+    rows = mcp_server.get_item("pump")["candidates"]
+    assert {r["where"] for r in rows} == {"House › Garage"}
+    assert {r["quantity"] for r in rows} == {1, 2}
+    assert len({r["assetId"] for r in rows}) == 2 and all(r["createdAt"] for r in rows)
+    text = mcp_server.check_out_item("pump")
+    today = rows[0]["createdAt"][:10]
+    assert "quantity 1 — asset ID 000-00" in text and f"added {today}" in text
+    # Two places tell them apart already.
+    _item(rest, "Floor lamp", locationId=garage["id"])
+    _item(rest, "Desk lamp", locationId=house["id"])
+    assert "asset ID" not in mcp_server.check_out_item("lamp")
+
+
+def test_an_empty_question_asks_what_to_find(rest):
+    _item(rest, "Drill")
+    for q in ("", "  ", "?"):
+        assert mcp_server.where_is(q) == "What do you want to find? Give a name."
+
+
+def test_an_unknown_purchase_names_create_item(rest):
+    out = mcp_server.record_purchase("Unicorn feed", 2)
+    assert "No item matching 'Unicorn feed'" in out and "use create_item" in out
+
+
+def test_value_description_names_no_tool_that_does_not_exist():
+    tool = next(t for t in asyncio.run(mcp_server.mcp.list_tools()) if t.name == "inventory_value")
+    assert "read the purchasesByMonth field of this result" in tool.description
