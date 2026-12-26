@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
@@ -23,11 +23,14 @@ const error = ref('')
 // from the registry, so the frontend just asks for the id it was given.
 const reportId = computed(() => route.params.id || 'inventory')
 
+// Only the report about missing information can be narrowed to one gap.
+const canFilterGaps = computed(() => reportId.value === 'completeness')
+
 // The filters live in the URL, so a filtered report can be linked and reloaded.
 // The backend applies them, to the page and the CSV alike.
 const filters = computed(() => {
   const out = {}
-  for (const key of ['location', 'label']) if (route.query[key]) out[key] = String(route.query[key])
+  for (const key of canFilterGaps.value ? ['location', 'label', 'missing'] : ['location', 'label']) if (route.query[key]) out[key] = String(route.query[key])
   return out
 })
 const filtered = computed(() => Object.keys(filters.value).length > 0)
@@ -41,9 +44,9 @@ function setFilter(key, value) {
 function clearFilters() { router.replace({ path: route.path }) }
 
 let seq = 0
-async function load() {
+async function load({ quiet = false } = {}) {
   const mine = ++seq // a newer filter choice wins over a slow older answer
-  loading.value = true; error.value = ''
+  if (!quiet) { loading.value = true; error.value = '' }
   try {
     const next = await loadReport(reportId.value, query.value)
     if (mine !== seq) return
@@ -51,13 +54,15 @@ async function load() {
     if (next.title) document.title = next.title + ' · HomeHoard'
     if (next.filterable) loadFilterOptions()
   } catch (e) {
-    if (mine === seq) error.value = e.message || 'Try again.'
+    if (mine !== seq) return
+    if (quiet) ui.error('Cannot load the report again. ' + (e.message || 'Try again.'))
+    else error.value = e.message || 'Try again.'
   } finally {
     if (mine === seq) loading.value = false
   }
 }
 onMounted(load)
-watch(query, load)
+watch(query, () => load())
 
 const locations = ref([])
 const labels = ref([])
@@ -81,7 +86,7 @@ const title = computed(() => report.value?.title || 'Report')
 const filterText = computed(() => {
   const f = report.value?.filters || {}
   return [f.location && `Location: ${f.location.name}, with its sub-locations`,
-    f.label && `Label: ${f.label.name}`].filter(Boolean).join(' · ')
+    f.label && `Label: ${f.label.name}`, f.missing && COMPLETENESS_LABELS[f.missing.id]].filter(Boolean).join(' · ')
 })
 
 const env = computed(() => reportEnvelope(report.value))
@@ -155,20 +160,18 @@ const missingFields = computed(() => {
 // item whose warranty lapsed/approaches, that is still checked out past its due
 // date, or whose key facts are missing. The backend orders them expired, then
 // expiring, then overdue/incomplete, due date within a level; we only render.
-// Items that only lack information are one line with a link, not one row each:
-// in a new household that is nearly every item.
+// Items that only lack information are not alerts: in a new household that is nearly
+// every item. The Missing information card counts them.
 const SEV_CLASS = { expired: 'sev-danger', overdue: 'sev-danger', expiring: 'sev-expiring' }
 const allAttention = computed(() => report.value?.summary?.attention || [])
 const attention = computed(() => allAttention.value.filter((r) => r.severity !== 'incomplete'))
-const incompleteCount = computed(() =>
-  allAttention.value.filter((r) => (r.reasons || []).includes('incomplete_key_facts')).length)
 function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
-const incompleteLink = computed(() => ({ path: '/reports/completeness', query: filters.value }))
+const gapsLink = (extra) => ({ path: '/reports/completeness', query: { ...filters.value, ...extra } })
 // The item list has no sub-location filter, so a report for a location links to the
 // filtered report about gaps instead.
 function gapLink(key) {
   const { location, label } = filters.value
-  return location ? incompleteLink.value : { path: '/items', query: { missing: key, ...(label && { label }) } }
+  return location ? gapsLink({ missing: key }) : { path: '/items', query: { missing: key, ...(label && { label }) } }
 }
 
 // One cell of a generic report table, as text.
@@ -181,6 +184,35 @@ function cell(value, kind) {
 // The first column names the row; it is the heading of its card on a phone.
 const otherColumns = computed(() => (report.value?.columns || []).slice(1))
 const nameKey = computed(() => report.value?.columns?.[0]?.key)
+
+let closed = false
+onUnmounted(() => { closed = true })
+
+// ── Mark as insured ──────────────────────────────────────────────────────────
+const itemList = ref(null)
+const saving = new Set() // the ids on their way: no second tap
+function goToItemList() {
+  itemList.value?.scrollIntoView({ block: 'start' })
+  itemList.value?.focus({ preventScroll: true })
+}
+// `box` is the checkbox, which shows the new state before the server has agreed.
+async function setInsured(it, insured, box = null) {
+  if (saving.has(it.id)) { if (box) box.checked = !insured; return }
+  saving.add(it.id)
+  try {
+    await api.patch('/items/' + it.id, { insured })
+    const what = insured ? 'marked as insured' : 'marked as not insured'
+    ui.toast(`${it.name}: ${what}`, 'success', box
+      ? { action: { label: 'Undo', run: () => setInsured(it, !insured) } } : {})
+    // The totals are the server's. The toast can outlive the page.
+    if (!closed) await load({ quiet: true })
+  } catch (e) {
+    if (box) box.checked = !insured
+    ui.error('Cannot change this item. ' + (e.message || 'Try again.'))
+  } finally {
+    saving.delete(it.id)
+  }
+}
 
 function printPage() { window.print() }
 async function downloadCsv() {
@@ -216,6 +248,13 @@ async function downloadCsv() {
         <option v-for="l in labels" :key="l.id" :value="l.id">{{ l.name }}</option>
       </select>
     </label>
+    <label v-if="canFilterGaps" class="field report-filter">
+      <span>Missing information</span>
+      <select :value="filters.missing || ''" @change="setFilter('missing', $event.target.value)">
+        <option value="">Any</option>
+        <option v-for="(name, key) in COMPLETENESS_LABELS" :key="key" :value="key">{{ name }}</option>
+      </select>
+    </label>
     <button v-if="filtered" class="secondary" @click="clearFilters">Clear filters</button>
   </div>
   <p v-if="filterText && !loading && !error" class="filter-text"><strong>{{ filterText }}</strong></p>
@@ -224,7 +263,7 @@ async function downloadCsv() {
 
   <div v-else-if="error" class="card" style="border-color:var(--danger)">
     <strong>Cannot load the report.</strong> <span class="muted">{{ error }}</span>
-    <button class="secondary sm no-print" style="margin-left:8px" @click="load">Retry</button>
+    <button class="secondary sm no-print" style="margin-left:8px" @click="load()">Retry</button>
   </div>
 
   <div v-else-if="filtered && report && isInventory && report.summary.totalItems === 0" class="card">
@@ -257,24 +296,25 @@ async function downloadCsv() {
       <router-link :to="gapLink('value')">Add prices</router-link>
     </p>
     <p v-if="!report.summary.insuredCount" class="muted no-print">
-      No item is marked as insured. To mark items, select them in
-      <router-link :to="{ path: '/items' }">Items</router-link>, then select More and Mark as insured.
+      No item is marked as insured. To mark items, select Insured in the
+      <button type="button" class="linklike" @click="goToItemList">list of items</button>.
     </p>
 
     <div class="duo">
       <div class="card">
         <strong>Warranty:</strong>
-        <span class="chip">{{ report.summary.warranty.active + report.summary.warranty.lifetime }} covered</span>
-        <span class="chip">{{ report.summary.warranty.expiring }} {{ severityLabel('expiringSoon') }}</span>
-        <span class="chip">{{ report.summary.warranty.expired }} {{ severityLabel('expired') }}</span>
-        <span class="chip">{{ report.summary.warranty.none }} {{ severityLabel('none') }}</span>
+        <span class="chip">{{ report.summary.warranty.active + report.summary.warranty.lifetime }} covered by a warranty</span>
+        <span class="chip">{{ report.summary.warranty.expiring }} expiring soon</span>
+        <span class="chip">{{ report.summary.warranty.expired }} expired</span>
+        <span class="chip">{{ report.summary.warranty.none }} with no warranty date</span>
       </div>
 
       <div class="card">
-        <strong>Data completeness:</strong>
+        <strong>Missing information:</strong>
         <span v-if="!missingFields.length" class="chip">✓ No information missing</span>
         <div v-if="missingFields.length" class="gap-links">
-          <router-link v-for="f in missingFields" :key="f.key" :to="gapLink(f.key)">{{ f.label }}: {{ f.count }}</router-link>
+          <router-link v-for="f in missingFields" :key="f.key" :to="gapLink(f.key)"
+                       :class="{ first: f.key === 'value' }">{{ f.label }}: {{ f.count }}</router-link>
         </div>
       </div>
     </div>
@@ -282,17 +322,12 @@ async function downloadCsv() {
     <!-- Attention: what needs the household's eye right now, most urgent first -->
     <div class="card">
       <h2>Needs attention</h2>
-      <div v-if="!attention.length && !incompleteCount" class="muted">Nothing needs attention.</div>
+      <div v-if="!attention.length" class="muted">Nothing needs attention.</div>
       <ul v-else class="attention-list">
         <li v-for="r in attention" :key="r.id" class="row attention-row">
           <span class="chip" :class="sevClass(r.severity)">{{ severityLabel(r.severity) }}</span>
           <router-link :to="'/items/' + r.id">{{ r.name }}</router-link>
           <span class="muted">{{ r.gap }}</span>
-        </li>
-        <li v-if="incompleteCount" class="row attention-row">
-          <span class="chip sev-incomplete">Incomplete</span>
-          <router-link :to="incompleteLink">{{ incompleteCount }} item{{ incompleteCount === 1 ? '' : 's' }}</router-link>
-          <span class="muted">The purchase price, purchase date or warranty is missing.</span>
         </li>
       </ul>
     </div>
@@ -329,7 +364,7 @@ async function downloadCsv() {
           <table>
             <thead><tr><th>Location</th><th class="num">Items</th><th class="num">Value</th></tr></thead>
             <tbody>
-              <tr v-for="b in report.byLocation" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
+              <tr v-for="b in report.byLocation" :key="b.id || b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -351,7 +386,7 @@ async function downloadCsv() {
 
     <!-- Full item list -->
     <div class="card">
-      <h2>Items ({{ report.items.length }})</h2>
+      <h2 ref="itemList" tabindex="-1">Items ({{ report.items.length }})</h2>
       <div class="table-scroll" role="region" aria-label="Items" tabindex="0">
         <table class="items phone-cards">
           <thead><tr>
@@ -370,7 +405,13 @@ async function downloadCsv() {
               <td data-label="Quantity" class="num">{{ it.quantity }}</td>
               <td data-label="Unit price" class="num">{{ money(it.purchasePrice) }}</td>
               <td data-label="Value" class="num">{{ money(it.lineValue) }}</td>
-              <td data-label="Insured">{{ it.insured ? 'Yes' : 'No' }}</td>
+              <td data-label="Insured">
+                <label class="insured">
+                  <input type="checkbox" class="no-print" :checked="it.insured"
+                         :aria-label="`${it.name} is insured`" @change="setInsured(it, $event.target.checked, $event.target)" />
+                  <span aria-hidden="true">{{ it.insured ? 'Yes' : 'No' }}</span>
+                </label>
+              </td>
               <td data-label="Warranty"><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
             </tr>
           </tbody>
@@ -392,7 +433,7 @@ async function downloadCsv() {
   </div>
 
   <div v-else-if="!report?.rows?.length" class="card">
-    <EmptyState v-if="filtered" icon="🔍" title="Nothing to show" hint="No item in this report has this location and label. Change or clear the filters." />
+    <EmptyState v-if="filtered" icon="🔍" title="Nothing to show" hint="No item in this report matches these filters. Change or clear the filters." />
     <EmptyState v-else icon="✨" title="Nothing to show" hint="No item belongs in this report now." />
   </div>
 
@@ -455,6 +496,12 @@ td:first-child { min-width:120px; }
 .gap-links { display:flex; flex-wrap:wrap; gap:0 18px; margin-top:6px; }
 .gap-links a { white-space:nowrap; display:inline-flex; align-items:center; min-height:32px; }
 @media (pointer:coarse) { .page-head button, .toolbar button, .toolbar select { min-height:44px; } .gap-links a, .attention-row > a { display:inline-flex; align-items:center; min-height:44px; } }
+.gap-links .first { flex-basis:100%; font-weight:600; }
+.linklike { display:inline; padding:0; border:none; background:none; color:var(--accent); font:inherit; }
+.linklike:hover { background:none; text-decoration:underline; }
+.insured { display:inline-flex; align-items:center; gap:6px; min-height:32px; cursor:pointer; }
+.insured input { width:18px; height:18px; margin:0; }
+@media (pointer:coarse) { .insured { min-height:44px; } .linklike { min-height:44px; } }
 .num { text-align:right; font-variant-numeric:tabular-nums; }
 .chip { display:inline-block; margin-right:6px; padding:2px 8px; border-radius:999px; background:var(--surface-2); font-size:0.8rem; }
 .chip.sev-danger { background: var(--danger); color: #fff; }

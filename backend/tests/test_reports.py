@@ -686,7 +686,8 @@ def test_a_location_filter_covers_sub_locations_and_only_what_is_there(auth_clie
         "Ladder": ("Garage", 1, 100.0), "Drill": ("Workbench", 1, 30.0),
         "Cable": ("Workbench", 3, 6.0)}
     assert (r["summary"]["totalItems"], r["summary"]["totalValue"]) == (3, 136.0)
-    assert {b["name"]: b["value"] for b in r["byLocation"]} == {"Garage": 100.0, "Workbench": 36.0}
+    assert {b["name"]: b["value"] for b in r["byLocation"]} == {
+        "Garage": 100.0, "Garage › Workbench": 36.0}
     assert r["filters"] == {"location": {"id": rooms["garage"], "name": "Garage"}}
     rows = _csv_rows(auth_client, url.replace("inventory", "inventory.csv"))
     assert sorted(row[0] for row in rows[1:]) == ["Cable", "Drill", "Ladder"]
@@ -743,3 +744,27 @@ def test_a_filtered_report_leaves_out_hidden_items(auth_client, rooms, app):
         assert r.get_json()["summary"]["totalValue"] == total
         assert "Secret safe" not in auth_client.get(
             f"/api/v1/reports/inventory.csv?{query}").get_data(as_text=True)
+
+
+def test_missing_information_can_be_one_gap(auth_client, rooms):
+    """The gap that makes the total wrong comes first, and each gap can be shown alone."""
+    _post(auth_client, "/items", name="Zither", labelIds=[rooms["tools"]])
+    _post(auth_client, "/items", name="Anvil", locationId=rooms["garage"])
+
+    def names(query=""):
+        r = auth_client.get(f"/api/v1/reports/completeness{query}")
+        assert r.status_code == 200, r.get_json()
+        return [x["name"] for x in r.get_json()["rows"]], r.get_json()
+
+    everything, body = names()
+    assert everything[:2] == ["Anvil", "Zither"]
+    assert everything[2:] == sorted(everything[2:]) and len(everything) == 6
+    assert names("?missing=value")[0] == ["Anvil", "Zither"]
+    only, one = names("?missing=location")
+    assert only == ["Zither"] and one["filters"] == {"missing": {"id": "location"}}
+    assert one["summary"]["missing"] == body["summary"]["missing"]  # what the others would show
+    assert names(f"?missing=value&location={rooms['garage']}")[0] == ["Anvil"]
+    csv_rows = _csv_rows(auth_client, "/api/v1/reports/completeness.csv?missing=value")
+    assert [row[0] for row in csv_rows[1:]] == ["Anvil", "Zither"]
+    for path in ("completeness?missing=nonsense", "inventory?missing=value", "stale?missing=value"):
+        assert auth_client.get(f"/api/v1/reports/{path}").status_code == 422, path
