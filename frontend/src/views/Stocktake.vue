@@ -213,7 +213,7 @@ async function apply() {
     n ? `HomeHoard saves the listed quantities for ${name}.` : 'Your count matches the records, so no quantity changes.',
     missing.value ? `The quantity of ${nOf(missing.value, 'missing item')} becomes 0 here. HomeHoard does not delete missing items.` : '',
     untouched ? `${nOf(untouched, 'item')} that you did not count ${untouched === 1 ? 'does' : 'do'} not change.` : '',
-    n ? 'You cannot undo this in one step.' : '',
+    n ? 'After this, Undo is not available. To correct a quantity later, change it on the page of the item.' : '',
   ].filter(Boolean).join(' ')
   const ok = await confirm({
     title: n ? `Apply ${nOf(n, 'change')} to ${name}?` : `Finish counting ${name}?`,
