@@ -224,7 +224,7 @@ async function remove() {
                title="Quantity" @keyup.enter="createItemHere" />
         <button :disabled="!newItemName.trim()" @click="createItemHere">＋ Create here</button>
         <span class="muted" style="align-self:center">or</span>
-        <div style="max-width:240px;flex:1">
+        <div style="max-width:240px;flex:1 1 180px">
           <Combobox v-model="addItemId" :options="addItemOptions" remote
                     placeholder="Move an existing item here…" aria-label="Move an existing item here"
                     @search="searchItems" />

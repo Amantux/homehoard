@@ -110,7 +110,7 @@ async function downloadCsv() {
   <div class="page-head">
     <h1>Inventory report</h1>
     <div class="grow"></div>
-    <div class="no-print" style="display:flex;gap:8px">
+    <div class="no-print" style="display:flex;flex-wrap:wrap;gap:8px">
       <button class="secondary" @click="downloadCsv">⬇️ CSV</button>
       <button @click="printPage">🖨️ Print / Save as PDF</button>
     </div>
@@ -186,17 +186,19 @@ async function downloadCsv() {
         <div class="sum"><div class="v">{{ report.expiring?.counts?.thisWeek ?? 0 }}</div><div class="l">This week</div></div>
         <div class="sum"><div class="v">{{ report.expiring?.counts?.thisMonth ?? 0 }}</div><div class="l">This month</div></div>
       </div>
-      <table v-if="expiringTotal > 0">
-        <thead><tr><th>Item</th><th>Kind</th><th>Due date</th><th>Bucket</th></tr></thead>
-        <tbody>
-          <tr v-for="e in report.expiring?.items || []" :key="`${e.kind}-${e.id}-${e.due}`">
-            <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link></td>
-            <td>{{ KIND_LABEL[e.kind] || e.kind }}</td>
-            <td>{{ shortDate(e.due) }}</td>
-            <td>{{ BUCKET_LABEL[e.bucket] || e.bucket }}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-if="expiringTotal > 0" class="table-scroll" role="region" aria-label="Needs attention" tabindex="0">
+        <table>
+          <thead><tr><th>Item</th><th>Kind</th><th>Due date</th><th>Bucket</th></tr></thead>
+          <tbody>
+            <tr v-for="e in report.expiring?.items || []" :key="`${e.kind}-${e.id}-${e.due}`">
+              <td><router-link :to="`/items/${e.id}`">{{ e.name }}</router-link></td>
+              <td>{{ KIND_LABEL[e.kind] || e.kind }}</td>
+              <td>{{ shortDate(e.due) }}</td>
+              <td>{{ BUCKET_LABEL[e.bucket] || e.bucket }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p v-else class="muted">Nothing due</p>
     </div>
 
@@ -204,22 +206,26 @@ async function downloadCsv() {
     <div class="cols">
       <div class="card">
         <h2>By location</h2>
-        <table v-if="report.byLocation.length">
-          <thead><tr><th>Location</th><th class="num">Items</th><th class="num">Value</th></tr></thead>
-          <tbody>
-            <tr v-for="b in report.byLocation" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
-          </tbody>
-        </table>
+        <div v-if="report.byLocation.length" class="table-scroll" role="region" aria-label="By location" tabindex="0">
+          <table>
+            <thead><tr><th>Location</th><th class="num">Items</th><th class="num">Value</th></tr></thead>
+            <tbody>
+              <tr v-for="b in report.byLocation" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <p v-else class="muted">No items have a location.</p>
       </div>
       <div class="card">
         <h2>By label</h2>
-        <table v-if="report.byLabel.length">
-          <thead><tr><th>Label</th><th class="num">Items</th><th class="num">Value</th></tr></thead>
-          <tbody>
-            <tr v-for="b in report.byLabel" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
-          </tbody>
-        </table>
+        <div v-if="report.byLabel.length" class="table-scroll" role="region" aria-label="By label" tabindex="0">
+          <table>
+            <thead><tr><th>Label</th><th class="num">Items</th><th class="num">Value</th></tr></thead>
+            <tbody>
+              <tr v-for="b in report.byLabel" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
+            </tbody>
+          </table>
+        </div>
         <p v-else class="muted">No items have a label.</p>
       </div>
     </div>
@@ -227,28 +233,30 @@ async function downloadCsv() {
     <!-- Full item list -->
     <div class="card">
       <h2>Items ({{ report.items.length }})</h2>
-      <table class="items">
-        <thead><tr>
-          <th>Item</th><th>Location</th><th>Serial</th><th>Purchased</th>
-          <th class="num">Qty</th><th class="num">Unit</th><th class="num">Value</th><th>Insured</th><th>Warranty</th>
-        </tr></thead>
-        <tbody>
-          <tr v-for="it in report.items" :key="it.id">
-            <td>
-              <strong>{{ it.name }}</strong>
-              <RowReason :reason="it.reason" :row="it" />
-            </td>
-            <td>{{ it.location || '—' }}</td>
-            <td class="muted">{{ it.serialNumber || '—' }}</td>
-            <td>{{ shortDate(it.purchaseDate) }}</td>
-            <td class="num">{{ it.quantity }}</td>
-            <td class="num">{{ money(it.purchasePrice) }}</td>
-            <td class="num">{{ money(it.lineValue) }}</td>
-            <td>{{ it.insured ? '✓' : '—' }}</td>
-            <td><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
-          </tr>
-        </tbody>
-      </table>
+      <div class="table-scroll" role="region" aria-label="Items" tabindex="0">
+        <table class="items">
+          <thead><tr>
+            <th>Item</th><th>Location</th><th>Serial</th><th>Purchased</th>
+            <th class="num">Qty</th><th class="num">Unit</th><th class="num">Value</th><th>Insured</th><th>Warranty</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="it in report.items" :key="it.id">
+              <td>
+                <strong>{{ it.name }}</strong>
+                <RowReason :reason="it.reason" :row="it" />
+              </td>
+              <td>{{ it.location || '—' }}</td>
+              <td class="muted">{{ it.serialNumber || '—' }}</td>
+              <td>{{ shortDate(it.purchaseDate) }}</td>
+              <td class="num">{{ it.quantity }}</td>
+              <td class="num">{{ money(it.purchasePrice) }}</td>
+              <td class="num">{{ money(it.lineValue) }}</td>
+              <td>{{ it.insured ? '✓' : '—' }}</td>
+              <td><span>{{ severityLabel(it.warrantyStatus) }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <!-- Photo appendix -->
@@ -280,6 +288,7 @@ async function downloadCsv() {
 @media (max-width:640px){ .duo{ grid-template-columns:1fr; } }
 table { width:100%; border-collapse:collapse; font-size:0.9rem; }
 th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--border,#eee); }
+@media (max-width:640px){ .items td:first-child{ min-width:150px; } } /* the name stays readable; the table scrolls */
 .num { text-align:right; font-variant-numeric:tabular-nums; }
 .chip { display:inline-block; margin-right:6px; padding:2px 8px; border-radius:999px; background:var(--surface-2); font-size:0.8rem; }
 .chip.sev-expired { background: var(--danger); color: #fff; }

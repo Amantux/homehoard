@@ -11,6 +11,16 @@
 - If your install dates from an early version and other people could reach its
   sign-in page, check your API keys after the update.
 
+## 1.1.71
+
+**Fixed**
+
+- On a phone, pages no longer scroll sideways. This affected the item, location,
+  bin, report, maintenance and database pages. Tabs and wide tables now scroll
+  inside their own area, and long links wrap.
+- On a phone, the item edit form shows at most two fields on a line, so you can
+  read each one.
+
 ## 1.1.70
 
 **Changed**
