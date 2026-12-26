@@ -74,10 +74,11 @@ async function submit() {
 </script>
 
 <template>
-  <BaseModal width="420px" @close="emit('close')" v-slot="{ titleId }">
+  <BaseModal width="420px" :dirty="!!(current || phrase || repeat)" discard-title="Discard what you typed?"
+             @close="emit('close')" v-slot="{ titleId, close }">
     <div class="modal-head">
       <h2 :id="titleId">{{ title }}</h2>
-      <button type="button" aria-label="Close" class="ghost icon-btn" @click="emit('close')">✕</button>
+      <button type="button" aria-label="Close" class="ghost icon-btn" @click="close">✕</button>
     </div>
     <p v-if="unlocking" class="muted txt-sm intro">Hidden items show for 12 hours, or until you lock the vault.</p>
     <template v-else>
@@ -98,7 +99,7 @@ async function submit() {
       <label class="show"><input v-model="show" type="checkbox" /> Show {{ unlocking ? 'passphrase' : 'passphrases' }}</label>
       <p v-if="errors.form" class="field-error" role="alert">{{ errors.form }}</p>
       <div class="actions">
-        <button type="button" class="secondary" @click="emit('close')">Cancel</button>
+        <button type="button" class="secondary" @click="close">Cancel</button>
         <button type="submit" :disabled="busy">{{ action[busy ? 1 : 0] }}</button>
       </div>
     </form>

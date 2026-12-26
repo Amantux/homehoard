@@ -47,7 +47,8 @@ async function save() {
 </script>
 
 <template>
-  <BaseModal :title="`Mark “${job.name}” done`" width="420px" @close="emit('close')">
+  <BaseModal :title="`Mark “${job.name}” done`" width="420px" :dirty="day !== today"
+             @close="emit('close')" v-slot="{ close }">
     <form @submit.prevent="save">
       <p v-if="job.scheduledDate" class="muted">Scheduled for {{ shortDate(job.scheduledDate) }}.</p>
       <label class="field"><span>Completed on</span>
@@ -56,7 +57,7 @@ async function save() {
         This job repeats. HomeHoard schedules the next one {{ job.recurMonths }}
         {{ job.recurMonths === 1 ? 'month' : 'months' }} after this date.</p>
       <div class="row buttons">
-        <button type="button" class="secondary" @click="emit('close')">Cancel</button>
+        <button type="button" class="secondary" @click="close">Cancel</button>
         <button type="submit" autofocus :disabled="!day || day > today || busy">{{ busy ? 'Saving…' : 'Mark done' }}</button>
       </div>
     </form>
