@@ -164,10 +164,11 @@ const incompleteCount = computed(() =>
   allAttention.value.filter((r) => (r.reasons || []).includes('incomplete_key_facts')).length)
 function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
 const incompleteLink = computed(() => ({ path: '/reports/completeness', query: filters.value }))
-// The item list has no sub-location filter, so a filtered report links to the
+// The item list has no sub-location filter, so a report for a location links to the
 // filtered report about gaps instead.
 function gapLink(key) {
-  return filtered.value ? incompleteLink.value : { path: '/items', query: { missing: key } }
+  const { location, label } = filters.value
+  return location ? incompleteLink.value : { path: '/items', query: { missing: key, ...(label && { label }) } }
 }
 
 // One cell of a generic report table, as text.
@@ -253,7 +254,7 @@ async function downloadCsv() {
     <p v-if="report.summary.completeness?.value?.count" class="muted no-print">
       {{ report.summary.completeness.value.count === 1 ? '1 item has' : `${report.summary.completeness.value.count} items have` }} no value,
       so the total value is too low.
-      <router-link :to="{ path: '/items', query: { missing: 'value' } }">Add prices</router-link>
+      <router-link :to="gapLink('value')">Add prices</router-link>
     </p>
     <p v-if="!report.summary.insuredCount" class="muted no-print">
       No item is marked as insured. To mark items, select them in
