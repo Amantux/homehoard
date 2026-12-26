@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+
+- **Clearer text everywhere.** Screens, error messages, add-on options, MCP tool
+  descriptions and the guides now use short, direct sentences and one word for
+  each thing. No setting, tool or service changed its name.
+- Some labels are new. "API tokens" is now "API keys", "Migrate to PostgreSQL" is
+  now "Move to PostgreSQL", and "Hidden shown — lock" is now "Lock vault".
+
+**Fixed**
+
+- Text that was wrong. For example:
+  - The delete and remove dialogs now say what happens to photos, quantities and
+    the items that stay.
+  - The guide no longer says that an older version can start on a newer
+    database. It cannot: restore the backup from before the update.
+  - The upload size error no longer names an add-on option that does not exist.
+
 ## 1.1.69
 
 **New**
