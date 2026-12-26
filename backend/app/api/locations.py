@@ -7,7 +7,7 @@ from ..models import Bin, Location, Item, ItemHolding
 from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import clean_name, json_body, list_limit
-from ..schemas.serializers import item_summary, location_out, location_tree, num
+from ..schemas.serializers import location_out, location_tree, placed_item
 from ..services import trash, vault
 from .trash import trashed
 
@@ -175,11 +175,14 @@ def location_below(location_id):
         shown[lid] = by_location.get(lid, [])[:room]
         room -= len(shown[lid])
     wanted = [h for ids in shown.values() for h in ids]
-    # Everything item_summary touches, as in GET /items.
+    # Everything placed_item touches: as in GET /items, and the placement's own bin.
     item = selectinload(ItemHolding.item)
+    here = selectinload(ItemHolding.bin)
     holdings = {h.id: h for h in db.session.query(ItemHolding)
                 .filter(ItemHolding.id.in_(wanted))
-                .options(item.selectinload(Item.attachments),
+                .options(here.selectinload(Bin.location), here.selectinload(Bin.attachments),
+                         selectinload(ItemHolding.location),
+                         item.selectinload(Item.attachments),
                          item.selectinload(Item.holdings),
                          item.selectinload(Item.labels),
                          item.selectinload(Item.location),
@@ -187,8 +190,7 @@ def location_below(location_id):
                          item.selectinload(Item.bin).selectinload(Bin.attachments))}
     groups = [
         {"id": lid, "name": name, "path": path, "itemCount": len(by_location[lid]),
-         "items": [item_summary(holdings[h].item) | {"quantityHere": num(holdings[h].quantity)}
-                   for h in shown[lid]]}
+         "items": [placed_item(holdings[h]) for h in shown[lid]]}
         for lid, name, path in subs if by_location.get(lid)
     ]
     return jsonify({

@@ -590,7 +590,7 @@ def test_a_hidden_item_in_the_trash_is_absent_while_locked(app, api, vaulted):
         assert real.get_json() == none.get_json()
     assert api.post("/trash/empty")["willDelete"] == 1
     assert api.post("/trash/empty", confirm=True, willDelete=1)["deleted"] == 1
-    assert api.get("/vault/status")["hiddenCount"] == 0
+    assert api.get("/vault/status")["hiddenCount"] is None
 
     api.post("/vault/unlock", phrase=PHRASE)
     assert api.trash() == ["Zqxj Ring"], "a locked session emptied what it could not see"
@@ -602,15 +602,15 @@ def test_a_hidden_item_in_the_trash_is_absent_while_locked(app, api, vaulted):
 
 def test_a_vault_reset_empties_the_trash_of_hidden_items_only(app, api, vaulted):
     assert [f for f in _files(app) if "zqxj" in f]
-    assert api.post("/vault/reset")["willDestroy"] == 0, "the count told a locked owner of it"
-    assert api.post("/vault/reset", confirm=True, willDestroy=0)["destroyed"] == 0
+    assert api.post("/vault/reset")["willDestroy"] is None
+    assert api.post("/vault/reset", confirm=True, willDestroy=None)["destroyed"] is None
     assert [f for f in _files(app) if "zqxj" in f] == []
     with app.app_context():
         assert [e.name for e in db.session.query(TrashEntry)] == ["Lamp"]
 
 
 def test_no_copy_of_the_database_carries_a_trashed_hidden_item(app, api, vaulted, tmp_path, monkeypatch):
-    """There is no hidden item left to refuse the copy for, and refusing would say so."""
+    api.post("/vault/unlock", phrase=PHRASE)
     r = api.c.get(f"{H}/backup")
     assert r.status_code == 200
     zf = zipfile.ZipFile(io.BytesIO(r.get_data()))
@@ -655,7 +655,7 @@ def test_a_chat_about_a_hidden_item_stays_withheld_when_it_goes_to_the_trash(app
     api.delete(f"/items/{ring}")
     api.post("/vault/lock")
     assert "Zqxj" not in said()
-    api.post("/vault/reset", confirm=True, willDestroy=0)
+    api.post("/vault/reset", confirm=True, willDestroy=None)
     assert "Zqxj" not in said() and vault.SEALED in said()
 
 

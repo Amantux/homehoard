@@ -666,21 +666,27 @@ def _whole_database_denied():
     """For the routes that hand over the whole database: every household's rows are in
     it, so `owner_required` isn't enough, and so are hidden rows, and a locked vault
     returns nothing. Returns a 403 response tuple unless the caller is the instance
-    admin and, while their household has hidden items, this session is unlocked. Only
+    admin and this session is unlocked. A vault with a passphrase refuses while it is
+    locked with or without something in it, as the difference would tell. Only
     their own vault counts: if another household's could stop this, anyone could turn
     off the operator's backup by registering."""
     denied = _instance_admin_or_403()
     if denied:
         return denied
     group = current_group()
-    if vault.hidden_count(group.id) and not vault.is_unlocked(group):
-        how = ("Unlock the vault on the Items page, then try again. If you forgot the passphrase, "
-               "Items > Reset vault deletes the hidden items. A" if vault.configured(group)
-               else "Set a vault passphrase on the Items page, unlock the vault, then try again. A")
-        return jsonify({"error": f"This copy includes hidden items, so the vault must be unlocked. {how} Home "
-                                 "Assistant or scripts/backup.py backup still includes "
-                                 "everything."}), 403
-    return None
+    if vault.is_unlocked(group):
+        return None
+    if vault.configured(group):
+        why = ("The vault is locked, and this copy would include any hidden items. Unlock the vault "
+               "on the Items page, then try again. If you forgot the passphrase, Items > Reset vault "
+               "deletes every hidden item and the passphrase.")
+    elif vault.hidden_count(group.id):  # hidden before a passphrase was necessary
+        why = ("This copy includes hidden items, so the vault must be unlocked. Set a vault "
+               "passphrase on the Items page, unlock the vault, then try again.")
+    else:
+        return None
+    return jsonify({"error": f"{why} A Home Assistant or scripts/backup.py backup still includes "
+                             "everything."}), 403
 
 
 @bp.post("/migrate/postgres")

@@ -142,3 +142,38 @@ def test_places_with_only_hidden_items_answer_as_empty_ones(app, auth_client):
     assert auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"}).status_code == 200
     below = _below(auth_client, garage)
     assert below["itemCount"] == 2 and below["onDelete"]["items"] == 3
+
+
+def test_a_split_item_shows_the_placement_of_the_page(app, auth_client):
+    """It showed the bin of its largest placement on every page (#21)."""
+    attic = _post(auth_client, "locations", name="Attic")
+    loft = _post(auth_client, "locations", name="Attic loft", parentId=attic)
+    christmas = _post(auth_client, "bins", name="Christmas", locationId=attic)
+    camping = _post(auth_client, "bins", name="Camping gear", locationId=loft)
+    bag = _post(auth_client, "items", name="Sleeping bag", binId=christmas, quantity=3)
+    assert auth_client.post(f"/api/v1/items/{bag}/holdings",
+                            json={"binId": camping, "quantity": 1}).status_code == 201
+
+    def places(items):
+        return [(i["bin"]["name"], i["location"]["name"], i["quantityHere"]) for i in items]
+
+    def get(path):
+        return auth_client.get(f"/api/v1/{path}").get_json()["items"]
+    here, there = ("Christmas", "Attic", 3), ("Camping gear", "Attic loft", 1)
+    assert places(get(f"locations/{attic}")) == [here]
+    assert places(get(f"locations/{loft}")) == [there]
+    assert places(_below(auth_client, attic)["groups"][0]["items"]) == [there]
+    assert places(get(f"bins/{camping}")) == [there]
+
+
+def test_below_costs_the_same_with_more_bins(app, auth_client):
+    def count(n):
+        top = _post(auth_client, "locations", name="Top")
+        for i in range(n):
+            sub = _post(auth_client, "locations", name=f"Sub {i}", parentId=top)
+            crate = _post(auth_client, "bins", name=f"Crate {i}", locationId=sub)
+            _post(auth_client, "items", name=f"Item {i}", binId=crate)
+        with _count_queries(app) as queries:
+            _below(auth_client, top)
+        return queries["n"]
+    assert count(2) == count(8)

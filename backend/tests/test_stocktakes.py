@@ -699,3 +699,14 @@ def test_the_list_costs_the_same_queries_however_many_counts(app, api):
         return _queries(app, lambda: api.get("/stocktakes"))
 
     assert queries(1) == queries(6)
+
+
+def test_a_location_count_names_the_sub_locations_it_leaves_out(api):
+    garage = api.place()
+    bench = api.place(name="workbench", parentId=garage)
+    api.place(name="Shelf", parentId=garage)
+    crate = api.place("bins", name="Crate", locationId=garage)
+    subs = api.start(locationId=garage).view()["place"]["subLocations"]
+    assert [s["name"] for s in subs] == ["Shelf", "workbench"] and subs[1]["id"] == bench
+    assert api.start(locationId=bench).view()["place"]["subLocations"] == []
+    assert api.start(binId=crate).view()["place"]["subLocations"] == []

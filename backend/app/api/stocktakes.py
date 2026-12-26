@@ -30,7 +30,11 @@ def _summary(s) -> dict:
 
 
 def _out(s) -> dict:
-    return _summary(s) | stocktakes.progress(s)
+    out = _summary(s) | stocktakes.progress(s)
+    # A location's count covers its bins, not its sub-locations: the page names them.
+    subs = sorted(s.location.children, key=lambda c: c.name.lower()) if s.location else []
+    out["place"]["subLocations"] = [{"id": c.id, "name": c.name} for c in subs]
+    return out
 
 
 @bp.get("/stocktakes")

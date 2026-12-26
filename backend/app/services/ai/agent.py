@@ -305,7 +305,7 @@ def execute_tool(gid: str, name: str, args: dict):
     if name == "lock_items":
         from .. import vault
         vault.lock(vault.group_for(gid))
-        return {"locked": True, "hiddenCount": vault.hidden_count(gid)}
+        return {"locked": True}  # no count: the vault is locked now
 
     if name == "list_hidden":
         from .. import vault

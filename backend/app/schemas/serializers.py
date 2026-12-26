@@ -1,11 +1,11 @@
 """Serialization helpers producing homebox-compatible camelCase JSON."""
 import json
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 from ..services.videos import embed_url, video_mime
 from ..services import money
 from ..services import vault
-from ..timeutil import iso_utc
+from ..timeutil import iso_utc, to_local, utcnow
 
 
 def iso(dt):
@@ -150,8 +150,7 @@ def location_out(loc, with_items=True, counts=None):
     data["itemCount"] = len(holdings)
     data["childCount"] = len(loc.children)
     if with_items:
-        data["items"] = [item_summary(h.item) | {"quantityHere": num(h.quantity)}
-                         for h in holdings]
+        data["items"] = [placed_item(h) for h in holdings]
         data["totalPrice"] = money.out(money.total(
             (h.item.purchase_price, h.quantity) for h in holdings))
     return data
@@ -230,6 +229,19 @@ def maintenance_out(m):
     }
 
 
+def checkout_flags(due, today=None):
+    """`overdue` and `dueSoon`, by the household-local calendar date: the rule of the alert
+    digest and the HA summary (report_dates.is_past_due). Due today is due soon, not
+    overdue, and an overdue checkout is never also due soon."""
+    from ..services.alerts import CHECKOUT_DUE_SOON_DAYS  # local: alerts loads the models
+    from ..services.report_dates import is_past_due
+    today = today or to_local(utcnow()).date()
+    overdue = is_past_due(due, today)
+    return {"overdue": overdue,
+            "dueSoon": bool(due and not overdue
+                            and today <= due.date() <= today + timedelta(days=CHECKOUT_DUE_SOON_DAYS))}
+
+
 def checkout_out(e):
     return {
         "id": e.id,
@@ -252,6 +264,8 @@ def item_summary(i):
         "placementCount": len(i.holdings),
         "insured": i.insured,
         "archived": i.archived,
+        # Only a session with the vault open ever gets a row where this is true.
+        "hidden": bool(i.hidden),
         "assetId": _fmt_asset(i.asset_id),
         "purchasePrice": money.out(i.purchase_price),
         "imageId": primary.document_id if primary else None,
@@ -266,6 +280,16 @@ def item_summary(i):
         "expiresOn": iso(i.expires_on),
         "createdAt": iso(i.created_at),
         "updatedAt": iso(i.updated_at),
+    }
+
+
+def placed_item(h):
+    """The item of a placement, as a row on the page of that place: the bin, location and
+    quantity of this placement, not those of the item's largest one."""
+    return item_summary(h.item) | {
+        "quantityHere": num(h.quantity),
+        "bin": bin_summary(h.bin) if h.bin else None,
+        "location": location_summary(h.location) if h.location else None,
     }
 
 
@@ -292,6 +316,7 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
+            **checkout_flags(i.checkout_due),
             # The calendar day each of the item's snoozes ends (null = not
             # snoozed): snoozedUntil is the low-stock one, checkoutSnoozedUntil
             # the checkout one. The snooze endpoints answer with the item, so a
@@ -360,8 +385,7 @@ def bin_out(b):
     holdings = vault.readable_holdings(
         sorted((h for h in b.holdings if h.item),
                key=lambda h: (h.item.name or "").lower()))
-    data["items"] = [item_summary(h.item) | {"quantityHere": num(h.quantity)}
-                     for h in holdings]
+    data["items"] = [placed_item(h) for h in holdings]
     data["itemCount"] = len(holdings)
     data["totalPrice"] = money.out(money.total(
         (h.item.purchase_price, h.quantity) for h in holdings))
