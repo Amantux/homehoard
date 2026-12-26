@@ -189,14 +189,17 @@ _FILLER = (r"(?:(?:where|what|who)['’]?s|where|what|which|who|how|many|much|is
            r"do|does|did|can(?=\s+(?:i|we|you)\b)|could|i|we|you|my|our|the|a|an|any|some|there|"
            r"find|show|tell|me|please|put|got|keep|kept|store|stored|borrowed|in)")
 _LEADING = re.compile(rf"^(?:{_FILLER}\s+)+", re.IGNORECASE)
-_TRAILING = re.compile(r"(?:\s+(?:please|now|left|kept|stored|do|did|i|we|you|have|got|put|keep|is|are))+$",
-                       re.IGNORECASE)
+_TRAILING = frozenset("please now left kept stored do did i we you have got put keep is are".split())
 
 
 def without_question(query: str) -> str:
     """The thing a question is about, or the query itself if it is not a question."""
     text = " ".join((query or "").split()).strip("?!.,;: ")
-    return _TRAILING.sub("", _LEADING.sub("", text)) or query
+    words = _LEADING.sub("", text).split(" ")
+    # A loop, not a pattern: "(\\s+word)+$" takes quadratic time on "now now now ... x".
+    while len(words) > 1 and words[-1].lower() in _TRAILING:
+        words.pop()
+    return " ".join(words) or query
 
 
 def candidate_out(row, matched_on, score=None) -> dict:
