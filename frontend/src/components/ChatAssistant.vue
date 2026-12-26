@@ -1,5 +1,6 @@
 <script setup>
-// Ambient inventory assistant — a floating button on every page, matching the
+// Ambient inventory assistant — a floating button on every page (on a phone, a button
+// in the top bar of App.vue, which calls toggle), matching the
 // Edibl / myMeal chat experience. Reuses HomeHoard's /chat backend (streaming
 // optional) and shows suggestion chips + a proactive setup state.
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
@@ -59,11 +60,13 @@ const suggestions = [
   'Show my labels',
 ]
 
+let opener = null // gets the focus back
 function toggle() {
+  if (!open.value) opener = document.activeElement
   open.value = !open.value
   if (open.value) { loadStatus(); scrollDown() }
 }
-// Focus the input on open; on close, hand focus back to the FAB, but only if it
+// Focus the input on open; on close, hand focus back to the button that opened it, but only if it
 // was inside the panel (a page-level Esc must not yank focus off a form).
 // Pre-flush watch: the panel is still in the DOM when this runs on close.
 watch(open, async (isOpen) => {
@@ -72,9 +75,10 @@ watch(open, async (isOpen) => {
     const el = inputEl.value && !inputEl.value.disabled ? inputEl.value : panel.value
     el?.focus()
   } else if (panel.value?.contains(document.activeElement)) {
-    fab.value?.focus()
+    (opener?.isConnected && opener !== document.body ? opener : fab.value)?.focus()
   }
 })
+defineExpose({ toggle })
 function reset() { msgs.value = []; sessionId.value = null }
 
 async function scrollDown() {
@@ -357,8 +361,12 @@ async function send(text) {
 
 /* On phones the panel docks as a full-height sheet, over the button that closes it. */
 .phone-close { display: none; }
-@media (max-width: 560px) {
+@media (max-width: 720px) {
+  .fab { display: none; }
   .phone-close { display: inline-flex; }
+  .panel { bottom: calc(24px + env(safe-area-inset-bottom)); max-height: calc(100dvh - 100px); }
+}
+@media (max-width: 560px) {
   .panel {
     right: 0; left: 0; bottom: 0; top: 0;
     width: 100%; max-width: none; height: 100%; max-height: none;

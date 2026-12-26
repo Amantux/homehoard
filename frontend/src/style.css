@@ -112,8 +112,8 @@ h3 { font-size: 0.95rem; font-weight: 600; margin: 0; }
   color: var(--muted); pointer-events: none;
 }
 .topbar .grow { flex: 1; }
-/* The floating chat button (56px + 24px inset) sits over the bottom-right
-   corner, so the page keeps enough room below its last row to scroll clear. */
+/* The floating chat button (56px + 24px inset, not on a phone) sits over the
+   bottom-right corner, so the page keeps enough room below its last row to scroll clear. */
 .content { padding: 26px 28px calc(104px + env(safe-area-inset-bottom)); max-width: 1240px; width: 100%; }
 .page-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
 .page-head .grow { flex: 1; }
@@ -316,7 +316,9 @@ th { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-
 tbody tr { transition: background 0.1s; }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr.clickable { cursor: pointer; }
-tbody tr.clickable:hover td { background: var(--accent-soft); }
+/* On the row, not its cells: on a phone a row is a card, with room between the cells.
+   Only with a pointer that hovers: after a tap the colour would stay. */
+@media (hover: hover) { tbody tr.clickable:hover { background: var(--accent-soft); } }
 
 /* ---------- Tabs ---------- */
 /* The bar scrolls on a phone. The line is a shadow, not a border, because a
@@ -391,6 +393,8 @@ body:has(.modal-backdrop) .toast-wrap { bottom: calc(22px + env(safe-area-inset-
 .toast > span { flex: 1; }
 .toast .toast-close { width: 22px; height: 22px; padding: 0; font-size: 0.8rem; margin: -2px -6px 0 0; }
 .toast.error { border-left-color: var(--danger); }
+/* No chat button in the corner of a phone. */
+@media (max-width: 720px) { .toast-wrap { bottom: calc(22px + env(safe-area-inset-bottom)); } }
 .toast.success { border-left-color: var(--success); }
 @keyframes slidein { from { transform: translateX(30px); opacity: 0; } }
 
@@ -428,7 +432,7 @@ tbody tr.row-selected td { background: var(--accent-soft); }
 
 /* Mobile-only chrome (hamburger, drawer scrim): hidden on desktop where the
    sidebar is always visible. */
-.only-mobile, .only-narrow { display: none; }
+.only-mobile, .only-narrow, .only-narrowest { display: none; }
 
 @media (max-width: 720px) {
   /* The sidebar becomes an off-canvas drawer instead of vanishing — it used to
@@ -489,11 +493,13 @@ tbody tr.row-selected td { background: var(--accent-soft); }
   .topbar .create-btn { width: 44px; height: 44px; padding: 0; justify-content: center; font-size: 1.1rem; }
   .topbar .create-label { display: none; }
   .topbar button.icon-btn { width: 44px; height: 44px; }
+  .topbar-bug { display: none; }
+  .only-narrow { display: flex; }
 }
 @media (max-width: 374px) {
   .topbar { gap: 4px; }
-  .topbar-bug { display: none; }
-  .only-narrow { display: flex; }
+  .topbar-theme { display: none; }
+  .only-narrowest { display: flex; }
 }
 
 /* Print: strip the app chrome so a report prints clean (used by /report). */

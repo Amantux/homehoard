@@ -212,3 +212,19 @@ describe('ChatAssistant', () => {
     w.unmount()
   })
 })
+
+it('opens from the button in the top bar of a phone, and gives the focus back to it', async () => {
+  setActivePinia(createPinia())
+  document.body.innerHTML = '<button id="top">chat</button>'
+  const w = mount(ChatAssistant, { global: { stubs: { 'router-link': true, transition: false } }, attachTo: document.body })
+  await flushPromises()
+  const top = document.getElementById('top')
+  top.focus()
+  w.vm.toggle()
+  await flushPromises()
+  expect(w.find('.panel').exists()).toBe(true)
+  await w.find('.phone-close').trigger('click')
+  await flushPromises()
+  expect(document.activeElement).toBe(top)
+  w.unmount()
+})
