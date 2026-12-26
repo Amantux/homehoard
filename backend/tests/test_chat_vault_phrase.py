@@ -133,7 +133,7 @@ def test_wrong_phrase_stays_locked_and_clears_flag(auth_client, app, monkeypatch
                          json={"message": "not the phrase", "sessionId": sid})
 
     assert r.status_code == 200
-    assert "isn't right" in r.get_json()["reply"]
+    assert "is not correct" in r.get_json()["reply"]
     assert auth_client.get("/api/v1/vault/status").get_json()["locked"] is True
     with app.app_context():
         # Cleared: a retry goes back through the tool ask, never straight to the LLM.
@@ -308,7 +308,7 @@ def test_chat_phrase_guesses_are_capped_without_calling_unlock(limited, monkeypa
                         lambda *a, **k: calls.append(1) or real(*a, **k))
 
     replies = [_chat_guess(c, app, gid).get_json()["reply"] for _ in range(10)]
-    assert all("isn't right" in r for r in replies)
+    assert all("is not correct" in r for r in replies)
     assert len(calls) == 10
 
     r = _chat_guess(c, app, gid, phrase=PHRASE)  # even the RIGHT phrase is refused
@@ -324,7 +324,7 @@ def test_endpoint_and_chat_attempts_share_one_counter(limited):
     for _ in range(5):
         assert c.post("/api/v1/vault/unlock", json={"phrase": "nope"}).status_code == 403
     for _ in range(5):
-        assert "isn't right" in _chat_guess(c, app, gid).get_json()["reply"]
+        assert "is not correct" in _chat_guess(c, app, gid).get_json()["reply"]
     # 10 attempts used across both doors: both are now closed.
     assert c.post("/api/v1/vault/unlock", json={"phrase": PHRASE}).status_code == 429
     assert "Too many" in _chat_guess(c, app, gid, phrase=PHRASE).get_json()["reply"]
@@ -432,6 +432,6 @@ def test_chat_and_endpoint_share_the_user_bucket_across_logins(limited):
     for _ in range(5):
         assert c.post("/api/v1/vault/unlock", json={"phrase": "nope"}).status_code == 403
     for _ in range(5):
-        assert "isn't right" in _chat_guess(b, app, gid).get_json()["reply"]
+        assert "is not correct" in _chat_guess(b, app, gid).get_json()["reply"]
     assert "Too many" in _chat_guess(b, app, gid, phrase=PHRASE).get_json()["reply"]
     assert c.post("/api/v1/vault/unlock", json={"phrase": PHRASE}).status_code == 429

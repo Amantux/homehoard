@@ -57,8 +57,8 @@ def start_stocktake():
     data = json_body()
     location_id, bin_id = data.get("locationId"), data.get("binId")
     if bool(location_id) == bool(bin_id):
-        abort_fields({"locationId": "Pick one location or one bin."},
-                     "Pick one location or one bin to count")
+        abort_fields({"locationId": "Select one location or one bin."},
+                     "Select one location or one bin to count")
     model, place_id = (Bin, bin_id) if bin_id else (Location, location_id)
     if not _is_id(place_id):
         abort(404)
@@ -128,7 +128,7 @@ def apply_stocktake(stocktake_id):
     revision = json_body().get("revision")
     if not isinstance(revision, str):
         abort_fields({"revision": "Review the changes first."},
-                     "Send the revision of the review being applied")
+                     "Send the revision from the review that you are applying")
     conflicts = stocktakes.apply(s, revision)
     if conflicts:
         return jsonify({"error": "Stock changed since you counted. Nothing was applied. "

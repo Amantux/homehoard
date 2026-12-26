@@ -12,7 +12,7 @@ import { ref, onBeforeUnmount } from 'vue'
 import { prefetchZxing, resetZxing } from '../components/zxingPrefetch'
 
 const ZXING_TIMEOUT_MS = 15000
-export const LOAD_ERROR = "Couldn't load the scanner. Check your connection and retry."
+export const LOAD_ERROR = 'Cannot load the scanner. Check your connection, then try again.'
 class ScannerLoadError extends Error {}
 
 function loadZxing() {
@@ -142,9 +142,9 @@ export function useCameraScanner({ video, handle, onError }) {
       if (disposed) return
       status.value = 'error'
       if (e instanceof ScannerLoadError) error.value = LOAD_ERROR
-      else if (e.name === 'NotAllowedError') error.value = 'Camera permission was denied.'
-      else if (!window.isSecureContext) error.value = 'Camera needs HTTPS. Use manual entry below, or open HomeHoard over HTTPS / Home Assistant.'
-      else error.value = 'Could not start the camera: ' + (e.message || e.name)
+      else if (e.name === 'NotAllowedError') error.value = 'The browser blocked the camera. Allow the camera for this page, then try again.'
+      else if (!window.isSecureContext) error.value = 'The camera needs HTTPS. Open HomeHoard over HTTPS, or enter the code below.'
+      else error.value = 'Cannot start the camera: ' + (e.message || e.name)
     }
   }
 

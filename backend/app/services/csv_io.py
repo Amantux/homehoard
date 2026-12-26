@@ -197,7 +197,7 @@ class CsvImportError(ValueError):
 
 def import_items(group_id, text: str) -> int:
     if "\x00" in text:
-        raise CsvImportError("file is not valid CSV text (contains NUL bytes)")
+        raise CsvImportError("The file is not valid CSV text. It contains NUL bytes.")
     # Detect delimiter (homebox historically used tab, newer uses comma).
     sample = text.split("\n", 1)[0]
     delimiter = "\t" if sample.count("\t") > sample.count(",") else ","
@@ -208,10 +208,10 @@ def import_items(group_id, text: str) -> int:
     try:
         for raw_row in reader:
             if len(rows) >= MAX_IMPORT_ROWS:
-                raise CsvImportError(f"too many rows (max {MAX_IMPORT_ROWS})")
+                raise CsvImportError(f"The file has too many rows. The maximum is {MAX_IMPORT_ROWS}.")
             rows.append(raw_row)
     except csv.Error as exc:  # csv's own messages carry no file content
-        raise CsvImportError(f"malformed CSV: {exc}") from exc
+        raise CsvImportError(f"The file is not valid CSV: {exc}") from exc
 
     # The same rules the API applies, checked before anything is written so a file
     # that breaks one imports nothing.
@@ -226,7 +226,7 @@ def import_items(group_id, text: str) -> int:
         if _bool(row.get("HB.hidden")) and not (group and vault.configured(group)):
             raise CsvImportError(
                 f"row {n}: HB.hidden is set, but this household has no vault passphrase. "
-                "Set one on the Items page first, or remove the column.")
+                "Set one on the Items page, or remove the column from the file.")
 
     loc_cache, label_cache = {}, {}
     count = 0

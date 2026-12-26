@@ -113,9 +113,9 @@ def create_app(config_object=Config):
     app.config["SECRET_KEY"] = secret
     if generated:
         _LOGGER.warning(
-            "No HBOX_SECRET_KEY was supplied; generated one and persisted it to "
-            "%s so sessions and API tokens survive restarts. Back this file up "
-            "with your data.", os.path.join(app.config["DATA_DIR"], ".secret_key"))
+            "HBOX_SECRET_KEY is not set, so HomeHoard made a key and saved it in "
+            "%s. Users stay signed in after a restart. Back up this file with "
+            "your data.", os.path.join(app.config["DATA_DIR"], ".secret_key"))
 
     # Fail closed: never sign real tokens with a shipped default or a weak
     # (too-short) secret when authentication is enabled.
@@ -123,15 +123,15 @@ def create_app(config_object=Config):
         secret = app.config["SECRET_KEY"] or ""
         if secret in app.config["KNOWN_DEFAULT_SECRETS"] or len(secret) < 32:
             raise RuntimeError(
-                "HBOX_SECRET_KEY is unset, a known default, or shorter than 32 "
-                "characters. Set a strong random secret before enabling "
-                "authentication (e.g. `openssl rand -base64 48`)."
+                "HBOX_SECRET_KEY is not set, is a known default, or has fewer than 32 "
+                "characters. Before you turn on authentication, set a strong random "
+                "secret (e.g. `openssl rand -base64 48`)."
             )
     if app.config["DISABLE_AUTH"]:
         _LOGGER.warning(
-            "HBOX_DISABLE_AUTH is on: every request runs as the default user "
-            "with NO authentication. Only expose this behind Home Assistant "
-            "ingress or a trusted authenticating proxy."
+            "HBOX_DISABLE_AUTH is on: a request without its own identity acts as "
+            "the default user, with NO authentication. Use this only behind Home "
+            "Assistant ingress or a trusted proxy that authenticates users."
         )
 
     # Trust N reverse proxies so rate limiting keys on the real client IP.
@@ -271,8 +271,8 @@ def _register_browser_origin_guards(app):
             return None
         if (request.headers.get("Origin") or "") in cors_origins:
             return None
-        return jsonify({"error": "cross-site requests can't change anything here: "
-                                 "open HomeHoard itself and try again",
+        return jsonify({"error": "Another website cannot change data in HomeHoard. "
+                                 "Open HomeHoard and try again.",
                         "requestId": request_id_var.get()}), 403
 
     @app.before_request
@@ -285,9 +285,9 @@ def _register_browser_origin_guards(app):
             return None
         _LOGGER.warning("open mode: refused a request for unknown host %s",
                         scrub(request.host or ""))
-        return jsonify({"error": "HomeHoard doesn't recognise the address this request "
-                                 "was sent to. Set public_url (HBOX_PUBLIC_URL) to the "
-                                 "address you open it at, or enable authentication.",
+        return jsonify({"error": "HomeHoard does not know the address of this request. "
+                                 "Set public_url (HBOX_PUBLIC_URL) to the address where "
+                                 "you open HomeHoard, or turn on authentication.",
                         "requestId": request_id_var.get()}), 421
 
 
@@ -363,10 +363,10 @@ def _warn_stranded_sqlite(app, db_filename):
     if not os.path.exists(src_file):
         return
     _LOGGER.warning(
-        "A Postgres database is configured but migrate_from_sqlite is off, and a "
-        "local %s still holds data. The app is serving Postgres, which may be "
-        "empty — your SQLite data is intact but not shown. To copy it over, enable "
-        "migrate_from_sqlite and restart once.", src_file)
+        "HomeHoard uses a Postgres database, but migrate_from_sqlite is off and a "
+        "local %s still exists. If Postgres is empty, HomeHoard shows no items. "
+        "Your SQLite data is intact. To copy it to an empty Postgres database, "
+        "turn on migrate_from_sqlite and restart once.", src_file)
 
 
 def _maybe_boot_migrate(app):
@@ -402,8 +402,8 @@ def _maybe_boot_migrate(app):
         # boot loudly; the SQLite source is intact — fix the target (or unset
         # HBOX_MIGRATE_FROM_SQLITE / revert HBOX_DATABASE_URL) and restart.
         raise RuntimeError(
-            "migrate_from_sqlite failed and the target isn't populated; refusing to "
-            f"start on an empty database (your SQLite data is intact): {exc}"
+            "migrate_from_sqlite failed, so HomeHoard did not start. Your SQLite "
+            f"data is intact. Cause: {exc}"
         ) from exc
 
 
@@ -441,8 +441,8 @@ def _run_migrations(app):
     if legacy or current not in (None, head):
         db_path = db.engine.url.database
         if db.engine.url.get_backend_name() != "sqlite":
-            _LOGGER.info("pending migrations on postgres: back up with pg_dump "
-                         "before upgrading — no automatic snapshot is taken")
+            _LOGGER.info("pending migrations on postgres: HomeHoard makes no "
+                         "automatic copy. Before you upgrade, back up with pg_dump")
         elif db_path and db_path != ":memory:":
             snapshot_sqlite(db_path, app.config["DATA_DIR"], current or "pre-alembic")
     if legacy:
@@ -617,14 +617,14 @@ def _register_errors(app):
         # number is a dead end, and video hits this far more often than photos.
         limit = app.config.get("MAX_UPLOAD_MB", 50)
         return jsonify({
-            "error": f"that file is larger than the {limit} MB upload limit. "
-                     "Link to the video instead, or raise max_upload_mb in the "
-                     "add-on configuration."
+            "error": f"This file is larger than the {limit} MB upload limit. "
+                     "Use a smaller file, or add a link to a video instead. To "
+                     "change the limit outside the add-on, set HBOX_MAX_UPLOAD_MB."
         }), 413
 
     @app.errorhandler(429)
     def rate_limited(e):
-        return jsonify({"error": "too many requests, slow down"}), 429
+        return jsonify({"error": "Too many requests. Try again later."}), 429
 
     @app.errorhandler(Exception)
     def unhandled(e):
@@ -660,7 +660,7 @@ def _register_errors(app):
         rid = request_id_var.get()
         _LOGGER.exception("unhandled error [%s] %s %s", rid,
                           scrub(request.method), scrub(request.path))
-        return jsonify({"error": "internal server error", "requestId": rid}), 500
+        return jsonify({"error": "Internal server error. Details are in the HomeHoard log.", "requestId": rid}), 500
 
 
 # --- SPA serving ---------------------------------------------------------

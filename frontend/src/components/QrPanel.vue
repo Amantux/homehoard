@@ -58,7 +58,7 @@ async function addGenerated() {
     ui.toast('QR code added')
     await load()
   } catch (e) {
-    ui.error(e.message || 'Could not add that QR code.')
+    ui.error(e.message || 'Cannot add the QR code.')
   } finally {
     generating.value = false
   }
@@ -74,27 +74,27 @@ async function addOwn() {
     })
     ownCode.value = ''
     description.value = ''
-    ui.toast('Your code was linked')
+    ui.toast('Code linked')
     await load()
   } catch (e) {
     // The value is kept so a rejected code can be corrected, not retyped.
     ui.error(e.message.includes('already')
-      ? 'That code is already assigned to something else.'
-      : (e.message || 'Could not link that code.'))
+      ? 'That code is already in use.'
+      : (e.message || 'Cannot link the code.'))
   } finally {
     linking.value = false
   }
 }
 
 async function remove(t) {
-  if (!(await confirm({ title: `Remove the code “${t.code}”?`, body: 'Scanning it will no longer open this page.', confirmLabel: 'Remove code', danger: true }))) return
+  if (!(await confirm({ title: `Remove the code “${t.code}”?`, body: 'A scan of this code will no longer open this page.', confirmLabel: 'Remove code', danger: true }))) return
   await api.del('/qr-tags/' + t.id)
   await load()
 }
 function copyLink(t) { navigator.clipboard?.writeText(t.scanUrl); ui.toast('Link copied') }
 function printTag(t) {
   const w = window.open('', '_blank')
-  if (!w) { ui.error('Allow pop-ups for this page to print the tag.'); return }
+  if (!w) { ui.error('The browser blocked the print window. Allow pop-ups for this page, then try again.'); return }
   w.document.write(buildPrintHtml({
     title: `QR ${t.token}`, imgSrc: images.value[t.id],
     heading: t.description || props.kind, caption: t.code || t.token,
@@ -111,7 +111,7 @@ onMounted(load)
       <router-link to="/labels/print" style="margin-left:auto"><button class="ghost sm" title="Print a sheet of QR labels">🖨️ Print sheet…</button></router-link>
     </div>
     <p class="muted" style="font-size:0.85rem;margin-top:0">
-      Print a HomeHoard QR code, or link your <strong>own</strong> QR labels and product barcodes to this {{ kind }}.
+      Print a HomeHoard QR code, or link your <strong>own</strong> QR codes and barcodes to this {{ kind }}.
     </p>
 
     <div v-if="loading" class="skeleton" style="height:120px"></div>
@@ -129,7 +129,7 @@ onMounted(load)
         </div>
         <div style="font-weight:600;margin-top:8px;font-size:0.88rem">{{ t.description || (t.source === 'external' ? t.codeFormat : '—') }}</div>
         <div class="muted" style="font-size:0.7rem;margin-bottom:8px">
-          <span class="badge">{{ t.source === 'external' ? 'your code' : 'homehoard QR' }}</span>
+          <span class="badge">{{ t.source === 'external' ? 'your code' : 'HomeHoard QR' }}</span>
         </div>
         <div class="row" style="gap:5px;justify-content:center">
           <button aria-label="Copy link" v-if="t.source === 'generated'" class="ghost sm" title="Copy link" @click="copyLink(t)">🔗</button>
@@ -138,7 +138,7 @@ onMounted(load)
         </div>
       </div>
     </div>
-    <p v-else class="muted" style="font-size:0.85rem">No codes linked yet.</p>
+    <p v-else class="muted" style="font-size:0.85rem">No codes yet.</p>
 
     <div class="divider"></div>
 
@@ -148,7 +148,7 @@ onMounted(load)
     <div class="stack">
       <div class="row wrap" style="gap:10px">
         <label class="field" style="flex:2;min-width:180px">
-          <span>Scan or type your code</span>
+          <span>Scan or enter your code</span>
           <input ref="codeField" v-model="ownCode" inputmode="text" autocomplete="off"
                  @keyup.enter="addOwn" />
         </label>
@@ -168,8 +168,8 @@ onMounted(load)
         </button>
       </div>
       <p class="muted" style="font-size:0.8rem;margin:0">
-        Tip: use the <strong>📷 Scan</strong> button in the top bar to capture a code with your
-        camera — unknown codes can be assigned to any item, bin, or location on the spot.
+        To scan with your camera, use the <strong>📷</strong> button in the top bar. If the code is new,
+        you can then link it to an item, bin or location.
       </p>
     </div>
 
@@ -177,11 +177,11 @@ onMounted(load)
 
     <!-- Generating is the deliberate path: disclose, then add. -->
     <button v-if="!showGenerate" class="secondary sm" @click="showGenerate = true">
-      Or generate a HomeHoard QR code…
+      Create a HomeHoard QR code…
     </button>
     <div v-else class="row wrap" style="gap:10px">
       <label class="field" style="flex:1;min-width:160px">
-        <span>Label (optional, e.g. lid, side)</span>
+        <span>Description (optional, e.g. lid)</span>
         <input v-model="description" @keyup.enter="addGenerated" />
       </label>
       <button :disabled="generating" @click="addGenerated">

@@ -2595,7 +2595,7 @@ def test_a_refused_passphrase_turn_does_not_confirm_a_guess_either(auth_client, 
 
     lines = auth_client.get(f"/api/v1/chat/sessions/{sid}").get_json()["messages"]
     assert lines[2]["content"] == "[vault passphrase]"
-    assert "isn't right" in lines[3]["content"]
+    assert "is not correct" in lines[3]["content"]
 
 
 def test_reset_knows_a_lookup_by_its_id_after_the_item_is_renamed(auth_client, app, gid):
@@ -3000,7 +3000,7 @@ def test_a_code_this_session_can_see_is_still_taken(auth_client, app):
         for r in (_link(auth_client, mine, code),
                   auth_client.post("/api/v1/bins", json={"name": "Crate", "code": code})):
             assert r.status_code == 409, r.get_data(as_text=True)
-            assert r.get_json() == {"error": "that code is already assigned"}
+            assert r.get_json() == {"error": "This code is already in use."}
 
     refused("TAG-0001")
     refused(generated["token"])

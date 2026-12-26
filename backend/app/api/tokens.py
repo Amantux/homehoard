@@ -95,7 +95,7 @@ def create_token_endpoint():
     # or expiring one would just replace itself.
     parent = _acting_key()
     if parent is not None and (parent.scope or "full") not in ("full", scope):
-        return jsonify({"error": "an API key can't make one that reaches further than it does"}), 403
+        return jsonify({"error": "An API key cannot create a key with a wider scope than its own."}), 403
     if scope == "debug":
         # owner_required only proves ownership of the caller's OWN group, and a
         # debug key reads the whole INSTANCE's logs — every household's request

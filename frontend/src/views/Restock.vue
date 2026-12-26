@@ -119,16 +119,16 @@ async function markBought(r) {
     rows.value = rows.value.map((x) => (x.id === r.id ? res : x))
     // Buying the suggestion clears an item, so this means the number on the button
     // had gone out of date: someone used some since the list loaded.
-    const stillLow = res.isLow ? ', still at or below its restock level' : ''
-    ui.toast(`Bought ${res.bought} — “${res.name}” now has ${res.onHand} on hand${stillLow}`)
+    const stillLow = res.isLow ? ', which is still at or below its minimum' : ''
+    ui.toast(`Added ${res.bought}. You now have ${res.onHand} of “${res.name}”${stillLow}`)
   } catch (e) {
     if (e.status === 409) {
       multiPlaced.value[r.id] = true
-      ui.toast(`“${r.name}” is kept in more than one place. Edit its placements to say where the new stock went.`, 'info')
+      ui.toast(`“${r.name}” is in more than one place. Edit its placements to record where you put the new stock.`, 'info')
       await nextTick()
       document.getElementById(`placements-${r.id}`)?.focus() // the button it replaced had focus
     } else {
-      ui.error(e.status === 404 ? `“${r.name}” is no longer available.` : e.message || `Could not record that for “${r.name}”.`)
+      ui.error(e.status === 404 ? `“${r.name}” is no longer available.` : e.message || `Cannot record the purchase of “${r.name}”.`)
       refresh() // a 404 or 422 means this row is out of date
     }
   } finally {
@@ -151,9 +151,9 @@ async function undoBought(r) {
     writesDone++
     if (after.quantity === res.previousOnHand) {
       rows.value = rows.value.map((x) => (x.id === r.id ? { ...before, onHand: res.previousOnHand } : x))
-      ui.toast(`Undone — “${res.name}” is back to ${res.previousOnHand}`)
+      ui.toast(`Purchase undone. You have ${res.previousOnHand} of “${res.name}”`)
     } else {
-      ui.error(`Couldn’t undo — “${res.name}” changed since then (now ${after.quantity}). Adjust it on its item page.`)
+      ui.error(`Cannot undo: the quantity of “${res.name}” changed after that (now ${after.quantity}). Change it on the item page.`)
     }
     delete bought.value[r.id]
   } catch (e) {
@@ -161,9 +161,9 @@ async function undoBought(r) {
     // stand, so don't claim it is gone. A failure keeps the row, so Undo can be retried.
     if (e.status === 404) {
       delete bought.value[r.id]
-      ui.toast(`“${res.name}” is no longer available here, so this can’t be undone.`, 'info')
+      ui.toast(`“${res.name}” is no longer available here, so you cannot undo this.`, 'info')
     } else {
-      ui.error(e.message || `Could not undo that for “${res.name}”.`)
+      ui.error(e.message || `Cannot undo the purchase of “${res.name}”.`)
     }
   } finally {
     delete busy.value[r.id]
@@ -183,7 +183,7 @@ async function undoBought(r) {
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!rows.length" icon="🛒" title="Nothing is running low"
-              hint="Give a consumable a Min quantity on its item page — when it drops to that level it shows up here with how much to buy." />
+              hint="Set a minimum quantity on the page of an item. When the quantity is at or below the minimum, the item shows here with the amount to buy." />
 
   <div v-else class="card card-flush restock-table">
     <table>

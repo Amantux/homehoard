@@ -148,9 +148,9 @@ async function onScan(code) {
   const countable = hits.filter((r) => !r.lentOut)
   scanned.value = countable.map((r) => r.holdingId)
   if (!hits.length) {
-    said.value = { ok: false, text: "That isn't in this count." }
+    said.value = { ok: false, text: 'That code is not in this count.' }
   } else if (!countable.length) {
-    said.value = { ok: false, text: `${hits[0].name} is lent out. Check it in first if it is back.` }
+    said.value = { ok: false, text: `${hits[0].name} is lent out. If it is back, check it in first.` }
   } else if (countable.length === 1 && countable[0].recorded === 1 && !countable[0].line) {
     const [row] = countable
     if (await mark(row, { outcome: 'found' })) said.value = { ok: true, text: `Found ${row.name}` }
@@ -210,10 +210,10 @@ async function apply() {
   const name = place.value.name
   const untouched = left.value.length
   const body = [
-    n ? `The quantities listed are saved as what is in ${name}.` : 'Everything you counted matches, so no quantity changes.',
-    missing.value ? `${nOf(missing.value, 'missing item is', 'missing items are')} set to 0 here, not deleted.` : '',
-    untouched ? `${nOf(untouched, 'item')} you didn't count ${untouched === 1 ? 'stays as it is' : 'stay as they are'}.` : '',
-    n ? "This can't be undone in one step." : '',
+    n ? `HomeHoard saves the listed quantities for ${name}.` : 'Your count matches the records, so no quantity changes.',
+    missing.value ? `The quantity of ${nOf(missing.value, 'missing item')} becomes 0 here. HomeHoard does not delete missing items.` : '',
+    untouched ? `${nOf(untouched, 'item')} that you did not count ${untouched === 1 ? 'does' : 'do'} not change.` : '',
+    n ? 'You cannot undo this in one step.' : '',
   ].filter(Boolean).join(' ')
   const ok = await confirm({
     title: n ? `Apply ${nOf(n, 'change')} to ${name}?` : `Finish counting ${name}?`,
@@ -223,7 +223,7 @@ async function apply() {
   working.value = true
   try {
     data.value = await write(() => api.post(`${url}/apply`, { revision: reviewed }))
-    ui.toast(n ? `${nOf(n, 'quantity', 'quantities')} updated` : 'Count finished')
+    ui.toast(n ? `${nOf(n, 'quantity', 'quantities')} changed` : 'Count finished')
     window.scrollTo?.(0, 0)
   } catch (e) {
     ui.error(e.message)
@@ -236,7 +236,7 @@ async function apply() {
 async function discard() {
   if (!(await confirm({
     title: `Discard the count of ${place.value.name}?`,
-    body: 'What you counted is thrown away. No quantity changes.',
+    body: 'This deletes your count. No quantity changes.',
     confirmLabel: 'Discard count', danger: true,
   }))) return
   working.value = true
@@ -285,8 +285,8 @@ async function countAgain() {
         <router-link class="btn" :to="placeLink(place)">Open {{ place.kind }}</router-link>
       </div>
       <div class="card">
-        <h2>{{ changes.length ? nOf(changes.length, 'quantity', 'quantities') + ' updated' : 'Nothing had to change' }}</h2>
-        <p class="muted" style="margin-top:0">{{ data.counted }} counted in all.</p>
+        <h2>{{ changes.length ? nOf(changes.length, 'quantity', 'quantities') + ' changed' : 'No quantity changed' }}</h2>
+        <p class="muted" style="margin-top:0">{{ data.counted }} counted in total.</p>
         <ul class="changes">
           <li v-for="c in changes" :key="c.lineId">
             <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link>
@@ -297,7 +297,7 @@ async function countAgain() {
       </div>
       <div v-if="data.skipped.length" class="card">
         <h2>{{ nOf(data.skipped.length, 'count') }} not applied</h2>
-        <p class="muted" style="margin-top:0">These were hidden in the vault from whoever applied this, so their quantities didn't change. Count again with the vault unlocked.</p>
+        <p class="muted" style="margin-top:0">These items were hidden from the person who applied this count, so their quantities did not change. Unlock the vault, then count again.</p>
         <ul class="changes">
           <li v-for="c in data.skipped" :key="c.lineId">
             <span class="fill"><router-link :to="'/items/' + c.itemId">{{ c.name }}</router-link></span>
@@ -317,7 +317,7 @@ async function countAgain() {
 
       <div v-if="conflicts.length" class="card conflicts" role="alert">
         <h2>{{ nOf(conflicts.length, 'item') }} changed since you counted</h2>
-        <p class="muted" style="margin-top:0">Settle {{ conflicts.length === 1 ? 'this' : 'these' }} before applying.</p>
+        <p class="muted" style="margin-top:0">First select what to do with each item. Then you can apply the count.</p>
         <ul class="changes">
           <li v-for="c in conflicts" :key="c.lineId">
             <span class="fill"><strong>{{ c.name }}</strong><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span>
@@ -334,7 +334,7 @@ async function countAgain() {
 
       <div class="card">
         <h2>{{ changes.length ? nOf(changes.length, 'quantity', 'quantities') + ' will change' : 'No quantity will change' }}</h2>
-        <p v-if="!changes.length" class="muted m-0">{{ done.length ? 'What you counted matches what is on record.' : 'Nothing is counted yet.' }}</p>
+        <p v-if="!changes.length" class="muted m-0">{{ done.length ? 'Your count matches the records.' : 'You have not counted any items yet.' }}</p>
         <ul class="changes">
           <li v-for="c in changes" :key="c.lineId">
             <span class="fill"><strong>{{ c.name }}</strong><span v-if="c.bin" class="muted txt-sm"> · 🗃️ {{ c.bin }}</span></span>
@@ -345,10 +345,10 @@ async function countAgain() {
       </div>
 
       <div class="card">
-        <h2>Staying as it is</h2>
+        <h2>No change</h2>
         <p class="m-0">{{ matching }} counted as expected.</p>
         <details v-if="left.length">
-          <summary>{{ nOf(left.length, 'item') }} not counted yet. Not treated as missing.</summary>
+          <summary>{{ nOf(left.length, 'item') }} not counted. HomeHoard does not treat {{ left.length === 1 ? 'it' : 'them' }} as missing.</summary>
           <ul class="names"><li v-for="r in left" :key="r.holdingId">{{ r.name }}<span v-if="r.bin" class="muted"> · 🗃️ {{ r.bin }}</span></li></ul>
         </details>
         <p v-if="lent.length" class="m-0">{{ nOf(lent.length, 'item') }} lent out.</p>
@@ -402,8 +402,8 @@ async function countAgain() {
           </ul>
         </div>
         <div v-else-if="find.trim()" class="card muted">Nothing here matches “{{ find.trim() }}”.</div>
-        <div v-else-if="tab === 'done'" class="card muted">Nothing counted yet. Mark an item under To count.</div>
-        <div v-else-if="done.length" class="card muted">Everything here is counted. Review it to apply the changes.</div>
+        <div v-else-if="tab === 'done'" class="card muted">You have not counted any items yet. Go to To count and mark an item.</div>
+        <div v-else-if="done.length" class="card muted">You counted every item here. Select Review to apply the changes.</div>
 
         <div v-if="lent.length" class="card lent">
           <h2>Lent out, not counted</h2>

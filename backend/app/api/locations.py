@@ -30,12 +30,12 @@ def _validate_parent(parent_id, moving=None):
         return None, None
     parent = db.session.get(Location, parent_id)
     if not parent or parent.group_id != current_group().id:
-        return None, "Unknown parent location."
+        return None, "The parent location does not exist."
     if moving is not None:
         node, seen = parent, set()
         while node is not None and node.id not in seen:
             if node.id == moving.id:
-                return None, "Can't move a location inside one of its own sub-locations."
+                return None, "You cannot move a location into one of its own sub-locations."
             seen.add(node.id)
             node = node.parent
     return parent_id, None

@@ -170,7 +170,7 @@ const tiles = () => [
     </div>
     <div v-else class="card">
       <EmptyState icon="📦" title="No items yet"
-                  hint="Create your first item to start tracking your inventory.">
+                  hint="Add an item to start your inventory.">
         <button @click="router.push('/items')">Go to items</button>
       </EmptyState>
     </div>

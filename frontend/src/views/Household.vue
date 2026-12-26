@@ -43,19 +43,19 @@ const isLastOwner = (m) => m.isOwner && ownerCount.value <= 1
 
 // Why the server would refuse removing / demoting this person (null = it won't).
 function removeBlocked(m) {
-  if (m.id === meId.value) return "You can't remove yourself."
-  if (m.builtIn) return "Built-in account: Home Assistant's connection signs in as it, so it can't be removed."
-  if (isLastOwner(m)) return 'The only owner. Make someone else an owner first.'
+  if (m.id === meId.value) return 'You cannot remove yourself.'
+  if (m.builtIn) return 'You cannot remove this built-in account. Home Assistant uses it to connect.'
+  if (isLastOwner(m)) return 'This is the only owner. Make another member an owner first.'
   return null
 }
 function demoteBlocked(m) {
-  return isLastOwner(m) ? 'The household needs an owner. Make someone else an owner first.' : null
+  return isLastOwner(m) ? 'A household must have an owner. Make another member an owner first.' : null
 }
 // One visible reason per row (titles alone don't show on touch screens).
 function rowHint(m) {
-  if (isLastOwner(m)) return 'Only owner: make someone else an owner first.'
-  if (m.id === meId.value) return "You can't remove yourself."
-  if (m.builtIn) return 'Built-in account used by Home Assistant.'
+  if (isLastOwner(m)) return 'Only owner. Make another member an owner first.'
+  if (m.id === meId.value) return 'You cannot remove yourself.'
+  if (m.builtIn) return 'Home Assistant uses this built-in account.'
   return ''
 }
 function signIn(m) {
@@ -82,12 +82,12 @@ async function setOwner(m, isOwner) {
   const self = m.id === meId.value
   const ok = await confirm(isOwner
     ? { title: `Make ${m.name} an owner?`,
-        body: 'Owners can invite and remove people, change who is an owner, and manage household settings.',
+        body: 'Owners can invite and remove people, change who is an owner and change household settings.',
         confirmLabel: 'Make owner' }
     : { title: self ? 'Step down as an owner?' : `Remove ${m.name}'s owner status?`,
         body: self
-          ? "You stay in this household as a member, but you won't be able to manage people or settings. Another owner can make you an owner again."
-          : `${m.name} stays in this household as a member and can no longer manage people or settings.`,
+          ? 'You stay in this household as a member, but you cannot manage people or settings. Another owner can make you an owner again.'
+          : `${m.name} stays in this household as a member, but cannot manage people or settings.`,
         confirmLabel: self ? 'Step down' : 'Remove owner status' })
   if (!ok) return
   await act(m, () => api.put(`/groups/members/${m.id}/owner`, { isOwner }),
@@ -95,10 +95,10 @@ async function setOwner(m, isOwner) {
 }
 
 async function removeMember(m) {
-  const back = m.ha ? ' They are added back, as a member, the next time they open HomeHoard from Home Assistant.' : ''
+  const back = m.ha ? ' If they open HomeHoard from Home Assistant again, they become a member again.' : ''
   const ok = await confirm({
     title: `Remove ${m.name} from this household?`,
-    body: `Their API keys and vault access are deleted. Their items stay.${back}`,
+    body: `This deletes their account, API keys and vault access. Their items stay.${back}`,
     confirmLabel: 'Remove from household',
     danger: true,
   })
@@ -117,7 +117,7 @@ const created = ref(null)
 
 function rangeError(v, max, unit) {
   if (v === '' || v === null || !Number.isInteger(Number(v))) return `Enter a whole number from 1 to ${max}.`
-  if (Number(v) < 1 || Number(v) > max) return `Must be 1 to ${max} ${unit}.`
+  if (Number(v) < 1 || Number(v) > max) return `Enter 1 to ${max} ${unit}.`
   return ''
 }
 const usesError = computed(() => fieldErrors.value.uses || rangeError(form.value.uses, MAX_USES, 'uses'))
@@ -142,7 +142,7 @@ async function createInvite() {
 function copyCode() {
   navigator.clipboard.writeText(created.value.token).then(
     () => ui.toast('Code copied'),
-    () => ui.error("Couldn't copy. Select the code and copy it yourself."))
+    () => ui.error('Cannot copy. Select the code and copy it yourself.'))
 }
 
 const now = () => Date.now()
@@ -159,7 +159,7 @@ const revokingId = ref('')
 async function revoke(inv) {
   const ok = await confirm({
     title: 'Revoke this invitation?',
-    body: `The code created ${day(inv.createdAt)} stops working at once. Anyone who already joined with it stays.`,
+    body: `The code created ${day(inv.createdAt)} stops working immediately. People who joined with it stay.`,
     confirmLabel: 'Revoke',
     danger: true,
   })
@@ -186,7 +186,7 @@ async function revoke(inv) {
 
   <div v-else-if="notOwner" class="card">
     <EmptyState icon="🔒" title="Only household owners can manage members"
-                hint="Ask an owner of this household if you need someone added, removed or made an owner." />
+                hint="To add or remove a member, ask an owner of this household." />
   </div>
 
   <template v-else>
@@ -194,7 +194,7 @@ async function revoke(inv) {
       <div class="hh-head">
         <h2>Members</h2>
         <p class="muted m-0">People who share {{ auth.user?.groupName || 'this household' }}. Owners can
-          invite people, remove them and choose who else is an owner.</p>
+          invite people, remove them and make other members owners.</p>
       </div>
       <table class="hh-members">
         <thead><tr><th>Member</th><th>Role</th><th class="hh-actions-col"><span class="sr-only">Actions</span></th></tr></thead>
@@ -227,24 +227,24 @@ async function revoke(inv) {
 
     <div v-if="!invitesApply" class="card">
       <h2>Invitations</h2>
-      <p class="muted m-0 w-narrow">Not needed here: HomeHoard signs people in through Home Assistant,
-        and anyone with access to it there joins this household as a member the first time they open it.</p>
+      <p class="muted m-0 w-narrow">You do not need invitations here. Home Assistant signs people in. When a person
+        first opens HomeHoard from Home Assistant, they become a member of this household.</p>
     </div>
 
     <div v-else class="card">
       <h2>Invite someone</h2>
-      <p class="muted w-narrow">An invitation is a code that lets someone create their own account
-        in this household. Each code works a set number of times, until it expires.</p>
+      <p class="muted w-narrow">With an invitation code, a person can create an account in this household. You set how
+        many times the code works and when it expires.</p>
 
       <div v-if="created" class="hh-code" role="status">
-        <p class="m-0"><strong>Copy this code now. It won't be shown again.</strong></p>
+        <p class="m-0"><strong>Copy this code now. HomeHoard shows it only once.</strong></p>
         <div class="hh-code-row">
           <code class="hh-token">{{ created.token }}</code>
           <button class="secondary sm" @click="copyCode">Copy code</button>
         </div>
-        <p class="muted txt-sm m-0">Send it to the person you're inviting. They open HomeHoard's sign-in page,
-          choose <em>Need an account? Register</em>, and enter it as their <em>Invitation code</em>.
-          It works {{ created.uses === 1 ? 'once' : `${created.uses} times` }}, until {{ day(created.expiresAt) }}.</p>
+        <p class="muted txt-sm m-0">Send the code to the person. On the sign-in page, they select
+          <em>Need an account? Register</em> and enter the code in <em>Invitation code</em>.
+          The code works {{ created.uses === 1 ? 'once' : `${created.uses} times` }}, until {{ day(created.expiresAt) }}.</p>
         <div><button class="secondary sm" @click="created = null">Done</button></div>
       </div>
 
@@ -267,7 +267,7 @@ async function revoke(inv) {
     <div v-if="invitesApply" class="card card-flush">
       <div class="hh-head"><h2 class="m-0">Invitations</h2></div>
       <EmptyState v-if="!invitations.length" icon="✉️" title="No invitations"
-                  hint="Create one above to let someone join this household with their own sign-in. Codes stop working once their uses run out or they expire, and you can revoke one at any time." />
+                  hint="To let a person join this household, create an invitation above. You can revoke it at any time." />
       <table v-else class="hh-invites">
         <thead><tr><th>Created</th><th>Expires</th><th class="num">Uses left</th><th class="hh-actions-col"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>

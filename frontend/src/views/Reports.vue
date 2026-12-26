@@ -18,7 +18,7 @@ const error = ref('')
 async function load() {
   loading.value = true; error.value = ''
   try { reports.value = (await api.getReports()) || [] }
-  catch (e) { error.value = e.message || 'Could not load the reports.'; reports.value = [] }
+  catch (e) { error.value = e.message || 'Cannot load the reports.'; reports.value = [] }
   finally { loading.value = false }
 }
 onMounted(load)
@@ -33,7 +33,7 @@ function open(r) { router.push('/reports/' + r.id) }
     <span class="badge" v-if="!loading && !error">{{ reports.length }}</span>
   </div>
 
-  <div v-if="loading" class="card muted">Loading your reports…</div>
+  <div v-if="loading" class="card muted">Loading reports…</div>
 
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
@@ -51,7 +51,7 @@ function open(r) { router.push('/reports/' + r.id) }
     </div>
 
     <div v-else class="card">
-      <EmptyState icon="📄" title="No reports registered" hint="The backend registry has no reports to list yet." />
+      <EmptyState icon="📄" title="No reports" hint="This version of HomeHoard has no reports." />
     </div>
   </template>
 </template>

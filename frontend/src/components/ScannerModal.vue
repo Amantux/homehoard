@@ -33,7 +33,7 @@ let navigating = false
 const { status, error, engine, start, stop: stopCamera, onCode } = useCameraScanner({
   video,
   handle,
-  onError: (e) => flash(false, e.message || 'Something went wrong'),
+  onError: (e) => flash(false, e.message || 'An error occurred. Try again.'),
 })
 const linkError = ref('')
 
@@ -80,9 +80,9 @@ async function handle(code, format) {
         { name: `Bin ${code.slice(-5)}`, code, codeFormat: format || 'barcode' })
       setTarget('bin', bin.id, bin.name)
       mode.value = 'onboard'
-      flash(true, `🗃️ Created ${bin.name} — scan items to fill it, or rename it later`)
+      flash(true, `🗃️ Created ${bin.name}. Scan the items to put in it.`)
     } catch (e) {
-      flash(false, e.message || 'That code is already assigned to something')
+      flash(false, e.message || 'That code is already in use.')
     }
     return
   }
@@ -94,7 +94,7 @@ async function handle(code, format) {
 
   if (mode.value === 'checkout' || mode.value === 'checkin') {
     if (!isItem) {
-      flash(false, res.kind ? `That's a ${res.kind}, not an item` : "Not in inventory yet")
+      flash(false, res.kind ? `This code is for a ${res.kind}, not an item.` : 'This code is not in the inventory.')
       return
     }
     const it = await api.post(`/items/${res.targetId}/${mode.value}`, {})
@@ -105,11 +105,11 @@ async function handle(code, format) {
   // onboard: scanning a bin/location sets the target; scanning items fills it.
   if (res.status === 'registered' && (res.kind === 'bin' || res.kind === 'location')) {
     setTarget(res.kind, res.targetId, res.target.name)
-    flash(true, `📦 Adding into ${res.target.name}`)
+    flash(true, `📦 Items now go into ${res.target.name}`)
     return
   }
   if (!targetId.value) {
-    flash(false, 'Scan a bin/location first, or pick one above')
+    flash(false, 'Scan or select a bin or location first.')
     return
   }
   if (isItem) {
@@ -135,7 +135,7 @@ async function handle(code, format) {
   added.value.unshift({ id: created.id, name: created.name })
   // A web-search-derived name is a lower-confidence guess — nudge the user to check.
   flash(true, suggestion?.source === 'websearch'
-    ? `✓ Added ${created.name} — web guess, verify the name`
+    ? `✓ Added ${created.name} — the name is from the web. Check it.`
     : `✓ Added ${created.name}`)
 }
 
@@ -193,7 +193,7 @@ onMounted(async () => {
     bins.value = bs
     locations.value = ls
   } catch (e) {
-    linkError.value = "Couldn't load bins and locations — linking is unavailable."
+    linkError.value = 'Cannot load the bins and locations. Close the scanner, then try again.'
   }
 })
 </script>
@@ -213,9 +213,9 @@ onMounted(async () => {
       <!-- Onboard target -->
       <div v-if="mode === 'onboard'" class="card" style="padding:10px;margin-bottom:10px;background:var(--surface-2)">
         <p v-if="linkError" role="alert" style="color:var(--danger);font-size:0.85rem;margin:0 0 8px">{{ linkError }}</p>
-        <label class="field" style="margin:0"><span>Adding into</span>
+        <label class="field" style="margin:0"><span>Add items to</span>
           <select v-model="targetSel">
-            <option value="">Scan or pick a bin / location…</option>
+            <option value="">Scan or select a bin or location…</option>
             <optgroup label="Bins">
               <option v-for="b in bins" :key="b.id" :value="'bin:'+b.id">🗃️ {{ b.name }}</option>
             </optgroup>
@@ -225,7 +225,7 @@ onMounted(async () => {
           </select>
         </label>
         <p v-if="!targetId" class="muted" style="font-size:0.8rem;margin:8px 0 0">
-          Tip: scan a bin/location's QR to set it, then scan items to drop them in.
+          Scan the QR code of a bin or location. Then scan the items to put there.
         </p>
       </div>
 
@@ -250,10 +250,10 @@ onMounted(async () => {
       </div>
 
       <p class="muted" style="margin-top:10px;font-size:0.85rem">
-        <template v-if="mode === 'onboard'">Keep scanning — each code drops an item into <strong>{{ targetName || '(pick a target)' }}</strong>.</template>
-        <template v-else-if="mode === 'open'">Point at a code to open it.</template>
-        <template v-else-if="mode === 'newbin'">Scan a barcode or QR code to create a new bin labelled with it, then keep scanning to fill it.</template>
-        <template v-else>Point at item codes to {{ mode === 'checkout' ? 'check them out' : 'check them in' }} — one after another.</template>
+        <template v-if="mode === 'onboard'">Scan items one after another. Each item goes into <strong>{{ targetName || '(select a place)' }}</strong>.</template>
+        <template v-else-if="mode === 'open'">Point the camera at a code to open it.</template>
+        <template v-else-if="mode === 'newbin'">Scan a barcode or QR code to create a bin with that code. Then scan the items to put in it.</template>
+        <template v-else>Scan item codes one after another to {{ mode === 'checkout' ? 'check the items out' : 'check the items in' }}.</template>
         <span v-if="engine" class="badge" style="margin-left:4px">{{ engine === 'native' ? 'fast scanner' : 'compatibility scanner' }}</span>
       </p>
 
@@ -265,7 +265,7 @@ onMounted(async () => {
           <button class="secondary" :disabled="!nextName.trim() || !targetId" @click="addByName">＋ Add</button>
         </div>
         <div v-if="added.length" style="margin-top:12px">
-          <div class="muted" style="font-size:0.82rem;margin-bottom:6px">Added this session ({{ added.length }}) — rename as needed:</div>
+          <div class="muted" style="font-size:0.82rem;margin-bottom:6px">Added now ({{ added.length }}). You can change the names:</div>
           <div style="max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:6px">
             <div v-for="a in added" :key="a.id" class="row" style="gap:6px">
               <input aria-label="Item name" v-model="a.name" style="flex:1" @change="renameAdded(a)" @keyup.enter="renameAdded(a)" />
@@ -277,7 +277,7 @@ onMounted(async () => {
 
       <div class="divider"></div>
       <div class="row">
-        <input aria-label="Code" v-model="manual" placeholder="…or paste / type a code" @keyup.enter="onCode(manual); manual=''" />
+        <input aria-label="Code" v-model="manual" placeholder="…or enter a code" @keyup.enter="onCode(manual); manual=''" />
         <button :disabled="!manual" @click="onCode(manual); manual=''">Go</button>
       </div>
   </BaseModal>

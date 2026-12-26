@@ -52,7 +52,7 @@ function searchItems(term) {
       const next = res.items
       itemMatches.value = picked && !next.some((i) => i.id === picked.id) ? [picked, ...next] : next
     } catch (e) {
-      if (seq === searchSeq) ui.error(e.message || 'Item search failed')
+      if (seq === searchSeq) ui.error(e.message || 'Cannot search for items. Try again.')
     }
   }, 200)
 }
@@ -164,7 +164,7 @@ async function createItemHere() {
     })
   } catch (e) {
     // Values are preserved so the user can retry without retyping.
-    ui.error(e.message || `Could not create “${name}”.`)
+    ui.error(e.message || `Cannot create “${name}”.`)
     creating.value = false
     return
   }
@@ -182,7 +182,7 @@ async function createItemHere() {
       await api.upload(`/items/${created.id}/attachments`, form)
     } catch (e) {
       photoFailed = true
-      ui.error(`“${name}” was created, but its photo didn’t upload (${e.message || 'upload failed'}). Open the item to add it.`)
+      ui.error(`HomeHoard created “${name}”, but cannot upload the photo (${e.message || 'error'}). Open the item to add the photo.`)
     }
   }
 
@@ -195,7 +195,7 @@ async function createItemHere() {
   // Passive awareness, never a gate: if this name now exists more than once,
   // point at the page that resolves it.
   findDuplicates(name).then((dupes) => {
-    if (dupes.length > 1) ui.toast(`“${name}” now exists ${dupes.length} times — see Duplicates to merge`, 'info')
+    if (dupes.length > 1) ui.toast(`“${name}” is the name of ${dupes.length} items. To merge them, open Duplicates.`, 'info')
   })
   await load()
 }
@@ -219,7 +219,7 @@ async function countHere() {
   }
 }
 async function remove() {
-  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'Items are kept but removed from the bin.', confirmLabel: 'Delete bin', danger: true }))) return
+  if (!(await confirm({ title: `Delete bin “${bin.value.name}”?`, body: 'This also deletes the photos of the bin. It does not delete the items in it.', confirmLabel: 'Delete bin', danger: true }))) return
   try {
     await api.del('/bins/' + id)
   } catch (e) {
@@ -293,7 +293,7 @@ async function remove() {
           📷 Photo
         </button>
         <span v-else class="row" style="gap:6px;align-items:center">
-          <img :src="newItemPreview" alt="Photo staged for the new item"
+          <img :src="newItemPreview" alt="Photo for the new item"
                style="height:32px;width:32px;object-fit:cover;border-radius:var(--radius)" />
           <button aria-label="Remove this photo" type="button" class="ghost sm" title="Remove this photo"
                   @click="clearItemPhoto">✕</button>
@@ -333,7 +333,7 @@ async function remove() {
           </div>
         </div>
       </div>
-      <div v-else class="card muted">No items in this bin yet.</div>
+      <div v-else class="card muted">There are no items in this bin.</div>
     </div>
 
     <div v-show="tab==='photos'" class="card">

@@ -197,12 +197,12 @@ describe('headerFor', () => {
       { reason: { rule: 'warranty_expiring_soon', params: { days: 30, expires: iso(12) } } },
     ]
     expect(headerFor(rows))
-      .toBe('What counts here: items at or below their restock minimum; warranties expiring within 30-day window.')
+      .toBe('What counts here: items at or below their restock minimum; warranties that expire within 30 days.')
   })
 
   it('pulls the window from the rows, never a hardcoded one', () => {
     const rows = [{ reason: { rule: 'warranty_expiring_soon', params: { days: 90, expires: iso(12) } } }]
-    expect(headerFor(rows)).toBe('What counts here: warranties expiring within 90-day window.')
+    expect(headerFor(rows)).toBe('What counts here: warranties that expire within 90 days.')
   })
 
   it('names every rule once, in canonical order, whatever order the rows arrive in', () => {
@@ -217,21 +217,21 @@ describe('headerFor', () => {
       { reason: { rule: 'item_expiring_soon', params: { days: 30, expires: iso(4) } } },
     ]
     expect(headerFor(rows)).toBe(
-      'What counts here: items at or below their restock minimum; warranties expiring within 30-day window; '
-      + 'warranties already expired; checkouts past their due date; maintenance past its scheduled date; '
-      + 'items expiring within 30-day window; items past their expiry date.')
+      'What counts here: items at or below their restock minimum; warranties that expire within 30 days; '
+      + 'expired warranties; checkouts past their due date; maintenance past its scheduled date; '
+      + 'items that expire within 30 days; items past their expiry date.')
   })
 
   it('phrases the expiry header from the rows, without a number when none has one', () => {
     expect(headerFor([{ reason: { rule: 'item_expiring_soon', params: { days: 30, expires: iso(4) } } }]))
-      .toBe('What counts here: items expiring within 30-day window.')
+      .toBe('What counts here: items that expire within 30 days.')
     expect(headerFor([{ reason: { rule: 'item_expiring_soon', params: { expires: iso(4) } } }]))
-      .toBe('What counts here: items expiring soon.')
+      .toBe('What counts here: items that expire soon.')
   })
 
   it('names a rule without a number when no row carries a usable window', () => {
     const rows = [{ reason: { rule: 'warranty_expiring_soon', params: { expires: iso(12) } } }]
-    expect(headerFor(rows)).toBe('What counts here: warranties expiring soon.')
+    expect(headerFor(rows)).toBe('What counts here: warranties that expire soon.')
   })
 
   it('uses the first row with a usable window', () => {
@@ -239,7 +239,7 @@ describe('headerFor', () => {
       { reason: { rule: 'warranty_expiring_soon', params: { days: 'x', expires: iso(12) } } },
       { reason: { rule: 'warranty_expiring_soon', params: { days: 90, expires: iso(12) } } },
     ]
-    expect(headerFor(rows)).toBe('What counts here: warranties expiring within 90-day window.')
+    expect(headerFor(rows)).toBe('What counts here: warranties that expire within 90 days.')
   })
 
   it('names unknown rules the way formatReason does', () => {

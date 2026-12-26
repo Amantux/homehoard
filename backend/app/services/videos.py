@@ -49,17 +49,17 @@ def normalize_url(raw: str) -> str:
     """
     value = (raw or "").strip()
     if not value:
-        raise VideoError("a video link is required")
+        raise VideoError("Enter a video link.")
     if len(value) > MAX_URL_LENGTH:
-        raise VideoError(f"that link is longer than {MAX_URL_LENGTH} characters")
+        raise VideoError(f"This link is too long. Use {MAX_URL_LENGTH} characters or fewer.")
 
     parsed = urlparse(value)
     # Scheme allowlist, not a blocklist: "javascript", "data", "vbscript",
     # "file" and anything invented later are all rejected by not being listed.
     if parsed.scheme.lower() not in ("http", "https"):
-        raise VideoError("the link must start with http:// or https://")
+        raise VideoError("The link must start with http:// or https://.")
     if not parsed.netloc:
-        raise VideoError("that does not look like a web address")
+        raise VideoError("This link is not a valid web address.")
     # Strip any credentials someone pasted from a private link; they would end
     # up rendered in an href and stored in the database.
     netloc = parsed.netloc.rsplit("@", 1)[-1]
@@ -81,11 +81,11 @@ def validate(attachment) -> None:
     has_url = bool((attachment.url or "").strip())
     has_doc = attachment.document_id is not None
     if has_url == has_doc:
-        raise VideoError("a video must be either an uploaded file or a link, not both")
+        raise VideoError("Send either a video file or a link, not both.")
 
     parents = [attachment.item_id, attachment.bin_id, attachment.maintenance_entry_id]
     if sum(1 for p in parents if p) != 1:
-        raise VideoError("a video must belong to exactly one item, bin or task")
+        raise VideoError("A video must belong to one item, bin or task only.")
 
 
 def embed_url(url: str) -> str | None:

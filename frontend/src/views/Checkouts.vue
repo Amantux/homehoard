@@ -39,10 +39,10 @@ async function checkIn(row) {
   checkingIn.value = row.id
   try {
     await api.post(`/items/${row.id}/checkin`, {})
-    ui.toast(`${row.name} is back`)
+    ui.toast(`Checked in ${row.name}`)
     await load()
   } catch (e) {
-    ui.error(e.message || `Could not check ${row.name} in.`)
+    ui.error(e.message || `Cannot check in ${row.name}.`)
   } finally {
     checkingIn.value = ''
   }
@@ -59,7 +59,7 @@ async function checkIn(row) {
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!rows.length" icon="📤" title="Nothing is checked out"
-              hint="Lend something out from its item page — who has it and a due date are optional. It shows up here until it comes back." />
+              hint="To lend an item, check it out on its page. It shows here until you check it in." />
 
   <div v-else class="card card-flush">
     <table>

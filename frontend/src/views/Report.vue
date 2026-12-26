@@ -23,7 +23,7 @@ const reportId = computed(() => route.params.id || 'inventory')
 async function load() {
   loading.value = true; error.value = ''
   try { report.value = await loadReport(reportId.value) }
-  catch (e) { error.value = e.message || 'Could not load the report.' }
+  catch (e) { error.value = e.message || 'Cannot load the report.' }
   finally { loading.value = false }
 }
 onMounted(load)
@@ -102,7 +102,7 @@ function sevClass(s) { return SEV_CLASS[s] || 'sev-incomplete' }
 function printPage() { window.print() }
 async function downloadCsv() {
   try { await downloadReportCsv(reportId.value) }
-  catch (e) { ui.error('Could not download the CSV.') }
+  catch (e) { ui.error('Cannot download the CSV file.') }
 }
 </script>
 
@@ -116,21 +116,21 @@ async function downloadCsv() {
     </div>
   </div>
 
-  <div v-if="loading" class="card muted">Loading your inventory report…</div>
+  <div v-if="loading" class="card muted">Loading the report…</div>
 
   <div v-else-if="error" class="card" style="border-color:var(--danger)">
-    <strong>Couldn’t load the report.</strong> <span class="muted">{{ error }}</span>
+    <strong>Cannot load the report.</strong> <span class="muted">{{ error }}</span>
     <button class="secondary sm no-print" style="margin-left:8px" @click="load">Retry</button>
   </div>
 
   <div v-else-if="report && isInventory && report.summary.totalItems === 0" class="card">
     <h2>No items yet</h2>
-    <p class="muted">Add items with a purchase price to build a valuation you can hand to your insurer.</p>
+    <p class="muted">Add items with a purchase price. The report then shows their value for your insurer.</p>
     <router-link to="/items" class="no-print"><button>Go to items</button></router-link>
   </div>
 
   <div v-else-if="report && isInventory" class="report">
-    <p class="muted" style="margin-top:-4px">Documented value (purchase price × quantity) · generated {{ generated }}</p>
+    <p class="muted" style="margin-top:-4px">Value = purchase price × quantity · created {{ generated }}</p>
 
     <!-- Polite live region: screen readers announce the report's overall
          completeness / severity as soon as it loads. -->
@@ -155,8 +155,8 @@ async function downloadCsv() {
 
       <div class="card">
         <strong>Data completeness:</strong>
-        <span v-if="!missingFields.length" class="chip">✓ All key facts present</span>
-        <span v-for="f in missingFields" :key="f.key" class="chip">{{ f.label }}: {{ f.count }} missing</span>
+        <span v-if="!missingFields.length" class="chip">✓ No information missing</span>
+        <span v-for="f in missingFields" :key="f.key" class="chip">{{ f.label }}: {{ f.count }}</span>
         <div v-if="missingFields.length" class="row no-print">
           <router-link v-for="f in missingFields" :key="'fl-' + f.key" class="secondary sm"
             :to="{ path: '/items', query: { missing: f.key } }">{{ f.label }} →</router-link>
@@ -167,7 +167,7 @@ async function downloadCsv() {
     <!-- Attention: what needs the household's eye right now, most urgent first -->
     <div class="card">
       <strong>Attention:</strong>
-      <div v-if="!attention.length" class="muted">Nothing needs attention — your inventory looks healthy.</div>
+      <div v-if="!attention.length" class="muted">Nothing needs attention.</div>
       <ul v-else class="attention-list">
         <li v-for="r in attention" :key="r.id" class="row attention-row">
           <span class="chip" :class="sevClass(r.severity)">{{ severityLabel(r.severity) }}</span>
@@ -210,7 +210,7 @@ async function downloadCsv() {
             <tr v-for="b in report.byLocation" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
           </tbody>
         </table>
-        <p v-else class="muted">No items assigned to a location.</p>
+        <p v-else class="muted">No items have a location.</p>
       </div>
       <div class="card">
         <h2>By label</h2>
@@ -220,7 +220,7 @@ async function downloadCsv() {
             <tr v-for="b in report.byLabel" :key="b.name"><td>{{ b.name }}</td><td class="num">{{ b.count }}</td><td class="num">{{ money(b.value) }}</td></tr>
           </tbody>
         </table>
-        <p v-else class="muted">No labelled items.</p>
+        <p v-else class="muted">No items have a label.</p>
       </div>
     </div>
 
@@ -265,7 +265,7 @@ async function downloadCsv() {
   </div>
 
   <div v-else class="card">
-    <p class="muted">This report has no printable layout yet.</p>
+    <p class="muted">HomeHoard cannot show this report on a page yet.</p>
   </div>
 </template>
 

@@ -139,7 +139,7 @@ const nav = [
           >☰</button>
           <div class="search" @click="showSearch = true">
             <span class="search-ico">🔍</span>
-            <input aria-label="Find where something is" placeholder="Find where something is…  ( / )" readonly
+            <input aria-label="Find an item, bin or location" placeholder="Find an item…  ( / )" readonly
                    style="cursor:pointer" @focus="showSearch = true" />
           </div>
           <div class="grow"></div>
@@ -147,7 +147,7 @@ const nav = [
           <button aria-label="Scan QR" class="secondary icon-btn" title="Scan QR" @pointerenter="prefetchZxing" @focus="prefetchZxing" @click="showScanner = true">📷</button>
           <button class="secondary icon-btn topbar-bug" title="Report a bug" aria-label="Report a bug"
                   @click="showReport = true">🐞</button>
-          <button aria-label="Toggle theme" class="secondary icon-btn" title="Toggle theme" @click="ui.toggleTheme()">🌓</button>
+          <button aria-label="Change theme" class="secondary icon-btn" title="Change theme" @click="ui.toggleTheme()">🌓</button>
           <div v-if="!auth.authDisabled" ref="userMenuWrap" class="dropdown"
                @keydown.esc="closeUserMenu(true)">
             <button ref="userMenuToggle" aria-label="Account menu" class="secondary icon-btn"

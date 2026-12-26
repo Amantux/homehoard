@@ -221,7 +221,7 @@ def _pre(db_path, data_dir):
             os.close(fd)
     finally:
         os.close(bfd)
-    print("homehoard backup: consistent database copy written; writes paused")
+    print("homehoard backup: saved a consistent database copy; writes are paused")
 
 
 def _post(data_dir):
@@ -268,8 +268,8 @@ def _restore(db_path, data_dir, bfd, dfd):
     if _refuse_link(db_path, stat.S_ISREG) and not _quick_check_ok(db_name, dfd):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         os.replace(db_name, f"{db_name}.corrupt-{stamp}", src_dir_fd=dfd, dst_dir_fd=dfd)
-        print(f"homehoard restore: database failed its integrity check; "
-              f"kept aside as {db_name}.corrupt-{stamp}")
+        print(f"homehoard restore: the database failed its integrity check; "
+              f"HomeHoard kept it as {db_name}.corrupt-{stamp}")
     # A WAL/SHM left beside a replaced main file would be replayed into it.
     for suffix in ("-wal", "-shm"):
         try:
@@ -307,8 +307,8 @@ def run(cmd, db_url, data_dir):
         print(f"homehoard backup: {cmd} failed: {exc}", file=sys.stderr)
         return 1
     except (OSError, sqlite3.Error) as exc:
-        print(f"homehoard backup: {cmd} failed ({exc.__class__.__name__}); is the "
-              f"data directory full or read-only? check {data_dir}/backups",
+        print(f"homehoard backup: {cmd} failed ({exc.__class__.__name__}); make "
+              f"sure that {data_dir}/backups is writable and has free space",
               file=sys.stderr)
         return 1
     return 0

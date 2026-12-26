@@ -197,7 +197,7 @@ def main() -> int:
                 # one path that returned silently: an operator reading the log
                 # could not tell "using the provisioned database" apart from
                 # "provisioning never ran".
-                _log("using the previously provisioned shared PostgreSQL")
+                _log("using the shared PostgreSQL database from an earlier start")
                 return 0
 
     # Don't strand existing data: if a populated SQLite DB is present and the
@@ -206,22 +206,22 @@ def main() -> int:
     # to move the data over. (With migrate_from_sqlite on we DO provision, and
     # _maybe_boot_migrate copies SQLite into the new database before serving.)
     if _existing_sqlite_has_data() and not settings.MIGRATE_FROM_SQLITE:
-        _log("use_shared_postgres is on but a local SQLite database already holds data; "
-             "staying on SQLite so nothing is stranded. Set migrate_from_sqlite: true as "
-             "well to copy it into the shared PostgreSQL on the next start")
+        _log("use_shared_postgres is on, but the local SQLite database has data, so HomeHoard "
+             "stays on SQLite. To copy the data to the shared PostgreSQL, turn on "
+             "migrate_from_sqlite and restart")
         return 0
 
     if not os.environ.get("SUPERVISOR_TOKEN"):
-        _log("use_shared_postgres is set but not running under Home Assistant; "
-             "staying on SQLite")
+        _log("use_shared_postgres works only in Home Assistant. "
+             "HomeHoard stays on SQLite")
         return 0
 
     cfg = _discovery_config()
     token = (settings.POSTGRES_PROVISION_TOKEN or (cfg or {}).get("token") or "").strip()
     if not token:
-        _log("no provisioning token available — set 'postgres_provision_token' to the "
-             "Shared PostgreSQL add-on's token (its Log/Settings shows it). "
-             "Staying on SQLite")
+        _log("there is no provisioning token, so HomeHoard stays on SQLite. Set "
+             "'postgres_provision_token' to the token of the Shared PostgreSQL "
+             "add-on (its Log or Settings shows it)")
         return 0
 
     # Candidates are http:// URLs on hosts the Supervisor reported for the exact
@@ -243,11 +243,11 @@ def main() -> int:
         fd = os.open(dsn_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(dsn)
-        _log("provisioned shared PostgreSQL; using it")
+        _log("created a shared PostgreSQL database and now uses it")
         return 0
 
-    _log("Shared PostgreSQL add-on not reachable; staying on SQLite "
-         "(will retry next start)")
+    _log("cannot reach the Shared PostgreSQL add-on, so HomeHoard stays on SQLite. "
+         "It tries again at the next start")
     return 0
 
 

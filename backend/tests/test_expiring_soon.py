@@ -73,7 +73,7 @@ def test_expiry_window_is_inclusive_and_expired_items_stay_listed(auth_client, a
         (today_id, "Yogurt", TODAY.isoformat(), False),
         (last_id, "Milk", last_day.isoformat(), False),
     ]
-    assert (f"Expired or expiring within {EXPIRING_SOON_DAYS} days (3): "
+    assert (f"Expired, or expires within {EXPIRING_SOON_DAYS} days (3): "
             f"Juice — expired {past.isoformat()}, Yogurt — {TODAY.isoformat()}, "
             f"Milk — {last_day.isoformat()}") in digest["text"]
     assert "Cream" not in digest["text"]
@@ -187,8 +187,8 @@ def test_the_expiring_line_follows_the_warranty_line_without_a_link(auth_client,
         app.config["PUBLIC_URL"] = ""
 
     lines = digest["text"].splitlines()
-    warranty_at = next(i for i, line in enumerate(lines) if line.startswith("Warranty expiring"))
-    expiring_at = next(i for i, line in enumerate(lines) if line.startswith("Expired or expiring"))
+    warranty_at = next(i for i, line in enumerate(lines) if line.startswith("Warranty expires"))
+    expiring_at = next(i for i, line in enumerate(lines) if line.startswith("Expired, or expires"))
     assert expiring_at == warranty_at + 1, "the expiring line belongs right after the warranty's"
     assert "http" not in lines[expiring_at], "no tap-through link, mirroring the warranty line"
 
