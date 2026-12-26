@@ -180,6 +180,7 @@ async function revoke(inv) {
 
 <template>
   <div class="page-head"><h1>Household</h1></div>
+  <p class="muted hh-lent">To see who has an item, open <router-link to="/checkouts">Checked out</router-link>.</p>
 
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="reload" />
@@ -288,6 +289,8 @@ async function revoke(inv) {
 </template>
 
 <style scoped>
+.hh-lent { margin: -14px 0 14px; }
+.hh-lent a { display: inline-block; padding: 11px 0; }
 .hh-head { padding: 20px 20px 12px; }
 .hh-sub { color: var(--muted); font-size: 0.82rem; margin-top: 2px; overflow-wrap: anywhere; }
 .hh-role-inline, .hh-created-inline { display: none; }

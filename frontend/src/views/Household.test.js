@@ -66,6 +66,12 @@ describe('the Household page', () => {
     await flushPromises()
   }
 
+  it('links to who has what, also for a member who is not an owner', async () => {
+    membersError = Object.assign(new Error('no'), { status: 403 })
+    await mountPage()
+    expect(wrapper.find('a[href="/checkouts"]').text()).toBe('Checked out')
+  })
+
   it('lists members with their role and marks you', async () => {
     await mountPage()
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)

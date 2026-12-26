@@ -62,7 +62,7 @@ const radio = (id) => wrapper.find(`input[type="radio"][value="${id}"]`)
 const tagRow = (name) => wrapper.findAll('label').find((l) => l.text().includes(name))
 const sheet = () => wrapper.find('.label-sheet')
 const cell = (name) => wrapper.findAll('.label-cell').find((c) => c.find('.label-name').text().includes(name))
-const printButton = () => wrapper.findAll('button').find((b) => /Print sheet|Preparing/.test(b.text()))
+const printButton = () => wrapper.findAll('button').find((b) => /Print$|Preparing/.test(b.text()))
 const sheetVars = () =>
   Object.fromEntries(SHEET_VARS.map((v) => [v, sheet().element.style.getPropertyValue(v)]))
 
@@ -523,7 +523,7 @@ describe('LabelSheet printing', () => {
 
     release()
     await flushPromises()
-    expect(printButton().text()).toContain('Print sheet')
+    expect(printButton().text()).toBe('🖨️ Print')
     expect(printButton().attributes('disabled')).toBeUndefined()
   })
 })
@@ -585,7 +585,7 @@ describe('LabelSheet failed images', () => {
 
     // The requests are done, so this is not a stuck "Preparing images" state;
     // it is a finished request that failed.
-    expect(printButton().text()).toContain('Print sheet')
+    expect(printButton().text()).toBe('🖨️ Print')
     expect(printButton().attributes('disabled')).toBeDefined()
     const banner = wrapper.find('.load-failed')
     expect(banner.attributes('role')).toBe('alert')
@@ -622,7 +622,7 @@ describe('LabelSheet failed images', () => {
 
     expect(wrapper.find('.load-failed').exists()).toBe(true)
     expect(cell('Cordless drill').find('img').exists()).toBe(false)
-    expect(printButton().text()).toContain('Print sheet')
+    expect(printButton().text()).toBe('🖨️ Print')
     expect(printButton().attributes('disabled')).toBeDefined()
   })
 

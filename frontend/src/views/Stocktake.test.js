@@ -207,6 +207,7 @@ describe('Stocktake', () => {
       await click('Apply 1 change')
       expect(ui.confirmRequest.body).toContain('The quantity of 1 missing item becomes 0 here. HomeHoard does not delete missing items.')
       expect(ui.confirmRequest.body).toContain('1 item that you did not count does not change.')
+      expect(ui.confirmRequest.body).toContain('After this, Undo is not available.')
       expect(api.post).not.toHaveBeenCalled()
       api.post.mockResolvedValueOnce({ ...server, status: 'applied', finishedAt: '2026-12-25T11:00:00+00:00', skipped: [] })
       ui.resolveConfirm(true)

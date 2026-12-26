@@ -29,6 +29,7 @@ const heading = ref(null)
 const rows = ref([])
 const busy = ref({})        // item id -> the label its button shows while a write is pending
 const bought = ref({})      // item id -> { res, before }: POST response + row as it was, while held
+const amounts = ref({})     // item id -> the amount the user entered, as text, until it is bought
 const multiPlaced = ref({}) // item id -> true once the server refused a tap (several placements)
 const lastClick = {}        // item id -> when its button was last clicked
 let lastTap = 0             // when a tap or Undo last started
@@ -55,7 +56,16 @@ const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).le
 // The "What counts here" line, phrased from the rules the rows actually carry;
 // null (no header) while the list is loading, empty, or reason-free.
 const header = computed(() => headerFor(rows.value))
-const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${r.suggestedQuantity}`)
+// How many a tap records: the suggestion, until the user enters another amount.
+const amountText = (r) => amounts.value[r.id] ?? String(r.suggestedQuantity)
+// null when it is not a purchase: blank, zero or less, or finer than the 3 decimals
+// the server keeps.
+function amountOf(r) {
+  const text = amountText(r).trim()
+  const n = Number(text)
+  return text && n > 0 && Number.isFinite(n) && Math.round(n * 1000) / 1000 === n ? n : null
+}
+const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${amountOf(r) ?? ''}`.trim())
 // Every row here is low; the server flags the ones also expiring soon (same
 // window as the digest), so the badge and the row flag share that one answer.
 const expiry = (r) => (r.isExpiringSoon ? expiryBadge(r.expiresOn) : null)
@@ -100,9 +110,21 @@ function tapRow(r) {
   const sameGesture = now - (lastClick[r.id] ?? 0) < SETTLE_MS
   lastClick[r.id] = now
   if (sameGesture || now - rowsMovedAt < SETTLE_MS || busy.value[r.id]) return
+  if (!bought.value[r.id] && amountOf(r) === null) {
+    ui.error(`Enter how many of “${r.name}” you bought. Use a number more than 0, with 3 decimals or less.`)
+    document.getElementById(`amount-${r.id}`)?.focus()
+    return
+  }
   lastTap = now
   if (bought.value[r.id]) undoBought(r)
   else markBought(r)
+}
+
+// Enter in the amount field buys that amount. Focus goes to the button first: the
+// field leaves the row when the purchase lands, and would take the focus with it.
+function enterAmount(r, event) {
+  event.target.closest('tr').querySelector('td:last-child button')?.focus()
+  tapRow(r)
 }
 
 async function markBought(r) {
@@ -110,15 +132,16 @@ async function markBought(r) {
   try {
     // The number on the button, not "whatever you suggest by now": the tap says
     // "I bought this many", and another client may have moved the suggestion.
-    const res = await api.post(`/restock/${r.id}/restocked`, { quantity: r.suggestedQuantity })
+    const res = await api.post(`/restock/${r.id}/restocked`, { quantity: amountOf(r) })
     writesDone++
+    delete amounts.value[r.id]
     refresh()
     // The response IS the row's new state, and no refresh can move it. So the
     // confirmation doesn't depend on that refresh ever coming back.
     bought.value[r.id] = { res, before: r }
     rows.value = rows.value.map((x) => (x.id === r.id ? res : x))
-    // Buying the suggestion clears an item, so this means the number on the button
-    // had gone out of date: someone used some since the list loaded.
+    // Buying the suggestion clears an item, so this means a smaller amount, or that
+    // someone used some since the list loaded.
     const stillLow = res.isLow ? ', which is still at or below its minimum' : ''
     ui.toast(`Added ${res.bought}. You now have ${res.onHand} of “${res.name}”${stillLow}`)
   } catch (e) {
@@ -179,6 +202,8 @@ async function undoBought(r) {
     <div class="grow"></div>
   </div>
   <p v-if="header" class="muted counts-header">{{ header }}</p>
+  <p v-if="!loading && !error && rows.length" class="muted counts-header">
+    Bought adds the amount to your stock. If you bought a different amount, change the number first.</p>
 
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
@@ -187,12 +212,12 @@ async function undoBought(r) {
 
   <div v-else class="card card-flush restock-table">
     <table>
-      <thead><tr><th>Item</th><th>On hand</th><th class="roomy-only">Restock at</th><th class="roomy-only">Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
+      <thead><tr><th>Item</th><th>On hand</th><th>Restock at</th><th>Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
         <tr v-for="r in rows" :key="r.id" class="clickable"
             :class="{ done: bought[r.id], expiring: r.isExpiringSoon, snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
-          <td>
+          <td class="what">
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
             <span v-if="expiry(r)" class="badge" :class="expiry(r).tone" style="margin-left:6px">{{ expiry(r).text }}</span>
             <RowReason :reason="r.reason" :row="r" />
@@ -204,15 +229,20 @@ async function undoBought(r) {
                              @snooze="snooze(r, $event)" @clear="clear(r)" />
             </div>
           </td>
-          <td>{{ r.onHand }}</td>
-          <td class="roomy-only">{{ r.threshold }}</td>
-          <td class="roomy-only">
+          <td data-label="On hand">{{ r.onHand }}</td>
+          <td data-label="Restock at">{{ r.threshold }}</td>
+          <!-- @click.stop: a tap in the field must not open the item. -->
+          <td class="buy" @click.stop>
             <span v-if="bought[r.id]" class="badge ok">Added {{ bought[r.id].res.bought }}</span>
-            <span v-else class="badge warn">＋{{ r.suggestedQuantity }}</span>
+            <span v-else-if="multiPlaced[r.id]" class="badge warn">＋{{ r.suggestedQuantity }}</span>
+            <input v-else :id="'amount-' + r.id" type="number" inputmode="decimal" min="0" step="any"
+                   :value="amountText(r)" :readonly="!!busy[r.id]" :aria-label="`Amount bought of ${r.name}`"
+                   @input="amounts[r.id] = $event.target.value" @focus="$event.target.select()"
+                   @keydown.enter.prevent="enterAmount(r, $event)" />
           </td>
           <!-- @click.stop like every action inside a clickable row: without it,
                recording a purchase would ALSO navigate to the item. -->
-          <td @click.stop style="text-align:right">
+          <td class="act" @click.stop>
             <router-link v-if="multiPlaced[r.id]" :id="'placements-' + r.id" :to="'/items/' + r.id">Edit placements</router-link>
             <!-- aria-disabled, not disabled: a disabled button drops keyboard focus,
                  and one element for every state keeps it through Bought, Adding, Undo. -->
@@ -229,14 +259,16 @@ async function undoBought(r) {
 
 <style scoped>
 /* The one-tap button must stay on screen, not behind a sideways scroll: when there
-   is no room the table drops to name, count and button (which says how many to
-   buy). A container query because the sidebar, not just the screen, sets the width.
+   is no room each row becomes a card, with the amount and the button on one line
+   that is as wide as the card. A container query because the sidebar, not just the screen, sets the width.
    The bottom margin clears the chat button (fixed, 24px up and 56px tall), which
    would otherwise sit on the last row's button at full scroll. */
 .restock-table { container-type: inline-size; margin-bottom: 80px; }
 /* The header line sits tight under the title and above the list. */
 .counts-header { margin: -14px 0 14px; }
 .restock-table .badge { white-space: nowrap; }
+.buy input { width: 84px; min-height: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+.act { text-align: right; }
 .restock-table tr.done td { color: var(--muted); }
 /* Low AND expiring: a warning edge on the row's first cell — the same visual
    language as the dashboard's "Needs attention" cards. Every row here is low,
@@ -246,6 +278,20 @@ async function undoBought(r) {
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
 .restock-table button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 @container (max-width: 560px) {
-  .roomy-only { display: none; }
+  thead { display: none; }
+  table, tbody { display: block; }
+  tr { display: grid; grid-template-columns: repeat(2, auto) 1fr; gap: 0 20px; padding: 14px 16px;
+    border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: none; }
+  td { padding: 3px 0; border: none; }
+  td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 0.82rem; }
+  .what { grid-column: 1 / -1; overflow-wrap: anywhere; }
+  .buy, .act { padding-top: 10px; align-self: center; }
+  .buy { grid-column: 1; }
+  .act { grid-column: 2 / -1; }
+  .buy input { min-height: 44px; }
+  .act button { width: 100%; min-height: 44px; }
+  .restock-table tr.expiring { border-left: 3px solid var(--warning); }
+  .restock-table tr.expiring td:first-child { border-left: none; }
 }
 </style>

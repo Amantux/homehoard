@@ -5,6 +5,7 @@ import { computed, ref } from 'vue'
 import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { binLabel } from '../locationTree'
 import BaseModal from './BaseModal.vue'
 
 const props = defineProps({
@@ -116,7 +117,7 @@ async function removeHolding(h) {
         <label class="field"><span>{{ mode === 'move' ? 'To' : 'Bin for the new units' }}</span>
           <select v-model="toBin" required>
             <option value="" disabled>(select a bin)</option>
-            <option v-for="b in targets" :key="b.id" :value="b.id">{{ b.name }}{{ inBin(b) ? ` (has ${inBin(b)})` : '' }}</option>
+            <option v-for="b in targets" :key="b.id" :value="b.id">{{ binLabel(b) }}{{ inBin(b) ? ` (has ${inBin(b)})` : '' }}</option>
             <option v-if="mode === 'move' && (from?.bin || from?.location)" :value="NO_BIN">No bin or location</option>
           </select></label>
         <label class="field">

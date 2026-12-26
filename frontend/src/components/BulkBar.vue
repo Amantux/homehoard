@@ -2,7 +2,8 @@
 // Actions for the selected items. It sticks to the BOTTOM of the page, after the
 // list, so it never moves a row that the user is about to tap. The actions that
 // are hard to reverse are in the menu, away from the first tap.
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { binLabel, locationOptions } from '../locationTree'
 
 const props = defineProps({
   count: { type: Number, required: true },
@@ -12,6 +13,7 @@ const props = defineProps({
   locations: { type: Array, default: () => [] },
   labels: { type: Array, default: () => [] },
 })
+const places = computed(() => locationOptions(props.locations))
 const emit = defineEmits(['clear', 'move', 'label', 'archive', 'insure', 'hide', 'delete'])
 
 const ARCHIVE_HELP = 'Archived items show only if you turn on Archived.'
@@ -60,10 +62,10 @@ const archiving = () => props.busy && props.busyLabel === 'Archived'
     <select :disabled="busy" aria-label="Move selected to" @change="pick($event, 'move')">
       <option value="">Move…</option>
       <optgroup label="Bins">
-        <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ b.name }}</option>
+        <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ binLabel(b) }}</option>
       </optgroup>
       <optgroup label="Locations">
-        <option v-for="l in locations" :key="'l' + l.id" :value="'loc:' + l.id">📍 {{ l.name }}</option>
+        <option v-for="l in places" :key="'l' + l.id" :value="'loc:' + l.id">📍 {{ l.path }}</option>
       </optgroup>
     </select>
     <select :disabled="busy || !labels.length" aria-label="Add label to selected"

@@ -14,6 +14,7 @@ import VaultPassphraseModal from '../components/VaultPassphraseModal.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
+import { locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -432,7 +433,7 @@ watch(expiring, (on) => {
     </div>
     <select v-model="locationFilter" aria-label="Filter by location">
       <option value="">All locations</option>
-      <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
+      <option v-for="l in locationOptions(locations)" :key="l.id" :value="l.id">{{ l.path }}</option>
     </select>
     <select v-model="labelFilter" aria-label="Filter by label">
       <option value="">All labels</option>

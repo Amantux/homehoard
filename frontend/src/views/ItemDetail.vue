@@ -16,6 +16,7 @@ import ItemPlacements from '../components/ItemPlacements.vue'
 import MaintenanceDone from '../components/MaintenanceDone.vue'
 import { useLoader } from '../components/useLoader'
 import { useCheckIn } from '../composables/useCheckIn'
+import { binLabel, locationOptions } from '../locationTree'
 
 const route = useRoute()
 const router = useRouter()
@@ -448,12 +449,12 @@ async function addMaint() {
                 <input type="number" min="0" v-model.number="item.targetQuantity" placeholder="—" /></label>
               <label class="field fill"><span>Bin</span>
                 <select v-model="binId" @change="onBinChange"><option value="">None</option>
-                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ b.name }}</option></select></label>
+                  <option v-for="b in bins" :key="b.id" :value="b.id">{{ binLabel(b) }}</option></select></label>
               <label class="field fill">
                 <span>Location{{ binId ? ' (from bin)' : '' }}</span>
                 <select v-model="locationId" :disabled="!!binId">
                   <option value="">None</option>
-                  <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option></select></label>
+                  <option v-for="l in locationOptions(locations)" :key="l.id" :value="l.id">{{ l.path }}</option></select></label>
             </div>
             <label class="field"><span>Labels</span>
               <select multiple v-model="selectedLabels" size="4">

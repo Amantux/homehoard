@@ -5,6 +5,7 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { LOAD_ERROR, useCameraScanner } from '../composables/useCameraScanner'
 import BaseModal from './BaseModal.vue'
+import { binLabel, locationOptions } from '../locationTree'
 
 const props = defineProps({ initialMode: { type: String, default: '' } })
 const emit = defineEmits(['close'])
@@ -217,10 +218,10 @@ onMounted(async () => {
           <select v-model="targetSel">
             <option value="">Scan or select a bin or location…</option>
             <optgroup label="Bins">
-              <option v-for="b in bins" :key="b.id" :value="'bin:'+b.id">🗃️ {{ b.name }}</option>
+              <option v-for="b in bins" :key="b.id" :value="'bin:'+b.id">🗃️ {{ binLabel(b) }}</option>
             </optgroup>
             <optgroup label="Locations">
-              <option v-for="l in locations" :key="l.id" :value="'loc:'+l.id">📍 {{ l.name }}</option>
+              <option v-for="l in locationOptions(locations)" :key="l.id" :value="'loc:'+l.id">📍 {{ l.path }}</option>
             </optgroup>
           </select>
         </label>

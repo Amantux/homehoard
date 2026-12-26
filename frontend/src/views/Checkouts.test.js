@@ -88,6 +88,18 @@ describe('Checkouts due badges', () => {
     expect(due.text()).toBe('—')
   })
 })
+describe('Checkouts on a phone', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('labels each value, because the cards have no header row, and names each button', async () => {
+    wrapper = await mountCheckouts([row()])
+    expect(wrapper.findAll('td').map((td) => td.attributes('data-label')))
+      .toEqual([undefined, 'Who', 'Since', 'Due', undefined])
+    expect(wrapper.find('.act button').attributes('aria-label')).toBe('Check in Drill')
+  })
+})
 describe('Checkouts snooze', () => {
   let wrapper
   beforeEach(() => setActivePinia(createPinia()))

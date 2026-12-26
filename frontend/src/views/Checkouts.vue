@@ -54,7 +54,7 @@ async function checkIn(row) {
   <EmptyState v-else-if="!rows.length" icon="📤" title="Nothing is checked out"
               hint="To lend an item, check it out on its page. It shows here until you check it in." />
 
-  <div v-else class="card card-flush">
+  <div v-else class="card card-flush lent-out">
     <table>
       <thead>
         <tr><th>Item</th><th>Who</th><th>Since</th><th>Due</th><th></th></tr>
@@ -62,7 +62,7 @@ async function checkIn(row) {
       <tbody>
         <tr v-for="r in sorted" :key="r.id" class="clickable" :class="{ snoozed: isSnoozed(r.snoozedUntil) }"
             @click="router.push('/items/' + r.id)">
-          <td>
+          <td class="what">
             <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
             <!-- Only an overdue lend nags, so only it (or one already snoozed)
                  offers a snooze. @click.stop: acting must not also navigate. -->
@@ -71,9 +71,9 @@ async function checkIn(row) {
                              @snooze="snooze(r, $event)" @clear="clear(r)" />
             </div>
           </td>
-          <td>{{ r.checkedOutTo || '—' }}</td>
-          <td>{{ shortDate(r.checkedOutAt) }}</td>
-          <td>
+          <td data-label="Who">{{ r.checkedOutTo || '—' }}</td>
+          <td data-label="Since">{{ shortDate(r.checkedOutAt) }}</td>
+          <td data-label="Due">
             <!-- Independent v-ifs, not an else-chain: the server guarantees
                  overdue/dueSoon are mutually exclusive, and the plain due date
                  shows only when neither badge is. -->
@@ -83,8 +83,8 @@ async function checkIn(row) {
           </td>
           <!-- @click.stop like every action inside a clickable row: without it,
                checking in would ALSO navigate to the item. -->
-          <td @click.stop style="text-align:right">
-            <button class="secondary sm" :disabled="checkingIn === r.id" @click="checkIn(r)">
+          <td class="act" @click.stop>
+            <button class="secondary sm" :aria-label="`Check in ${r.name}`" :disabled="checkingIn === r.id" @click="checkIn(r)">
               {{ checkingIn === r.id ? 'Checking in…' : '📥 Check in' }}
             </button>
           </td>
@@ -93,3 +93,23 @@ async function checkIn(row) {
     </table>
   </div>
 </template>
+
+<style scoped>
+.lent-out { container-type: inline-size; }
+.act { text-align: right; }
+/* No room for five columns: each row becomes a card with every value on it and a
+   full-width Check in, instead of a table that hides Due and the button behind a
+   sideways scroll. A container query because the sidebar sets the width too. The
+   header row goes, so each value shows its own label. */
+@container (max-width: 640px) {
+  thead { display: none; }
+  table, tbody { display: block; }
+  tr { display: block; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  tr:last-child { border-bottom: none; }
+  td { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; border: none; overflow-wrap: anywhere; }
+  td[data-label]::before { content: attr(data-label); flex: 0 0 56px; color: var(--muted); font-size: 0.82rem; }
+  .what { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 12px; }
+  .act { padding-top: 10px; }
+  .act button { flex: 1; min-height: 44px; justify-content: center; }
+}
+</style>

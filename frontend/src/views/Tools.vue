@@ -569,8 +569,8 @@ const actions = [
   <div class="card">
     <h2>QR label sheet</h2>
     <p class="muted">Print the HomeHoard QR codes of your items, bins and locations on one sheet. There are
-      three label sizes: address (3 in a row), small (4 in a row) and large (2 in a row).</p>
-    <router-link to="/labels/print"><button class="secondary">🖨️ Print sheet…</button></router-link>
+      three label sizes: standard (3 in a row), small (4 in a row) and large (2 in a row).</p>
+    <router-link to="/labels/print"><button class="secondary">🖨️ Open label sheet</button></router-link>
   </div>
 
   <div class="card">
