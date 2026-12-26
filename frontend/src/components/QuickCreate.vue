@@ -197,6 +197,7 @@ const taskItemId = ref('')
 const taskItemText = ref('')
 const taskItemBox = ref(null)
 const scheduledDate = ref('')
+const recurMonths = ref(null)
 const itemMatches = ref([])
 const taskItemOptions = computed(() => itemMatches.value.map((i) => (
   { id: i.id, label: i.name, sublabel: i.bin?.name || i.location?.name || '', detail: `ID ${i.assetId}`, createdAt: i.createdAt })))
@@ -276,6 +277,7 @@ function resetPerItem() {
   targetQuantity.value = null
   expiresOn.value = ''
   scheduledDate.value = ''
+  recurMonths.value = null
   pickedLabels.value = []
   suggestions.value = []
   parsedPlace.value = ''
@@ -341,6 +343,7 @@ async function submit(stay = false) {
     } else if (kind.value === 'task') {
       await api.post(`/items/${taskItemId.value}/maintenance`, {
         name: name.value, description: description.value, scheduledDate: scheduledDate.value || null,
+        recurMonths: recurMonths.value || null,
       })
       dest = '/maintenance'
     } else {
@@ -514,8 +517,13 @@ async function submit(stay = false) {
         <Field label="Item" :error="fieldErrors.item">
           <Combobox ref="taskItemBox" v-model="taskItemId" v-model:text="taskItemText" :options="taskItemOptions"
                     remote aria-label="Item" placeholder="Search items…" @search="searchItems" /></Field>
-        <label class="field" style="max-width:170px"><span>Scheduled</span>
-          <input type="date" v-model="scheduledDate" /></label>
+        <div class="row wrap top" style="gap:0 10px">
+          <label class="field" style="max-width:170px"><span>Scheduled</span>
+            <input type="date" v-model="scheduledDate" /></label>
+          <label class="field" style="max-width:170px"><span>Repeat every N months</span>
+            <input type="number" min="1" step="1" inputmode="numeric" v-model.number="recurMonths"
+                   placeholder="Does not repeat" /></label>
+        </div>
       </template>
 
       <!-- Barcode / QR — attach a code you can scan later -->

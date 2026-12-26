@@ -44,6 +44,24 @@ describe('Item page', () => {
     expect(w.text()).not.toContain('not checked out')
   })
 
+  it('a file can be marked as a receipt, and only an image as a photo', async () => {
+    const file = (id, type, title) => ({ id, type, document: { id: 'd' + id, title } })
+    const attachments = [file('a', 'photo', 'photo.jpg'), file('b', 'attachment', 'manual.pdf')]
+    await item({ attachments })
+    const selects = w.findAll('.file-kind')
+    expect(selects[1].findAll('option').map((o) => o.text())).toEqual(['Other file', 'Receipt', 'Manual', 'Warranty'])
+    api.put.mockResolvedValue({ ...base, attachments: [file('a', 'receipt', 'photo.jpg'), attachments[1]] })
+    await selects[0].setValue('receipt')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/items/i1/attachments/a', { type: 'receipt' })
+    expect(w.findAll('.file-kind')[0].element.value).toBe('receipt')
+    expect(w.find('.thumb img').exists()).toBe(true) // still a picture
+    api.put.mockRejectedValue(new Error('No connection.'))
+    await w.findAll('.file-kind')[1].setValue('manual')
+    await flushPromises()
+    expect(w.findAll('.file-kind')[1].element.value).toBe('attachment')
+  })
+
   it('an expired item says so and can be archived with Undo', async () => {
     await item({ expiresOn: addDays(localToday(), -5) })
     expect(w.find('.page-head .badge.danger').text()).toBe('Expired')

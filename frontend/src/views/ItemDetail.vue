@@ -306,7 +306,20 @@ async function uploadFile(file) {
 function upload(e) { uploadFile(e.target.files[0]) }
 function onCapture(file) { showCapture.value = false; uploadFile(file) }
 
-const FILE_KINDS = { photo: 'Photo', attachment: 'File', manual: 'Manual', warranty: 'Warranty', receipt: 'Receipt' }
+const FILE_KINDS = { photo: 'Photo', receipt: 'Receipt', manual: 'Manual', warranty: 'Warranty', attachment: 'Other file' }
+const isImage = (a) => a.type === 'photo' || /\.(jpe?g|png|gif|webp|avif|bmp)$/i.test(a.document.title || '')
+// A file that is not an image cannot be a photo. A kind that has no name here stays as it is.
+const kindsFor = (a) => Object.entries({ [a.type]: a.type, ...FILE_KINDS })
+  .filter(([kind]) => kind !== 'photo' || isImage(a))
+async function setKind(a, box) {
+  try {
+    item.value = await api.put(`/items/${id}/attachments/${a.id}`, { type: box.value })
+    ui.toast(`Changed to ${FILE_KINDS[box.value] || box.value}`)
+  } catch (e) {
+    box.value = a.type
+    ui.error(e.message || 'Cannot change the type of this file.')
+  }
+}
 async function makeMain(a) {
   try {
     item.value = await api.put(`/items/${id}/attachments/${a.id}`, { primary: true })
@@ -512,12 +525,17 @@ async function addMaint() {
       <div v-if="itemFiles.length" class="card-grid">
         <div v-for="a in itemFiles" :key="a.id" class="item-card" style="cursor:default">
           <div class="thumb">
-            <img v-if="a.type==='photo'" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
+            <img v-if="isImage(a)" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
             <span v-else>📄</span>
           </div>
           <div class="body">
             <div class="title" style="font-size:0.9rem">{{ a.document.title }}</div>
-            <div class="sub">{{ FILE_KINDS[a.type] || 'File' }}
+            <div class="sub">
+              <template v-if="a.type === 'video'">Video</template>
+              <select v-else class="file-kind" :value="a.type" :aria-label="`Type of ${a.document.title}`"
+                      @change="setKind(a, $event.target)">
+                <option v-for="[kind, name] in kindsFor(a)" :key="kind" :value="kind">{{ name }}</option>
+              </select>
               <span v-if="a.primary" class="badge ok">Main photo</span></div>
             <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
             <button v-if="a.type === 'photo' && !a.primary" type="button" class="secondary sm"
@@ -652,6 +670,8 @@ async function addMaint() {
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px;
   margin-bottom: 16px; border-color: var(--warning); }
 .notice p { flex: 1 1 220px; margin: 0; }
+.file-kind { width: auto; max-width: 100%; margin: 2px 0; }
+@media (pointer: coarse) { .file-kind { min-height: 44px; } }
 button.linklike { display: inline; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; }
 button.linklike:hover { background: none; text-decoration: underline; }
 @media (pointer: coarse) { button.linklike { min-height: 44px; padding: 0 8px; margin: -11px 0; } }
