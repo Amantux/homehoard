@@ -1194,6 +1194,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     DELETE          /groups/invitations/<inv_id>
     DELETE          /groups/members/<user_id>
     PUT             /groups/members/<user_id>/owner
+    POST            /groups/members/<user_id>/reset-password
     DELETE,PUT      /holdings/<holding_id>
     POST            /holdings/<holding_id>/move
     DELETE          /items/<item_id>

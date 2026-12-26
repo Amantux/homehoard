@@ -152,8 +152,9 @@ def create_app(config_object=Config):
 
     _register_request_context(app)
     _register_browser_origin_guards(app)
-    from .auth import enforce_read_only
+    from .auth import enforce_password_change, enforce_read_only
     app.before_request(enforce_read_only)  # after request-id: a 403 still gets an id
+    app.before_request(enforce_password_change)
     from . import backup_guard
     backup_guard.install(app)  # 503 for writes while an HA backup runs
     _register_blueprints(app)

@@ -88,6 +88,7 @@ def user_out(u):
         "isSuperuser": u.is_superuser,
         "groupId": u.group_id,
         "groupName": u.group.name if u.group else None,
+        "mustChangePassword": bool(u.must_change_password),
     }
 
 
