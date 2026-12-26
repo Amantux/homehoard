@@ -167,7 +167,7 @@ Confirmation: merge_duplicate_items deletes an item, so its first call only retu
 
 Vault: while the vault is locked, searches, lists and totals leave out hidden items, and a tool answers "no item matching" for one. Only unhide_items with the user's passphrase shows them. Ask for the passphrase; never guess it.
 
-New stock of an item that exists: record_purchase. A new item: create_item. To delete items, the user must use the HomeHoard app.
+New stock of an item that exists: record_purchase. A new item: create_item. To delete items, the user must use the HomeHoard app. A deleted item, bin or location is in the Trash there for 30 days, and only the app can restore it: if a tool cannot find a thing that the user knows, tell the user to look in the Trash.
 
 Tool families (each description starts with its family):
 {index}"""
@@ -897,7 +897,7 @@ def merge_duplicate_items(keep_name_or_id: str, source_name_or_id: str,
         "merged": source["name"],
         "quantity": merged.get("quantity"),
         "undo": merged.get("undo"),
-        "note": "The duplicate was deleted. To reverse this, call undo_merge "
+        "note": "The duplicate was deleted, and it is not in the Trash. To reverse this, call undo_merge "
                 "with the undo object above.",
     }
 
