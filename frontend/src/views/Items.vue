@@ -1,13 +1,16 @@
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { ITEM_VIEW } from '../storageKeys'
-import { money, expiryBadge } from '../format'
+import { money, expiryBadge, assetIdText } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
+import { useHidePassphrase } from '../composables/useHidePassphrase'
 import ItemCard from '../components/ItemCard.vue'
+import BulkBar from '../components/BulkBar.vue'
+import VaultPassphraseModal from '../components/VaultPassphraseModal.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
@@ -16,6 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUI()
 const confirm = useConfirm()
+const { asking, answer, ensurePassphrase } = useHidePassphrase()
 
 const items = ref([])
 const total = ref(0)
@@ -23,24 +27,61 @@ const locations = ref([])
 const bins = ref([])
 const labels = ref([])
 
-const q = ref(route.query.q || '')
+// The search, filters, sort, page and view all live in the URL query, so Back,
+// a reload and a shared link show the same list. readQuery() is the one reader
+// and toQuery() the one writer. A value at its default stays out of the URL.
+const SORTS = ['name', 'createdAt', 'updatedAt', 'purchasePrice', 'expiresOn']
+const q = ref('')
 // Data-completeness gap filter (?missing=<gap> from the Report's completeness
 // card): narrows the list to the items lacking that key fact.
-const missing = ref(route.query.missing || '')
+const missing = ref('')
 // ?expiring=true (the dashboard's "expired or expiring" row): only items that
 // have expired or expire within 30 days, soonest first.
-const expiring = ref(route.query.expiring === 'true')
+const expiring = ref(false)
 const locationFilter = ref('')
 const labelFilter = ref('')
 // The dropdown always says how the list is sorted, and that is always what is
 // sent: the expiring filter starts on "Expiry date" (soonest first), and
 // picking "Name" there really sorts by name.
-const orderBy = ref(expiring.value ? 'expiresOn' : 'name')
+const orderBy = ref('name')
 const includeArchived = ref(false)
+const view = ref('grid')
+const page = ref(1)
+const defaultSort = () => (expiring.value ? 'expiresOn' : 'name')
+
+function readQuery(query) {
+  const text = (v) => String((Array.isArray(v) ? v[0] : v) || '')
+  q.value = text(query.q)
+  missing.value = text(query.missing)
+  expiring.value = query.expiring === 'true'
+  locationFilter.value = text(query.location)
+  labelFilter.value = text(query.label)
+  includeArchived.value = query.archived === 'true'
+  const sort = text(query.sort)
+  orderBy.value = SORTS.includes(sort) && (sort !== 'expiresOn' || expiring.value) ? sort : defaultSort()
+  view.value = text(query.view) || localStorage.getItem(ITEM_VIEW) || 'grid'
+  page.value = Math.max(1, parseInt(text(query.page), 10) || 1)
+}
+function toQuery() {
+  const out = {}
+  if (q.value) out.q = q.value
+  if (missing.value) out.missing = missing.value
+  if (expiring.value) out.expiring = 'true'
+  if (locationFilter.value) out.location = locationFilter.value
+  if (labelFilter.value) out.label = labelFilter.value
+  if (includeArchived.value) out.archived = 'true'
+  if (orderBy.value !== defaultSort()) out.sort = orderBy.value
+  // Grid is the default, but say it when the URL said something else before.
+  if (view.value !== 'grid' || route.query.view) out.view = view.value
+  if (page.value > 1) out.page = String(page.value)
+  return out
+}
+readQuery(route.query)
+
+// True when nothing matched the search text, so the list shows near matches.
+const similar = ref(false)
 const vault = ref({ configured: false, locked: true, hiddenCount: 0 })
 const isOwner = ref(false)
-const view = ref(localStorage.getItem(ITEM_VIEW) || 'grid')
-const page = ref(1)
 const pageSize = 24
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
@@ -62,8 +103,6 @@ const expiry = (i) => expiryBadge(i.expiresOn)
 // live refresh, prunes it to ids still in the list, so a bulk action can never
 // touch an item the user can't see and a refresh never wipes a selection.
 const selected = ref(new Set())
-const moveTarget = ref('')
-const labelTarget = ref('')
 const busy = ref(false)
 const busyLabel = ref('') // which bulk action is running, for the pending button label
 
@@ -93,6 +132,7 @@ function clearSelection() {
 function setView(v) {
   view.value = v
   localStorage.setItem(ITEM_VIEW, v)
+  syncUrl()
 }
 
 function resetFilters() {
@@ -106,7 +146,10 @@ function resetFilters() {
 
 async function fetchItems() {
   const params = new URLSearchParams()
-  if (q.value) params.set('q', q.value)
+  if (q.value) {
+    params.set('q', q.value)
+    params.set('similar', 'true')
+  }
   if (missing.value) params.set('missing', missing.value)
   if (expiring.value) params.set('expiring', 'true')
   if (locationFilter.value) params.set('locations', locationFilter.value)
@@ -118,6 +161,13 @@ async function fetchItems() {
   const res = await api.get('/items?' + params.toString())
   items.value = res.items
   total.value = res.total
+  similar.value = !!res.similar
+  // The list got shorter (or a link named a page that is gone): show the last page.
+  if (!res.items.length && res.total && page.value > 1) {
+    page.value = pages.value
+    syncUrl()
+    return fetchItems()
+  }
   const ids = new Set(res.items.map((i) => i.id))
   selected.value = new Set([...selected.value].filter((id) => ids.has(id)))
 }
@@ -137,12 +187,26 @@ const { loading, error, reload: load } = useLoader(async () => {
     facetsLoaded = true
   }
   await fetchItems()
+  restoreScroll()
 })
+
+// Back: the router restores the position before the items are here, when the page
+// is still too short to scroll that far. Do it once more when the list shows.
+let savedScroll = window.history.state?.scroll
+async function restoreScroll() {
+  const to = savedScroll
+  savedScroll = null
+  if (!to?.top) return
+  await nextTick()
+  await nextTick()
+  window.scrollTo(to.left || 0, to.top)
+}
 
 // --- Bulk actions ---------------------------------------------------------
 // The API has no batch endpoint; at home-inventory scale a handful of
 // sequential PATCH/DELETE calls is fine. We run them in order, then reload.
-async function runBulk(label, fn) {
+// `undo(item)` returns the PATCH that puts one item back. It adds Undo to the toast.
+async function runBulk(label, fn, undo) {
   const targets = selectedItems.value
   if (!targets.length || busy.value) return
   busy.value = true
@@ -153,7 +217,8 @@ async function runBulk(label, fn) {
       await fn(it)
       ok++
     }
-    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`)
+    ui.toast(`${label} ${ok} item${ok === 1 ? '' : 's'}`, 'success', undo
+      ? { action: { label: 'Undo', run: () => undoBulk(targets, undo) } } : undefined)
   } catch (e) {
     // Persistent error toast (see ui.toast): names how many succeeded so a
     // partial failure can't be missed. Successful items are reflected by the
@@ -171,10 +236,23 @@ async function runBulk(label, fn) {
   }
 }
 
-async function moveSelected() {
-  const val = moveTarget.value
-  moveTarget.value = ''
-  if (!val) return
+// The page can be gone when Undo is selected (the toast outlives it), so this
+// touches only the API and the shared refresh signal.
+async function undoBulk(targets, undo) {
+  let ok = 0
+  try {
+    for (const it of targets) {
+      await api.patch('/items/' + it.id, undo(it))
+      ok++
+    }
+    ui.toast(`Restored ${ok} item${ok === 1 ? '' : 's'}`)
+  } catch (e) {
+    ui.error(`Restored ${ok} of ${targets.length} items, then an error stopped the action: ${e.message}`)
+  }
+  ui.dataChanged()
+}
+
+async function moveSelected(val) {
   const [kind, id] = val.split(':')
   const dest = (kind === 'bin' ? bins.value : locations.value).find((x) => x.id === id)
   const name = dest?.name || 'destination'
@@ -183,10 +261,7 @@ async function moveSelected() {
   await runBulk(`Moved to ${prefix}${name}:`, (it) => api.patch('/items/' + it.id, patch))
 }
 
-async function labelSelected() {
-  const id = labelTarget.value
-  labelTarget.value = ''
-  if (!id) return
+async function labelSelected(id) {
   const name = labels.value.find((l) => l.id === id)?.name || 'label'
   await runBulk(`Added label “${name}”:`, (it) => {
     const ids = Array.from(new Set([...(it.labels || []).map((l) => l.id), id]))
@@ -198,77 +273,32 @@ async function archiveSelected() {
   const n = selectedItems.value.length
   if (!await confirm({ confirmLabel: 'Archive', title: `Archive ${n} item${n === 1 ? '' : 's'}?`, body: 'Archived items do not show in the list unless you turn on Archived. This does not delete them.' }))
     return
-  await runBulk('Archived', (it) => api.patch('/items/' + it.id, { archived: true }))
+  await runBulk('Archived', (it) => api.patch('/items/' + it.id, { archived: true }),
+    (it) => ({ archived: !!it.archived }))
+}
+
+async function insureSelected() {
+  await runBulk('Marked as insured:', (it) => api.patch('/items/' + it.id, { insured: true }),
+    (it) => ({ insured: !!it.insured }))
 }
 
 async function hideSelected() {
   const n = selectedItems.value.length
   if (!await confirm({ confirmLabel: 'Hide in vault', title: `Hide ${n} item${n === 1 ? '' : 's'} in the vault?`, body: 'Hidden items do not show in any list, search or total until you unlock the vault with the passphrase. This does not delete them.' }))
     return
-  // The server hides nothing without a passphrase, as nothing could show it again: an
-  // owner sets one here, as a step of the same action.
-  if (!vault.value.configured) await loadVault()
-  if (!vault.value.configured) {
-    if (!isOwner.value) {
-      ui.error('Nothing was hidden, because there is no vault passphrase. Ask a household owner to set one on the Items page.')
-      return
-    }
-    if (!await setVaultPassphrase({ hiding: true })) return
-  }
+  if (!await ensurePassphrase()) return
   await runBulk('Hidden', (it) => api.patch('/items/' + it.id, { hidden: true }))
   await loadVault()
 }
 
 // The escape hatch: without this a misfired hide would only be recoverable by
 // asking the agent, which is a bad place for the sole recovery path to live.
-async function unlockVault() {
-  // No vault yet? Offer to create one. Without this the flow dead-ends: the
-  // prompt appears, the server answers "no passphrase is set", and there is
-  // nowhere in the app to set one.
-  if (!vault.value.configured) return setVaultPassphrase()
-  const phrase = prompt('Enter the vault passphrase to show the hidden items:')
-  if (!phrase) return
-  try {
-    await api.post('/vault/unlock', { phrase })
-    await loadVault(); await load()
-  } catch (e) {
-    ui.error(e.status === 403 ? 'The passphrase is not correct.'
-      : e.status === 429 ? 'Too many attempts. Wait, then try again.'
-      : (e.message || 'Cannot unlock the vault.'))
-  }
-}
-
-// hiding: a step of a hide, whose own toast follows; a count here would be out of date.
-async function setVaultPassphrase({ hiding = false } = {}) {
-  const changing = vault.value.configured
-  const phrase = prompt(changing
-    ? 'Enter the new vault passphrase:'
-    : 'If you forget this passphrase, you cannot get the hidden items back. Enter a vault passphrase:')
-  if (!phrase) return false
-  if (prompt('Enter the passphrase again:') !== phrase) {
-    ui.error('The two passphrases are not the same. Nothing changed.')
-    return false
-  }
-  const body = { phrase }
-  if (changing) {
-    // The server requires this too; asking here just gives a clearer failure.
-    body.currentPhrase = prompt('Enter the current passphrase:') || ''
-  }
-  try {
-    await api.post('/vault/passphrase', body)
-    await loadVault(); await load()
-    const n = vault.value.hiddenCount
-    ui.toast(changing ? 'Vault passphrase changed. The vault is now locked for everyone, you included.'
-      : n && !hiding ? `Vault passphrase set. To see ${hiddenItems(n)}, select 🔒 ${n} hidden.` : 'Vault passphrase set.')
-    return true
-  } catch (e) {
-    // Both are 403 (a 401 would read as "signed out"); the server body tells
-    // a wrong current passphrase apart from a non-owner.
-    ui.error(e.status === 403 && /passphrase/.test(e.message || '') ? 'The current passphrase is not correct.'
-      : e.status === 403 ? 'Only a household owner can set the vault passphrase.'
-      : (e.message || 'Cannot set the passphrase.'))
-    return false
-  }
+// No vault yet? The same button offers to create one, or the flow dead-ends on
+// "no passphrase is set" with nowhere in the app to set it.
+const passphraseMode = ref('') // '', 'unlock', 'set' or 'change': the open dialog
+async function passphraseDone() {
+  passphraseMode.value = ''
+  await loadVault(); await load()
 }
 
 // Forgot the passphrase: the way back, at the price of what's inside. The server's preview
@@ -322,80 +352,102 @@ async function deleteSelected() {
   await runBulk('Deleted', (it) => api.del('/items/' + it.id))
 }
 
-let timer
-watch([q, missing, expiring, locationFilter, labelFilter, orderBy, includeArchived], () => {
+// The URL follows the state with replace, so typing adds no history entries. Both
+// wait for the same pause: browsers limit how often a page may do this.
+let timer = null
+let syncedQuery = JSON.stringify(toQuery())
+const home = route.path
+function syncUrl() {
+  const query = toQuery()
+  syncedQuery = JSON.stringify(query)
+  if (route.path === home) router.replace({ path: home, query, hash: route.hash })
+}
+function stopTimer() {
+  clearTimeout(timer)
+  timer = null
+}
+const filterKey = () => JSON.stringify([q.value, missing.value, expiring.value, locationFilter.value,
+  labelFilter.value, orderBy.value, includeArchived.value])
+let appliedKey = filterKey()
+watch(filterKey, (key) => {
+  if (key === appliedKey) return // readQuery() set these, and loads them itself
+  appliedKey = key
   clearSelection()
   page.value = 1
-  clearTimeout(timer)
-  timer = setTimeout(load, 250)
+  stopTimer()
+  timer = setTimeout(() => {
+    timer = null
+    syncUrl()
+    load()
+  }, 250)
 })
+function goToPage(n) {
+  page.value = n
+  syncUrl()
+  load()
+}
+// The query changed from outside: a link to Items while Items is open. Our own
+// replace comes back here too, and must not overwrite what was typed since.
+watch(() => route.query, (query) => {
+  if (route.path !== home || JSON.stringify(query) === syncedQuery) return
+  stopTimer()
+  readQuery(query)
+  syncedQuery = JSON.stringify(toQuery())
+  appliedKey = filterKey()
+  clearSelection()
+  load()
+})
+// A replace during a navigation would cancel it, so leaving drops a waiting one.
+const offLeave = router.beforeEach((to) => { if (to.path !== home) stopTimer() })
+onBeforeUnmount(() => { offLeave(); stopTimer() })
+
 loadVault()
 // Hides what only an owner can do; the server enforces it either way.
 api.get('/me').then((me) => { isOwner.value = !!me.isOwner }).catch(() => {})
-watch(page, load)
-watch(() => route.query.q, (v) => { if (v !== q.value) { q.value = v || '' } })
-watch(() => route.query.missing, (v) => { if (v !== missing.value) { missing.value = v || '' } })
-watch(() => route.query.expiring, (v) => { expiring.value = v === 'true' })
 // "Expiry date" is offered only with the expiring filter (every row then has a
-// date): turning the filter on starts it soonest first unless a sort was
-// picked, and turning it off falls back from a sort that is no longer offered.
+// date): turning the filter off falls back from a sort that is no longer offered.
 watch(expiring, (on) => {
-  if (on && orderBy.value === 'name') orderBy.value = 'expiresOn'
   if (!on && orderBy.value === 'expiresOn') orderBy.value = 'name'
 })
 
 </script>
 
 <template>
-  <div class="page-head">
+  <div class="page-head items-head">
     <h1>Items</h1>
     <span class="badge">{{ total }}</span>
     <div class="grow"></div>
-    <div class="row" style="gap:2px;border:1px solid var(--border);border-radius:9px;padding:2px">
+    <div class="row view-switch" role="group" aria-label="View">
       <button class="sm" :class="view === 'grid' ? '' : 'ghost'" title="Grid view"
-              aria-label="Grid view" @click="setView('grid')">▦</button>
-      <button class="sm" :class="view === 'table' ? '' : 'ghost'" title="Table view"
-              aria-label="Table view" @click="setView('table')">☰</button>
+              aria-label="Grid view" :aria-pressed="view === 'grid'" @click="setView('grid')">▦</button>
+      <button class="sm" :class="view !== 'grid' ? '' : 'ghost'" title="Table view"
+              aria-label="Table view" :aria-pressed="view !== 'grid'" @click="setView('table')">☰</button>
     </div>
     <button @click="ui.openCreate('item')">＋ New item</button>
   </div>
 
-  <div class="toolbar">
-    <div style="position:relative;flex:1;min-width:200px;max-width:340px">
-      <input v-model="q" placeholder="Search…" aria-label="Search items" />
+  <div class="toolbar items-toolbar">
+    <div class="search-box">
+      <input v-model="q" type="search" placeholder="Search…" aria-label="Search items" />
     </div>
-    <select v-model="locationFilter" style="width:auto" aria-label="Filter by location">
+    <select v-model="locationFilter" aria-label="Filter by location">
       <option value="">All locations</option>
       <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name }}</option>
     </select>
-    <select v-model="labelFilter" style="width:auto" aria-label="Filter by label">
+    <select v-model="labelFilter" aria-label="Filter by label">
       <option value="">All labels</option>
       <option v-for="l in labels" :key="l.id" :value="l.id">{{ l.name }}</option>
     </select>
-    <select v-model="orderBy" style="width:auto" aria-label="Sort by">
+    <select v-model="orderBy" aria-label="Sort by">
       <option value="name">Name</option>
       <option value="createdAt">Newest</option>
       <option value="updatedAt">Recently updated</option>
       <option value="purchasePrice">Price</option>
       <option v-if="expiring" value="expiresOn">Expiry date</option>
     </select>
-    <label class="row" style="gap:6px;font-size:0.85rem">
+    <label class="row archived">
       <input type="checkbox" v-model="includeArchived" /> Archived
     </label>
-    <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
-         feature discoverable; showing what they are would defeat it. -->
-    <button v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="ghost sm"
-            :title="!vault.configured ? 'Set a passphrase to use the vault'
-              : vault.locked ? 'Unlock the vault to show the hidden items' : 'Hidden items show for 12 hours, or until you lock the vault'"
-            @click="vault.locked ? unlockVault() : lockVault()">
-      {{ !vault.configured ? '🔑 Set vault passphrase'
-         : vault.locked ? `🔒 ${vault.hiddenCount} hidden` : '🔓 Lock vault' }}
-    </button>
-    <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
-            @click="setVaultPassphrase()">Change passphrase</button>
-    <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
-            title="Use this if you forgot the passphrase. It deletes the hidden items."
-            @click="resetVault">Reset vault</button>
     <span v-if="expiring" class="chip" title="The list shows only items that expired or that expire within 30 days">Expired or expiring</span>
     <span v-if="missing" class="chip" :title="`The list shows only items without this information`">{{ missingLabel }}</span>
     <button v-if="hasFilters" class="ghost sm" @click="resetFilters">Clear filters</button>
@@ -407,31 +459,25 @@ watch(expiring, (on) => {
     {{ isOwner ? 'Select 🔑 Set vault passphrase, then unlock the vault.' : 'Ask a household owner to set one on the Items page.' }}
   </div>
 
-  <!-- Bulk action bar: appears when one or more items are selected -->
-  <div v-if="selected.size" class="bulk-bar" role="region" aria-label="Bulk actions">
-    <button class="ghost icon-btn" title="Clear selection" aria-label="Clear selection"
-            @click="clearSelection">✕</button>
-    <strong>{{ selected.size }} selected</strong>
-    <div class="grow"></div>
-    <select v-model="moveTarget" :disabled="busy" aria-label="Move selected to"
-            style="width:auto" @change="moveSelected">
-      <option value="">Move to…</option>
-      <optgroup label="Bins">
-        <option v-for="b in bins" :key="'b' + b.id" :value="'bin:' + b.id">🗃️ {{ b.name }}</option>
-      </optgroup>
-      <optgroup label="Locations">
-        <option v-for="l in locations" :key="'l' + l.id" :value="'loc:' + l.id">📍 {{ l.name }}</option>
-      </optgroup>
-    </select>
-    <select v-model="labelTarget" :disabled="busy || !labels.length" aria-label="Add label to selected"
-            style="width:auto" @change="labelSelected">
-      <option value="">Add label…</option>
-      <option v-for="l in labels" :key="l.id" :value="l.id">🏷️ {{ l.name }}</option>
-    </select>
-    <button class="secondary sm" :disabled="busy" @click="archiveSelected">{{ busy && busyLabel === 'Archived' ? 'Archiving…' : 'Archive' }}</button>
-    <button class="secondary sm" :disabled="busy" @click="hideSelected">{{ busy && busyLabel === 'Hidden' ? 'Hiding…' : 'Hide' }}</button>
-    <button class="danger secondary sm" :disabled="busy" @click="deleteSelected">{{ busy && busyLabel === 'Deleted' ? 'Deleting…' : 'Delete' }}</button>
+  <!-- Vault: a COUNT only. Showing that hidden items exist is what makes the
+       feature discoverable; showing what they are would defeat it. Its own line,
+       not a filter among filters. -->
+  <div v-if="vault.hiddenCount || !vault.locked || vault.configured || isOwner" class="vault-row">
+    <button class="secondary sm"
+            @click="!vault.locked ? lockVault() : passphraseMode = vault.configured ? 'unlock' : 'set'">
+      {{ !vault.configured ? '🔑 Set vault passphrase'
+         : vault.locked ? `🔒 Unlock vault (${vault.hiddenCount} hidden)` : '🔓 Lock vault' }}
+    </button>
+    <button v-if="vault.configured" class="ghost sm" title="Change the vault passphrase"
+            @click="passphraseMode = 'change'">Change passphrase</button>
+    <button v-if="isOwner && vault.locked && vault.configured" class="ghost sm"
+            title="Use this if you forgot the passphrase. It deletes the hidden items."
+            @click="resetVault">Reset vault</button>
+    <span v-if="!vault.configured" class="muted">The vault hides items from all lists and totals until you unlock it.</span>
   </div>
+  <VaultPassphraseModal v-if="asking" mode="set" @close="answer(false)" @done="answer(true)" />
+  <VaultPassphraseModal v-if="passphraseMode" :mode="passphraseMode"
+                        @close="passphraseMode = ''" @done="passphraseDone" />
 
   <div v-if="loading && !items.length" class="card-grid">
     <div v-for="i in 8" :key="i" class="skeleton" style="height:190px"></div>
@@ -440,6 +486,7 @@ watch(expiring, (on) => {
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
   <template v-else-if="items.length">
+    <p v-if="similar" class="similar" role="status">No exact match. Similar items:</p>
     <!-- Select-all affordance -->
     <label class="select-all">
       <input type="checkbox" :checked="allOnPageSelected"
@@ -453,14 +500,13 @@ watch(expiring, (on) => {
           <input type="checkbox" :checked="isSelected(i.id)"
                  :aria-label="'Select ' + i.name" @change="toggle(i.id)" />
         </label>
-        <ItemCard :item="i" />
-        <div v-if="expiry(i)" class="grid-expiry">
-          <span class="badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
-        </div>
+        <ItemCard :item="i">
+          <span v-if="expiry(i)" class="badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
+        </ItemCard>
       </div>
     </div>
 
-    <div v-else class="card card-flush">
+    <div v-else class="card card-flush items-table">
       <table>
         <thead>
           <tr>
@@ -469,7 +515,7 @@ watch(expiring, (on) => {
                      :indeterminate.prop="someSelected"
                      aria-label="Select all on page" @change="toggleAll" />
             </th>
-            <th>Name</th><th>Location</th><th>Labels</th><th>Qty</th><th>Price</th><th>Asset</th>
+            <th>Name</th><th>Location</th><th class="wide-only">Labels</th><th>Qty</th><th class="wide-only">Price</th><th class="wide-only">Asset ID</th>
           </tr>
         </thead>
         <tbody>
@@ -491,22 +537,22 @@ watch(expiring, (on) => {
             <td @click.stop>
               <router-link v-if="i.bin" :to="'/bins/' + i.bin.id">🗃️ {{ i.bin.name }}</router-link>
               <router-link v-else-if="i.location" :to="'/locations/' + i.location.id">{{ i.location.name }}</router-link>
-              <template v-else>—</template>
+              <span v-else class="muted">No location</span>
             </td>
-            <td><span v-for="l in i.labels" :key="l.id" class="chip"
+            <td class="wide-only"><span v-for="l in i.labels" :key="l.id" class="chip"
                 :style="l.color ? { background: l.color+'22', color: l.color } : {}">{{ l.name }}</span></td>
             <td>{{ i.quantity }}</td>
-            <td>{{ money(i.purchasePrice) }}</td>
-            <td class="muted">{{ i.assetId }}</td>
+            <td class="wide-only">{{ money(i.purchasePrice) }}</td>
+            <td class="muted wide-only">{{ assetIdText(i.assetId) || '—' }}</td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <div v-if="pages > 1" class="row" style="justify-content:center;margin-top:20px;gap:10px">
-      <button class="secondary sm" :disabled="page <= 1" @click="page--">← Prev</button>
+      <button class="secondary sm" :disabled="page <= 1" @click="goToPage(page - 1)">← Prev</button>
       <span class="muted">Page {{ page }} / {{ pages }}</span>
-      <button class="secondary sm" :disabled="page >= pages" @click="page++">Next →</button>
+      <button class="secondary sm" :disabled="page >= pages" @click="goToPage(page + 1)">Next →</button>
     </div>
   </template>
 
@@ -525,10 +571,55 @@ watch(expiring, (on) => {
       <button @click="ui.openCreate('item')">＋ Add your first item</button>
     </EmptyState>
   </div>
+
+  <!-- After the list, so it cannot move a row under the finger -->
+  <BulkBar v-if="selected.size" :count="selected.size" :busy="busy" :busy-label="busyLabel"
+           :bins="bins" :locations="locations" :labels="labels"
+           @clear="clearSelection" @move="moveSelected" @label="labelSelected"
+           @archive="archiveSelected" @insure="insureSelected" @hide="hideSelected"
+           @delete="deleteSelected" />
 </template>
 
 <style scoped>
-/* The expiry badge rides under the grid card, clear of the select checkbox
-   and the card's own link layer. */
-.grid-expiry { margin-top: 6px; }
+.view-switch { gap: 2px; border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+.search-box { flex: 1; min-width: 200px; max-width: 340px; }
+.items-toolbar { margin-bottom: 12px; }
+.items-toolbar select { width: auto; }
+.archived { gap: 6px; font-size: 0.85rem; }
+.vault-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 14px; font-size: 0.82rem; }
+.vault-row .muted { flex: 1 1 180px; }
+.similar { margin: 0 0 8px; font-weight: 600; }
+
+@media (max-width: 720px) {
+  .items-head { gap: 8px; margin-bottom: 12px; }
+  .items-head .grow { display: none; }
+  .items-head button { min-height: 44px; padding: 0 12px; }
+  .view-switch { margin-left: auto; }
+  .view-switch { padding: 0; }
+  .view-switch button { min-width: 44px; justify-content: center; }
+  .items-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+  .items-toolbar > * { min-height: 44px; }
+  .items-toolbar .search-box { grid-column: 1 / -1; max-width: none; min-width: 0; }
+  .items-toolbar .search-box input, .items-toolbar select { width: 100%; height: 44px; }
+  .items-toolbar .archived { padding: 0 4px; }
+  .items-toolbar .chip { min-height: 0; justify-self: start; align-self: center; }
+  .vault-row { margin-bottom: 4px; gap: 6px; }
+  .vault-row button { min-height: 44px; }
+  .vault-row .muted { flex-basis: 110px; font-size: 0.75rem; line-height: 1.35; }
+  .select-all { min-height: 44px; margin-bottom: 0; }
+
+  /* The checkbox gets a column of its own: 44px wide, as high as the row. */
+  .select-wrap { padding-left: 40px; }
+  .select-wrap .select-check {
+    top: 0; bottom: 0; left: -8px; width: 48px; height: auto;
+    background: none; border: none; box-shadow: none;
+  }
+  .select-wrap .select-check input { width: 18px; height: 18px; }
+
+  .items-table .wide-only { display: none; }
+  .items-table th, .items-table td { padding: 11px 8px; }
+}
+@media (max-width: 374px) {
+  .items-table th, .items-table td { padding: 11px 4px; }
+}
 </style>

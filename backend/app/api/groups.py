@@ -181,6 +181,11 @@ def statistics():
                 1 for i in items if i.lifetime_warranty or i.warranty_expires
             ),
             "totalItemPrice": money.out(total_price),
+            # The rows GET /items?missing=value lists: visible, and not archived.
+            "itemsWithoutValue": sum(
+                1 for i in items if not i.archived
+                and not money.out(money.line_total(i.purchase_price, i.quantity))
+            ),
         }
     )
 

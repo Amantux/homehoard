@@ -1,8 +1,9 @@
 from flask import Blueprint, jsonify, abort
 
 from ..extensions import db
-from ..models import Label
+from ..models import Item, Label
 from ..auth import login_required, current_group
+from ..services import vault
 from ._scoping import get_owned_or_404
 from ._validation import list_limit, json_body
 from ..schemas.serializers import label_out, label_summary
@@ -19,10 +20,22 @@ def _get(label_id):
 @login_required
 def list_labels():
     """Labels in this group (bare array). ``?limit=`` caps the result
-    (1..1000; omitted = all, non-integer ignored). Ordered by name, id."""
+    (1..1000; omitted = all, non-integer ignored). Ordered by name, id. Each has its ``itemCount``."""
     labels = (db.session.query(Label).filter_by(group_id=current_group().id)
               .order_by(Label.name, Label.id).limit(list_limit()).all())
-    return jsonify([label_summary(lbl) for lbl in labels])
+    counts = _item_counts(current_group().id)
+    return jsonify([{**label_summary(lbl), "itemCount": counts.get(lbl.id, 0)}
+                    for lbl in labels])
+
+
+def _item_counts(gid) -> dict:
+    """Items per label id, as the Items page lists them for that label: no archived
+    ones, and no hidden ones while the vault is locked."""
+    q = vault.visible(db.session.query(Item).filter(Item.group_id == gid,
+                                                    Item.archived.is_(False)))
+    rows = (q.join(Item.labels).with_entities(Label.id, db.func.count(Item.id))
+            .group_by(Label.id))
+    return dict(rows.all())
 
 
 def _owned_parent(parent_id):

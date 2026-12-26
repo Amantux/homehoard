@@ -358,7 +358,7 @@ describe('Report inventory data-completeness', () => {
   it('links every missing gap to the item list filter', async () => {
     const { wrapper: w } = await mountReport('/reports/inventory')
     wrapper = w
-    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+    const links = wrapper.findAllComponents({ name: 'RouterLink' }).filter((l) => l.text().endsWith('→'))
     const gaps = []
     for (const l of links) {
       const to = l.props('to') || {}
@@ -371,6 +371,12 @@ describe('Report inventory data-completeness', () => {
     expect(links.length).toBe(2)
     expect(gaps).toContain('value')
     expect(gaps).toContain('purchaseDate')
+  })
+
+  it('says under the totals that items without a value make them too low', async () => {
+    const { wrapper: w } = await mountReport('/reports/inventory')
+    wrapper = w
+    expect(wrapper.text()).toMatch(/1 item has no value,\s+so the total value is too low/)
   })
 
   it('shows the all-complete state when nothing is missing', async () => {

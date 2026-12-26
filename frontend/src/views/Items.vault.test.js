@@ -151,57 +151,121 @@ describe('the Items page vault controls', () => {
     expect(button('Reset vault')).toBeUndefined()
   })
 
-  it('setting a passphrase ends in a success message, not an error', async () => {
+  // The passphrase dialog (it replaced window.prompt, which showed what was typed).
+  const fields = () => wrapper.findAll('[role="dialog"] input[type="password"]')
+  const submit = async () => { await wrapper.find('[role="dialog"] form').trigger('submit'); await flushPromises() }
+
+  it('explains the vault beside the button that sets it up', async () => {
+    status = { configured: false, locked: true, hiddenCount: 0 }
+    await mountItems()
+    expect(wrapper.find('.vault-row').text()).toContain('hides items from all lists and totals')
+  })
+
+  it('sets a passphrase from two masked fields, never a browser prompt', async () => {
     status = { configured: false, locked: true, hiddenCount: 1 }
-    vi.stubGlobal('prompt', () => 'open sesame')
+    const prompt = vi.fn()
+    vi.stubGlobal('prompt', prompt)
     const ui = await mountItems()
     await button('Set vault passphrase').trigger('click')
-    await flushPromises()
+    expect(fields()).toHaveLength(2)
+    await fields()[0].setValue('open sesame')
+    await fields()[1].setValue('open sesamy')
+    await submit()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toContain('not the same')
+
+    await fields()[1].setValue('open sesame')
+    await submit()
+    expect(prompt).not.toHaveBeenCalled()
     expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
-    expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([
-      ['success', 'Vault passphrase set. To see 1 hidden item, select 🔒 1 hidden.']])
+    expect(ui.toasts.map((t) => [t.type, t.message])).toEqual([['success', 'Vault passphrase set.']])
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  })
+
+  it('shows and masks what was typed', async () => {
+    await mountItems()
+    await button('Unlock vault').trigger('click')
+    expect(fields()).toHaveLength(1)
+    await wrapper.find('[role="dialog"] input[type="checkbox"]').setValue(true)
+    expect(fields()).toHaveLength(0)
+    await wrapper.find('[role="dialog"] input[type="checkbox"]').setValue(false)
+    expect(fields()).toHaveLength(1)
+  })
+
+  it('keeps the dialog and the text after a wrong passphrase', async () => {
+    const ui = await mountItems()
+    await button('Unlock vault').trigger('click')
+    await fields()[0].setValue('wrong')
+    api.post.mockRejectedValueOnce(Object.assign(new Error('x'), { status: 403 }))
+    await submit()
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toBe('The passphrase is not correct.')
+    expect(fields()[0].element.value).toBe('wrong')
+    expect(ui.toasts).toEqual([])
+  })
+
+  it('asks for the current passphrase to change it', async () => {
+    await mountItems()
+    await button('Change passphrase').trigger('click')
+    expect(fields()).toHaveLength(3)
+    await fields()[0].setValue('old one')
+    await fields()[1].setValue('new passphrase')
+    await fields()[2].setValue('new passphrase')
+    api.post.mockRejectedValueOnce(Object.assign(new Error('The current passphrase is not correct.'), { status: 403 }))
+    await submit()
+    expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'new passphrase', currentPhrase: 'old one' })
+    expect(wrapper.find('[role="dialog"] .field-error').text()).toBe('The current passphrase is not correct.')
   })
 
   it('tells an owner how to get back items hidden with no passphrase', async () => {
     status = { configured: false, locked: true, hiddenCount: 2 }
     await mountItems()
-    expect(wrapper.get('[role=status]').text()).toMatch(/2 hidden items cannot be shown.*Set vault passphrase/s)
+    expect(wrapper.get('.card[role=status]').text()).toMatch(/2 hidden items cannot be shown.*Set vault passphrase/s)
     wrapper.unmount()
     status = { configured: true, locked: true, hiddenCount: 2 }
     await mountItems()
-    expect(wrapper.find('[role=status]').exists()).toBe(false)
+    expect(wrapper.find('.card[role=status]').exists()).toBe(false)
   })
 
   async function hideOne() {
     items = [{ id: 'i1', name: 'Laptop', labels: [] }]
     const ui = await mountItems()
     await wrapper.get('input[aria-label="Select Laptop"]').setValue(true)
-    await button('Hide').trigger('click')
+    await wrapper.get('button[aria-label="More actions"]').trigger('click')
+    await button('Hide in vault').trigger('click')
     await flushPromises()
     ui.resolveConfirm(true)
     await flushPromises()
     return ui
   }
 
+  async function setPhrase() {
+    await fields()[0].setValue('open sesame')
+    await fields()[1].setValue('open sesame')
+    await submit()
+  }
+
   it('sets a first passphrase as a step of hiding', async () => {
     status = { configured: false, locked: true, hiddenCount: 0 }
-    vi.stubGlobal('prompt', () => 'open sesame')
     await hideOne()
+    expect(api.patch).not.toHaveBeenCalled()
+    await setPhrase()
     expect(api.post).toHaveBeenCalledWith('/vault/passphrase', { phrase: 'open sesame' })
     expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
   })
 
   it('gives no old count of hidden items while it hides more', async () => {
     status = { configured: false, locked: true, hiddenCount: 1 }
-    vi.stubGlobal('prompt', () => 'open sesame')
     const ui = await hideOne()
+    await setPhrase()
     expect(ui.toasts.map((t) => t.message)).toEqual(['Vault passphrase set.', 'Hidden 1 item'])
   })
 
   it('hides nothing if the passphrase step is cancelled, or if a member cannot set one', async () => {
     status = { configured: false, locked: true, hiddenCount: 0 }
-    vi.stubGlobal('prompt', () => null)
     await hideOne()
+    await wrapper.findAll('[role="dialog"] button').find((b) => b.text() === 'Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     expect(api.patch).not.toHaveBeenCalled()
     wrapper.unmount()
     me = { isOwner: false }
@@ -211,10 +275,8 @@ describe('the Items page vault controls', () => {
   })
 
   it('asks for no passphrase when there is one', async () => {
-    const prompt = vi.fn()
-    vi.stubGlobal('prompt', prompt)
     await hideOne()
-    expect(prompt).not.toHaveBeenCalled()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
   })
 })

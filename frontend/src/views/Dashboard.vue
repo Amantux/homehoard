@@ -70,6 +70,17 @@ const attentionDigest = computed(() => {
   return `Attention digest: ${total} ${noun} attention`
 })
 
+// The summary sends the first 20 rows, soonest first; the counts are complete.
+const expiryGroups = computed(() => {
+  const a = attention.value || {}
+  const items = a.expiringItems || []
+  const expired = a.expired || 0
+  return [
+    { key: 'expired', tone: 'danger', count: expired, items: items.filter((i) => i.expired) },
+    { key: 'expiringSoon', tone: 'warn', count: (a.expiringSoon || 0) - expired, items: items.filter((i) => !i.expired) },
+  ].filter((g) => g.count > 0)
+})
+
 const tiles = () => [
   { icon: '📦', label: 'Items', value: stats.value.totalItems, to: '/items' },
   { icon: '📍', label: 'Locations', value: stats.value.totalLocations, to: '/locations' },
@@ -134,18 +145,20 @@ const tiles = () => [
           <span class="badge warn">{{ severityLabel('warrantyExpiringSoon') }}</span>
           <span>warrant{{ attention.warranty30 === 1 ? 'y expires' : 'ies expire' }} within 30 days</span>
         </router-link>
-        <!-- Expired outranks expiring: the badge goes danger as soon as one has. -->
-        <!-- Like the lends above: each named item carries, under it, the rule
-             that flagged it ("Expired 2 days ago", "Expires in 3 days (within
-             30-day window)"). -->
-        <router-link v-if="attention.expiringSoon" to="/items?expiring=true" class="row" style="gap:8px;align-items:flex-start">
-          <span class="badge" :class="attention.expired ? 'danger' : 'warn'">{{ severityLabel(attention.expired ? 'expired' : 'expiringSoon') }}</span>
+        <!-- Two groups, so an item that expires later never stands under "Expired".
+             Like the lends above: each named item carries, under it, the rule that
+             flagged it ("Expired 2 days ago", "Expires in 3 days (within 30-day
+             window)"). -->
+        <router-link v-for="g in expiryGroups" :key="g.key" to="/items?expiring=true"
+                     class="row" style="gap:8px;align-items:flex-start">
+          <span class="badge" :class="g.tone">{{ severityLabel(g.key) }}</span>
           <span>
-            <span v-for="i in attention.expiringItems.slice(0, 3)" :key="i.id" style="display:block">
+            <span v-for="i in g.items.slice(0, 3)" :key="i.id" style="display:block">
               {{ i.name }}
               <RowReason :reason="i.reason" :row="i" />
             </span>
-            <span v-if="attention.expiringSoon > 3">…</span>
+            <span v-if="!g.items.length">{{ g.count }} item{{ g.count === 1 ? '' : 's' }}</span>
+            <span v-else-if="g.count > 3">…</span>
           </span>
         </router-link>
       </div>
@@ -159,6 +172,12 @@ const tiles = () => [
         <div class="label">{{ t.label }}</div>
       </component>
     </div>
+
+    <p v-if="stats.itemsWithoutValue" class="muted price-hint">
+      {{ stats.itemsWithoutValue === 1 ? '1 item has' : `${stats.itemsWithoutValue} items have` }} no value,
+      so the total value is too low.
+      <router-link to="/items?missing=value">Add prices</router-link>
+    </p>
 
     <div class="page-head" style="margin:30px 0 16px">
       <h2 style="margin:0">Recently added</h2>
@@ -190,3 +209,10 @@ const tiles = () => [
     </div>
   </template>
 </template>
+
+<style scoped>
+.price-hint { margin: 10px 0 0; }
+.price-hint a { padding: 12px 0; } /* a larger tap area; the line keeps its height */
+/* A five-figure total must fit half a phone screen. */
+@media (max-width: 480px) { .stat .value { font-size: 1.35rem; } }
+</style>

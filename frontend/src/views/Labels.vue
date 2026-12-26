@@ -49,13 +49,16 @@ async function remove(l) {
   <div v-if="loading" class="card-grid"><div v-for="i in 4" :key="i" class="skeleton" style="height:90px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <div v-else-if="labels.length" class="card-grid">
-    <div v-for="l in labels" :key="l.id" class="card" style="display:flex;flex-direction:column;gap:8px">
+    <div v-for="l in labels" :key="l.id" class="card label-card">
       <div class="row">
         <span class="color-dot" :style="{ background: l.color || 'var(--accent)' }"></span>
-        <strong style="flex:1">{{ l.name }}</strong>
+        <router-link class="label-link" :to="{ path: '/items', query: { label: l.id } }">
+          <strong>{{ l.name }}</strong>
+          <span class="muted">{{ l.itemCount || 0 }} item{{ l.itemCount === 1 ? '' : 's' }} →</span>
+        </router-link>
       </div>
-      <div class="muted" style="font-size:0.85rem;min-height:1.2em">{{ l.description }}</div>
-      <div class="row wrap" style="gap:6px">
+      <div v-if="l.description" class="muted" style="font-size:0.85rem">{{ l.description }}</div>
+      <div class="row wrap" style="gap:6px;margin-top:auto">
         <button class="secondary sm" @click="openEdit(l)">Edit</button>
         <router-link class="btn secondary sm" :aria-label="`Report: ${l.name}`" :to="{ path: '/reports/inventory', query: { label: l.id } }">Report</router-link>
         <button class="danger secondary sm" @click="remove(l)">Delete</button>
@@ -78,3 +81,11 @@ async function remove(l) {
       </div>
   </BaseModal>
 </template>
+
+<style scoped>
+.label-card { margin: 0; display: flex; flex-direction: column; gap: 8px; } /* the grid sets the gap */
+.label-link { flex: 1; min-width: 0; min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.label-link strong { flex: 1 1 auto; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
+.label-link .muted { font-size: 0.85rem; white-space: nowrap; }
+.label-link:hover strong { color: var(--accent); }
+</style>

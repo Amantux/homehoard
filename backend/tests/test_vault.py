@@ -493,7 +493,7 @@ _PARAMS_WITHOUT_HANDLES = {
     # Narrow what the routes above already walk, by something other than an item.
     "filterChildren", "negateTags", "types",
     # Only ever read together with another parameter: see _param_combinations.
-    "targetId", "type",
+    "targetId", "type", "similar",
 }
 
 
@@ -503,7 +503,9 @@ def _param_combinations(w):
     return {
         "/api/v1/resolve": [f"?q={w.bin}&type=bin", f"?q={w.loc}&type=location"],
         "/api/v1/qr-tags": [f"?kind=item&targetId={w.secret}"],
-        "/api/v1/items": [f"?labels={w.secret_label}&negateTags=true"],
+        # The plural matches no name exactly, so this reaches the near matches, which would
+        # find the hidden item by its stem.
+        "/api/v1/items": [f"?labels={w.secret_label}&negateTags=true", f"?q={MARK}s&similar=true"],
         # The marker spelled wrong: "did you mean" must not finish it.
         "/api/v1/search": [f"?q={MARK[:-2]}t&near=true"],
         "/api/v1/ha/calendar": ["?start=2020-01-01&end=2040-01-01"],

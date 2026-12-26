@@ -129,22 +129,28 @@ def _word_filter(columns, q):
     return db.and_(*conds)
 
 
+def item_word_match(q):
+    """The item clause of the search palette: every WORD must match somewhere (any
+    order, any column, labels too), and each word also matches its crude stem so
+    battery/batteries/batterys agree. GET /items falls back to it when its own
+    search finds nothing (?similar=true), so the two can never disagree."""
+    cols = [Item.name, Item.description, Item.search_text, Item.manufacturer,
+            Item.model_number, Item.serial_number, Item.barcode, Item.notes]
+    conds = []
+    for variants in _token_stems(q):
+        ors = []
+        for v in variants:
+            like = f"%{v}%"
+            ors.extend(col.ilike(like) for col in cols)
+            ors.append(Item.labels.any(Label.name.ilike(like)))
+        conds.append(db.or_(*ors))
+    return db.and_(*conds)
+
+
 def _search_items(gid, q, limit):
     query = vault.visible(db.session.query(Item).filter_by(group_id=gid))
     if q:
-        # Every WORD must match somewhere (any order, any column); each word
-        # also matches its crude stem so battery/batteries/batterys agree.
-        cols = [Item.name, Item.description, Item.search_text, Item.manufacturer,
-                Item.model_number, Item.serial_number, Item.barcode, Item.notes]
-        conds = []
-        for variants in _token_stems(q):
-            ors = []
-            for v in variants:
-                like = f"%{v}%"
-                ors.extend(col.ilike(like) for col in cols)
-                ors.append(Item.labels.any(Label.name.ilike(like)))
-            conds.append(db.or_(*ors))
-        query = query.filter(db.and_(*conds))
+        query = query.filter(item_word_match(q))
     rows = [
         {
             "type": "item",
