@@ -831,7 +831,7 @@ def create_item():
     item = Item(
         name=data.get("name", ""),
         description=data.get("description", ""),
-        quantity=data.get("quantity") or 1,
+        quantity=1 if data.get("quantity") in (None, "") else data["quantity"],  # 0 is real
         barcode=(data.get("barcode") or "")[:64],
         group_id=gid,
         location_id=location_id,

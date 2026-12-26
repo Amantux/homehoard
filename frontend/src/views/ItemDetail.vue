@@ -96,7 +96,8 @@ async function save() {
   try {
     item.value = await api.put('/items/' + id, {
       name: i.name, description: i.description, notes: i.notes,
-      quantity: Number(i.quantity) || 1, insured: i.insured, archived: i.archived,
+      // 0 is real (none left); a cleared field leaves the quantity as it is.
+      quantity: i.quantity === '' || i.quantity == null ? undefined : Number(i.quantity), insured: i.insured, archived: i.archived,
       serialNumber: i.serialNumber, modelNumber: i.modelNumber, manufacturer: i.manufacturer,
       barcode: i.barcode || '',
       purchaseFrom: i.purchaseFrom, purchasePrice: Number(i.purchasePrice) || 0,

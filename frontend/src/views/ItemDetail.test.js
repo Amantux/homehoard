@@ -63,6 +63,15 @@ describe('Item page', () => {
     expect(w.text()).not.toContain('Here')
   })
 
+  it('saves a quantity of 0 as 0', async () => {
+    await item({ quantity: 0 })
+    api.put.mockImplementation(async (_u, body) => ({ ...base, ...body, labels: [] }))
+    await button('Edit').trigger('click')
+    await button('Save').trigger('click')
+    await flushPromises()
+    expect(api.put.mock.calls[0][1].quantity).toBe(0)
+  })
+
   it('a late Undo keeps what is typed in the edit form', async () => {
     await item()
     api.patch.mockImplementation(async (_u, body) => ({ ...base, ...body }))

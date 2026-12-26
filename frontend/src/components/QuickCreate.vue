@@ -318,7 +318,7 @@ async function submit(stay = false) {
     if (kind.value === 'item') {
       created = await api.post('/items', {
         name: name.value, description: description.value,
-        quantity: Number(quantity.value) || 1,
+        quantity: quantity.value === '' || quantity.value == null ? 1 : Number(quantity.value),
         labelIds: pickedLabels.value,
         minQuantity: trackConsumable.value && minQuantity.value !== '' ? Number(minQuantity.value) : null,
         targetQuantity: trackConsumable.value && targetQuantity.value !== '' ? Number(targetQuantity.value) : null,
