@@ -111,7 +111,7 @@ async function doExport() {
   <div class="card">
     <h2>Import / Export</h2>
     <p class="muted">The CSV file uses the Homebox format (<code>HB.*</code> columns).</p>
-    <div class="row" style="max-width:420px">
+    <div class="row wrap" style="max-width:420px">
       <label class="btn" style="flex:1;justify-content:center;cursor:pointer">
         ⬆️ Import CSV
         <input type="file" accept=".csv,.tsv" hidden @change="doImport" :disabled="busy" />
