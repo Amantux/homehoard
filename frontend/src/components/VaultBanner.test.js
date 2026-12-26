@@ -33,6 +33,15 @@ describe('VaultBanner', () => {
     expect(w.find('.vault-banner').exists()).toBe(false)
   })
 
+  it('leaves the keyboard on the page when its button goes away', async () => {
+    w = mount({ components: { VaultBanner }, template: '<main><VaultBanner /></main>' }, { attachTo: document.body })
+    await flushPromises()
+    w.find('button').element.focus()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(w.find('main').element)
+  })
+
   it('shows nothing while the vault is locked', async () => {
     status = { configured: true, locked: true, hiddenCount: null, unlockedUntil: null }
     await show()

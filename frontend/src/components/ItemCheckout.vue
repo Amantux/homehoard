@@ -19,6 +19,9 @@ const open = ref(false)
 const busy = ref(false)
 const form = ref({ person: '', due: '', notes: '' })
 const heading = ref(null)
+const title = ref(null)
+// For the page, after a check out: the button that had the focus is gone.
+defineExpose({ focus: () => title.value?.focus({ preventScroll: true }) })
 const lastOut = computed(() => props.item.checkoutHistory?.find((h) => h.action === 'out'))
 
 async function edit() {
@@ -60,7 +63,7 @@ async function takeBack() {
   <div class="card checkout">
     <div class="row checkout-head">
       <div class="who">
-        <strong>📤 Checked out{{ item.checkedOutTo ? ' to ' + item.checkedOutTo : '' }}</strong>
+        <strong ref="title" tabindex="-1">📤 Checked out{{ item.checkedOutTo ? ' to ' + item.checkedOutTo : '' }}</strong>
         <div class="muted txt-sm">
           Since {{ shortDate(item.checkedOutAt) }} ·
           <span v-if="item.overdue" class="badge danger">Overdue · {{ shortDate(item.checkoutDue) }}</span>
@@ -90,7 +93,7 @@ async function takeBack() {
 .who { flex: 1; min-width: 180px; overflow-wrap: anywhere; }
 .details { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
 .details h2 { margin-bottom: 8px; }
-.details h2:focus { outline: none; }
+.details h2:focus, .who strong:focus { outline: none; }
 .buttons { justify-content: flex-end; }
 @media (pointer: coarse) { button { min-height: 44px; } }
 </style>

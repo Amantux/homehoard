@@ -8,6 +8,7 @@ import { useVault } from '../stores/vault'
 const ui = useUI()
 const vault = useVault()
 const busy = ref(false)
+const banner = ref(null)
 
 const load = () => vault.load().catch(() => { /* the next change asks again */ })
 // The chat and the Items page can open or lock the vault too: those are writes.
@@ -46,9 +47,17 @@ onBeforeUnmount(() => clearTimeout(timer))
 
 async function lock() {
   busy.value = true
+  // The button goes away, and so can the page (a hidden item): only <main> surely stays.
+  const main = banner.value?.closest('main')
   try {
     await vault.lock()
     ui.toast('The vault is locked')
+    if (main) {
+      main.tabIndex = -1
+      main.style.outline = 'none'
+      main.addEventListener('blur', () => main.removeAttribute('tabindex'), { once: true })
+      main.focus({ preventScroll: true })
+    }
   } catch (e) {
     ui.error(e.message || 'Cannot lock the vault. Try again.')
   } finally {
@@ -58,7 +67,7 @@ async function lock() {
 </script>
 
 <template>
-  <div v-if="!vault.locked" class="vault-banner no-print" role="status">
+  <div v-if="!vault.locked" ref="banner" class="vault-banner no-print" role="status">
     <span>🔓 <strong>The vault is open.</strong> Hidden items show{{ until ? ` until ${until}` : '' }}.</span>
     <button class="secondary" :disabled="busy" @click="lock">{{ busy ? 'Locking…' : 'Lock now' }}</button>
   </div>

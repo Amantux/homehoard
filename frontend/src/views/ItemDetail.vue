@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { money, shortDate, loadCurrency, assetIdText, expiryBadge } from '../format'
@@ -233,11 +233,14 @@ async function describe() {
   } finally { describing.value = false }
 }
 
-function onCheckedOut(updated) {
+const loan = ref(null) // the ItemCheckout card
+async function onCheckedOut(updated) {
   checkingOut.value = false
   item.value = updated
   tab.value = 'details'
   ui.toast('Checked out')
+  await nextTick()
+  loan.value?.focus()
 }
 function onCheckout(updated) {
   if (!editing.value) { item.value = updated; return }
@@ -445,7 +448,7 @@ async function addMaint() {
 
     <!-- DETAILS -->
     <div v-show="tab==='details'">
-      <ItemCheckout v-if="item.checkedOut" :item="item" :check-in="checkIn" @updated="onCheckout" />
+      <ItemCheckout v-if="item.checkedOut" ref="loan" :item="item" :check-in="checkIn" @updated="onCheckout" />
 
       <div class="item-cols">
         <div class="card fill">
