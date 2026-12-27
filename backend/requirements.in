@@ -9,7 +9,7 @@ SQLAlchemy==2.1.10
 alembic==1.20.1
 # Postgres driver (optional backend). psycopg 3 bundles libpq via [binary];
 # unused when HBOX_DATABASE_URL is blank (SQLite default).
-psycopg[binary]==3.3.10
+psycopg[binary]==3.3.11
 PyJWT==2.15.1
 passlib==1.9.6
 # bcrypt 5 raises on a secret over 72 bytes instead of ignoring the tail; app/auth.py's
@@ -33,4 +33,4 @@ httpx==0.29.0
 # Both SDKs now send through httpx2 (their own dependency), not the httpx pinned
 # above; services/ai normalises their errors (any Exception) to ProviderError.
 anthropic==2.25.0
-openai==3.75.0
+openai==3.76.1
