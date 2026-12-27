@@ -681,6 +681,12 @@ def restock_restocked(item_id):
     N is the body's {quantity} (how many were bought: > 0, same to_quantity rules
     as every other quantity write), or the current suggestedQuantity when absent.
 
+    The body may also carry {expiresOn}, a fresh expiry date for the stock just
+    bought: parsed by the item write path's own parser (date-only, full ISO
+    datetime, Z suffix) and stored in the same commit as the quantity. Absent,
+    null or empty keeps the stored date; a value that is not a date is a 422
+    before anything is written, so a tap can never silently clear it.
+
     - Several holdings: 409, before anything else. One tap never guesses which
       placement got the stock; the row falls back to a link to the item page.
     - One holding: added to it. No holding: ensure_holding mirrors the current
@@ -720,7 +726,8 @@ def restock_restocked(item_id):
     # An explicit null means "not given", as in _validate_quantity. Unlike there,
     # 0 is refused: buying nothing is not a purchase. The suggestion goes through
     # to_quantity too, because restock_state hands it back as a JSON int/float.
-    raw = json_body().get("quantity")
+    body = json_body()
+    raw = body.get("quantity")
     bought = to_quantity(state["suggestedQuantity"] if raw is None else raw)
     if quantity_too_large(raw):
         abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
@@ -728,8 +735,28 @@ def restock_restocked(item_id):
         abort(422, description="quantity must be a positive number with at most "
                                "3 decimal places")
 
+    # An optional fresh expiry for the stock just bought, parsed by the item
+    # write path's own parser (_parse_dt: date-only, full ISO datetime, Z
+    # suffix) and stored exactly as it returns it. Absent, null or empty keeps
+    # the stored date — unlike the write path, where an explicit null clears:
+    # a tap that names no date must not destroy one. And unlike the write
+    # path's silent None, garbage is refused here, before any write, so a
+    # rejected tap changes nothing and a stored date is never cleared by
+    # accident.
+    fresh = body.get("expiresOn")
+    if fresh is None or fresh == "":
+        fresh = None
+    else:
+        fresh = _parse_dt(fresh)
+        if fresh is None:
+            abort(422, description="expiresOn must be a calendar date (YYYY-MM-DD).")
+
     ensure_holding(item)
     previous = _add_purchase(item, item.holdings[0], bought)
+    if fresh is not None:
+        # Beside the snooze clear in _add_purchase: the quantity add, the snooze
+        # end and the fresh date land in the one commit below, together or not.
+        item.expires_on = fresh
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),

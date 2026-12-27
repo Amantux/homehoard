@@ -355,6 +355,12 @@ def _tap_bought(c, item_id, quantity):
     return c.post(f"/api/v1/restock/{item_id}/restocked", json={"quantity": quantity})
 
 
+def _tap_bought_with_date(c, item_id, quantity, expires_on):
+    """A Bought tap that also names a fresh expiry date (the optional field)."""
+    return c.post(f"/api/v1/restock/{item_id}/restocked",
+                  json={"quantity": quantity, "expiresOn": expires_on})
+
+
 def _on_hand(c, item_id):
     return c.get(f"/api/v1/items/{item_id}").get_json()["quantity"]
 
@@ -419,3 +425,129 @@ def test_a_tap_on_something_gone_since_the_digest_is_refused(auth_client, gone):
 
     assert _tap_bought(auth_client, item["id"], shown).status_code == 422
     assert _on_hand(auth_client, item["id"]) == 0
+
+
+def test_a_tap_with_a_fresh_date_moves_the_item_out_of_the_digest_window(auth_client):
+    """The regression this field exists for: milk bought today kept last week's
+    expiry, so the expiring-soon digest went on flagging stock that was just
+    replaced. The summary reads the same expiry helper the notifier digest
+    calls, so the item leaving expiringSoon here stands in for the next digest:
+    the quantity only rises and just the date moved outside the window, so a
+    tap that ignored the field would leave the item listed."""
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    fresh = (datetime.utcnow() + timedelta(days=45)).date().isoformat()
+    item = _item(auth_client, "Milk", quantity=1, minQuantity=4, targetQuantity=8,
+                 expiresOn=soon)
+
+    rows = auth_client.get("/api/v1/ha/summary").get_json()["expiringSoon"]
+    assert any(r["id"] == item["id"] for r in rows["items"])
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, fresh)
+
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["expiresOn"] == fresh and body["isExpiringSoon"] is False
+    assert body["bought"] == 3 and body["previousOnHand"] == 1
+
+    rows = auth_client.get("/api/v1/ha/summary").get_json()["expiringSoon"]
+    assert all(x["id"] != item["id"] for x in rows["items"])
+
+
+def test_a_tap_without_a_date_keeps_the_stored_expiry(auth_client):
+    """The HA one-tap posts {quantity} only, so a tap that names no date must
+    leave the stored one alone."""
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Milk", quantity=1, minQuantity=4, expiresOn=soon)
+
+    r = _tap_bought(auth_client, item["id"], 3)
+
+    assert r.status_code == 200
+    assert r.get_json()["expiresOn"] == soon
+    assert _on_hand(auth_client, item["id"]) == 4
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_a_tap_with_a_null_or_empty_date_keeps_the_stored_expiry(auth_client, value):
+    """On this route null and empty mean "no fresh date given" — unlike the
+    item write path, where an explicit null clears. A tap must never destroy
+    the date it is meant to refresh."""
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Milk", quantity=1, minQuantity=4, expiresOn=soon)
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, value)
+
+    assert r.status_code == 200
+    assert r.get_json()["expiresOn"] == soon
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["expiresOn"].startswith(soon) and after["quantity"] == 4
+
+
+def test_a_tap_with_a_garbage_date_writes_nothing(auth_client, app):
+    """The strongest no-write proof: the item is snoozed first, and a rejected
+    tap must leave quantity, date and snooze untouched — the date 422 fires
+    before ensure_holding, and the refusal rolls the row lock back."""
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Milk", quantity=1, minQuantity=4, expiresOn=soon)
+    auth_client.post(f"/api/v1/items/{item['id']}/snooze",
+                     json={"until": (_local_today(app) + timedelta(days=7)).isoformat()})
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, "not-a-date")
+
+    assert r.status_code == 422
+    assert r.get_json()["error"] == "expiresOn must be a calendar date (YYYY-MM-DD)."
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["quantity"] == 1
+    assert after["expiresOn"].startswith(soon)
+    assert after["snoozedUntil"] is not None
+
+
+def test_a_multi_placement_tap_is_refused_before_the_date_is_read(auth_client):
+    """The 409 fires before the body is read, so a garbage date cannot turn it
+    into a 422 — and nothing is written."""
+    loc = auth_client.post("/api/v1/locations", json={"name": "Kitchen"}).get_json()
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Paint", quantity=1, minQuantity=4, expiresOn=soon)
+    auth_client.post(f"/api/v1/items/{item['id']}/holdings",
+                     json={"locationId": loc["id"], "quantity": 1})
+    before = _on_hand(auth_client, item["id"])
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, "not-a-date")
+
+    assert r.status_code == 409
+    assert "several places" in r.get_json()["error"]
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["quantity"] == before and after["expiresOn"].startswith(soon)
+
+
+@pytest.mark.parametrize("kw, refused", [
+    ({}, "Min quantity"),                                  # no policy at all
+    ({"quantity": 10, "minQuantity": 4}, "no longer low"),  # bought up since the digest
+])
+def test_an_item_off_the_list_is_refused_before_the_date_is_read(auth_client, kw,
+                                                                refused):
+    """The not-on-list 422s fire before the body is read: the date is never
+    parsed, so a garbage date cannot change which refusal answers."""
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Couch", expiresOn=soon, **kw)
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, "not-a-date")
+
+    assert r.status_code == 422 and refused in r.get_json()["error"]
+    after = auth_client.get(f"/api/v1/items/{item['id']}").get_json()
+    assert after["expiresOn"].startswith(soon)
+
+
+@pytest.mark.parametrize("suffix", ["T12:00:00", "T12:00:00Z"])
+def test_a_tap_accepts_the_datetime_shapes_the_item_form_accepts(auth_client, suffix):
+    """The tap parses expiresOn with the write path's own parser, so a time
+    part and a Z suffix land exactly as they do on the item form."""
+    day = (datetime.utcnow() + timedelta(days=45)).date().isoformat()
+    soon = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
+    item = _item(auth_client, "Milk", quantity=1, minQuantity=4, expiresOn=soon)
+
+    r = _tap_bought_with_date(auth_client, item["id"], 3, day + suffix)
+
+    assert r.status_code == 200
+    assert r.get_json()["expiresOn"] == day
+    stored = auth_client.get(f"/api/v1/items/{item['id']}").get_json()["expiresOn"]
+    assert stored.startswith(day)

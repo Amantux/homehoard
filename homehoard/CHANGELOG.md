@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Rows that are expiring offer a fresh expiry date where you buy.** On the
+  Restock list, a row whose stock carries an expiry date shows a date field
+  beside the Bought button, set to today. Tapping Bought stores that date with
+  the new stock, so the item leaves the expiring-soon digest with the batch you
+  just bought. Clear the field to keep the date the item already has.
+- **Buying from the restock list can refresh the expiry date.** The "Bought" tap
+  now takes an optional fresh expiry date and stores it together with the added
+  quantity, so stock bought today stops showing up in the expiring-soon digest
+  with the date of the batch it replaced. A tap that names no date — including
+  the Home Assistant one-tap — keeps the stored date, and a date that is not a
+  calendar date is refused before anything is written.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses

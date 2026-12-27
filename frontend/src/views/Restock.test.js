@@ -943,3 +943,131 @@ describe('Restock expiry badges', () => {
     expect(badge.classes()).toContain('danger')
   })
 })
+
+// ---- the fresh expiry date on an expiry row ------------------------------------
+
+describe('Restock fresh expiry date', () => {
+  // Milk is low AND carries an expiry — the server flags exactly these rows.
+  // Salt is low with no expiry: it gets no input and posts quantity only.
+  const MILK = () => ({ id: 'm', name: 'Milk', onHand: 1, threshold: 2, target: 4, suggestedQuantity: 3,
+    expiresOn: addDays(localToday(), 2), isExpiringSoon: true })
+  const SALT = { id: 's', name: 'Salt', onHand: 1, threshold: 2, target: 4, suggestedQuantity: 3 }
+
+  let wrapper, ui, router, list, item
+
+  // What the real api does on a successful write, and what App.vue wires to
+  // dataChanged: every open view refreshes because of the write itself.
+  const writes = (result) => async () => {
+    const value = await result
+    ui.dataChanged()
+    return value
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.resetAllMocks()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    list = [MILK(), SALT]
+    item = null
+    api.get.mockImplementation(async (url) => {
+      if (url === '/restock') return { items: list.map((r) => ({ ...r })) }
+      if (item instanceof Error) throw item
+      return item
+    })
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    ui.toasts.slice().forEach((t) => ui.dismiss(t.id))
+    vi.useRealTimers()
+  })
+
+  const row = (name) => wrapper.findAll('tbody tr').find((tr) => tr.find('strong').text() === name)
+  const button = (name) => wrapper.find(`button[aria-label$=": ${name}"]`)
+  const dateInput = (name) => row(name).find(`input[aria-label="New expiry date for ${name}"]`)
+  async function tap(name) {
+    await button(name).trigger('click')
+    await flushPromises()
+  }
+
+  it('gives an expiry row a date input beside its Bought button, defaulting to today', () => {
+    const input = dateInput('Milk')
+    expect(input.exists()).toBe(true)
+    expect(input.attributes('type')).toBe('date')
+    expect(input.element.value).toBe(localToday())
+    // Beside the row's one-tap button, labelled for the item it names.
+    expect(row('Milk').find(`button[aria-label$=": Milk"]`).text()).toContain('Bought')
+    expect(input.attributes('aria-label')).toBe('New expiry date for Milk')
+  })
+
+  it('leaves a row without an expiry date without an input', () => {
+    expect(dateInput('Salt').exists()).toBe(false)
+    expect(row('Salt').findAll('input')).toHaveLength(1) // the amount field only
+  })
+
+  it('sends the date the user picked with the purchase', async () => {
+    api.post.mockImplementation(writes({ ...MILK(), onHand: 4, bought: 3, previousOnHand: 1, isLow: false, suggestedQuantity: 1 }))
+    const picked = addDays(localToday(), 30)
+    await dateInput('Milk').setValue(picked)
+    await tap('Milk')
+    expect(api.post).toHaveBeenCalledWith('/restock/m/restocked', { quantity: 3, expiresOn: picked })
+  })
+
+  it('sends today when the date was left at its default', async () => {
+    api.post.mockImplementation(writes({ ...MILK(), onHand: 4, bought: 3, previousOnHand: 1, isLow: false, suggestedQuantity: 1 }))
+    await tap('Milk')
+    expect(api.post).toHaveBeenCalledWith('/restock/m/restocked', { quantity: 3, expiresOn: localToday() })
+  })
+
+  it('sends no date when the input was cleared, so the server keeps the stored one', async () => {
+    api.post.mockImplementation(writes({ ...MILK(), onHand: 4, bought: 3, previousOnHand: 1, isLow: false, suggestedQuantity: 1 }))
+    await dateInput('Milk').setValue('')
+    await tap('Milk')
+    expect(api.post).toHaveBeenCalledWith('/restock/m/restocked', { quantity: 3 })
+  })
+
+  it('a row without an expiry posts quantity only, as before', async () => {
+    api.post.mockImplementation(writes({ ...SALT, onHand: 4, bought: 3, previousOnHand: 1, isLow: false, suggestedQuantity: 1 }))
+    await tap('Salt')
+    expect(api.post).toHaveBeenCalledWith('/restock/s/restocked', { quantity: 3 })
+  })
+
+  it('touching the date is not a tap on the row: nothing is bought, nothing navigates', async () => {
+    await dateInput('Milk').trigger('click')
+    await dateInput('Milk').trigger('pointerdown')
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.path).toBe('/restock')
+  })
+
+  it('defaults back to today for the next purchase, not the date just used', async () => {
+    // Still low after the tap, so the row stays on the list under Undo.
+    api.post.mockImplementation(writes({ ...MILK(), onHand: 4, bought: 3, previousOnHand: 1, isLow: true, suggestedQuantity: 1 }))
+    list = [{ ...MILK(), onHand: 4, suggestedQuantity: 1, isLow: true }, SALT]
+    await dateInput('Milk').setValue(addDays(localToday(), 30))
+    await tap('Milk')
+    expect(button('Milk').text()).toBe('Undo')
+
+    // Undo puts the count back; the row shows the Bought button again, and its
+    // date input defaults to today — the date just used is not offered again.
+    item = { id: 'm', quantity: 4 }
+    api.put.mockImplementation(writes({ id: 'm', quantity: 1 }))
+    list = [MILK(), SALT]
+    vi.setSystemTime(Date.now() + 1000)
+    await tap('Milk')
+    expect(button('Milk').text()).toBe('Bought 3')
+    expect(dateInput('Milk').element.value).toBe(localToday())
+  })
+})
