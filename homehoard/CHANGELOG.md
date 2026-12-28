@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **"Used N" on an item.** A one-tap stock resolution beside the restock list's
+  "Bought N": it subtracts N from what you have on hand. Using the last of
+  something takes it off the expiring list — an empty carton cannot go off —
+  and dropping below an item's minimum puts it on the restock list. An item
+  stocked in several places asks you to edit its placements instead, so one tap
+  never guesses which placement loses the stock.
+- **The expiring list says how much is left.** Every row of the "Expired, or
+  expires soon" list now carries its on-hand quantity, so a one-tap "used it
+  up" there subtracts exactly what you have — the same one-number contract as
+  the restock list's "Bought N" tap.
+- **Use one / Used it up on an item's page.** Beside the quantity on an item,
+  one tap takes one off the count or uses the whole thing, with an Undo that
+  puts back the exact number — and only while nothing has moved it since.
+- **Used it up on the report's expiring rows.** The "Needs attention" report's
+  food-and-medicine expiry rows carry the same one tap: it uses the whole lot,
+  the report reloads, and the row is gone. Warranty rows keep their own expiry
+  and get no tap, and an item stocked in several places still asks you to edit
+  its placements instead of guessing which placement loses the stock.
+- **Stock can be used from the MCP tools too.** A Home Assistant voice
+  assistant or agent that hears "we used two batteries" can call the new
+  `consume_item` tool: it subtracts the quantity from what you have on hand,
+  the same one tap as the app's "Use one" / "Used it up". Using more than is
+  on hand, or an item stocked in several places, is refused and nothing moves.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses

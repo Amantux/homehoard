@@ -86,7 +86,13 @@ def expiring_row(i, today) -> dict:
     The flag and the row's reason come from that one comparison, so a row can
     never say "expired" while its sentence says "expires today": an expired
     row carries item_expired with the whole days since, the rest
-    item_expiring_soon with the window (services/reasons.py owns the shapes)."""
+    item_expiring_soon with the window (services/reasons.py owns the shapes).
+
+    ``quantity`` is the item's on-hand number, 0 when never counted: the row's
+    one-tap "used it up" posts exactly this (a restock row posts its
+    suggestedQuantity the same way — the button carries one number). Additive
+    like ``reason``: row selection, counts and the digest text are untouched."""
+    from ..schemas.serializers import num  # local: schemas imports services
     day = i.expires_on.date()
     expired = expiry_state(day, EXPIRING_SOON_DAYS, today) == "expired"
     if expired:
@@ -96,7 +102,12 @@ def expiring_row(i, today) -> dict:
         reason = reasons.make_reason(reasons.ITEM_EXPIRING_SOON,
                                      days=EXPIRING_SOON_DAYS, expires=day.isoformat())
     return {"id": i.id, "name": i.name, "expires": day.isoformat(),
-            "expired": expired, "reason": reason}
+            "expired": expired, "reason": reason,
+            # num() keeps a Decimal off the wire as a JSON number, int when
+            # integral — the same contract as every other quantity. `or 0`
+            # mirrors expiring_clause's "never counted" NULL tolerance: the
+            # row posts what the item counts, never a guess.
+            "quantity": num(i.quantity or 0)}
 
 
 def open_maintenance(group_id):

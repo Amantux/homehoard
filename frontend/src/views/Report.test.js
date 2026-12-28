@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { shortDate } from '../format'
 
 vi.mock('../api', () => ({
-  api: { getReports: vi.fn(), getReport: vi.fn(), get: vi.fn(), patch: vi.fn() },
+  api: { getReports: vi.fn(), getReport: vi.fn(), get: vi.fn(), patch: vi.fn(), post: vi.fn() },
   apiUrl: (p) => '/api/v1' + p,
   getToken: () => 'tok',
 }))
@@ -139,13 +139,13 @@ function inventoryReport({ warranty = {}, items = [] } = {}) {
   }
 }
 
-async function mountReport(path = '/reports/inventory') {
+async function mountReport(path = '/reports/inventory', opts = {}) {
   const router = makeRouter()
   router.push(path)
   await router.isReady()
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(Report, { global: { plugins: [router, pinia] } })
+  const wrapper = mount(Report, { global: { plugins: [router, pinia] }, ...opts })
   await flushPromises()
   return { wrapper, router }
 }
@@ -210,6 +210,19 @@ describe('Report (registry-driven)', () => {
     rows: [
       { itemId: 'i1', name: 'Projector', state: 'Overdue', missing: ['Photo', 'Label'], date: '2026-12-23', value: 12.5 },
       { itemId: null, name: '3 more', state: 'Due soon', missing: [], date: '', value: 0 },
+      // The digest's expiringSoon rows: food and medicine expiry. The table row
+      // itself carries no count — the section below does, and the row's tap
+      // reads the quantity from there.
+      { itemId: 'i9', name: 'Milk', state: 'Expiring soon', missing: [], date: '2027-01-03', value: 0 },
+      // Warranty expiry is not food expiry: this row gets no action.
+      { itemId: 'i5', name: 'Kettle', state: 'Expiring soon', missing: [], date: '2027-02-01', value: 0 },
+    ],
+    expiringSoon: [
+      { id: 'i9', name: 'Milk', expires: '2027-01-03', expired: false,
+        reason: { rule: 'item_expiring_soon', params: { days: 30, expires: '2027-01-03' } }, quantity: 2 },
+    ],
+    warrantyExpiringSoon: [
+      { id: 'i5', name: 'Kettle', expires: '2027-02-01' },
     ],
   }
 
@@ -236,6 +249,70 @@ describe('Report (registry-driven)', () => {
     const { wrapper: w } = await mountReport('/reports/attention')
     wrapper = w
     expect(wrapper.text()).toContain('No item belongs in this report now.')
+  })
+
+  // ── The digest's expiringSoon rows: one tap 'used it up' ──────────────────
+  // The row's own link to the item stays; the tap posts the count the digest's
+  // expiringSoon section carries (the flattened row carries none), the report
+  // reloads and the used-up row is gone, and a refused tap (409) falls back to
+  // the row's link, exactly as the restock rows do.
+  const rowFor = (w, name) => w.findAll('tbody tr').find((r) => r.text().includes(name))
+  const useButton = (row) => row?.findAll('button').find((b) => b.text() === 'Used it up')
+
+  it('offers "Used it up" only on the digest\'s expiring rows', async () => {
+    api.getReport.mockResolvedValue(ATTENTION)
+    const { wrapper: w } = await mountReport('/reports/attention')
+    wrapper = w
+    expect(useButton(rowFor(w, 'Milk'))).toBeTruthy()
+    // Warranty expiry (warrantyExpiringSoon) is not food expiry, and the other
+    // rows are neither: no action on them.
+    expect(useButton(rowFor(w, 'Kettle'))).toBeFalsy()
+    expect(useButton(rowFor(w, 'Projector'))).toBeFalsy()
+    expect(useButton(rowFor(w, '3 more'))).toBeFalsy()
+  })
+
+  it('posts the row\'s quantity and reloads, so the used-up row is gone', async () => {
+    api.getReport.mockResolvedValue(ATTENTION)
+    api.post.mockResolvedValue({ id: 'i9', quantity: 0, consumed: 2, previousOnHand: 2 })
+    const { wrapper: w } = await mountReport('/reports/attention')
+    wrapper = w
+    // After the tap the digest no longer holds the used-up row: the backend's
+    // expiring_clause drops quantity-0 items.
+    api.getReport.mockResolvedValue({
+      ...ATTENTION,
+      rows: ATTENTION.rows.filter((r) => r.itemId !== 'i9'),
+      expiringSoon: [],
+    })
+    await useButton(rowFor(w, 'Milk')).trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/i9/consume', { quantity: 2 })
+    expect(api.getReport).toHaveBeenCalledTimes(2) // the report reloads after the post
+    expect(w.text()).not.toContain('Milk')
+  })
+
+  it('flips a refused tap (409) to the row\'s link, as the restock rows do', async () => {
+    api.getReport.mockResolvedValue(ATTENTION)
+    const refused = new Error('This item is stocked in several places. To change the quantity, edit placements.')
+    refused.status = 409
+    api.post.mockRejectedValue(refused)
+    // Attached to the document, as Restock's rows are: the fallback's focus
+    // handoff needs the row to be findable in the document.
+    const { wrapper: w } = await mountReport('/reports/attention', { attachTo: document.body })
+    wrapper = w
+    await useButton(rowFor(w, 'Milk')).trigger('click')
+    await flushPromises()
+    const milk = rowFor(w, 'Milk')
+    expect(useButton(milk)).toBeFalsy() // the action is gone…
+    const link = milk.find('a#placements-i9')
+    expect(link.text()).toBe('Edit placements') // …and the row's link takes its place
+    expect(link.attributes('href')).toBe('/items/i9')
+    expect(document.activeElement).toBe(link.element) // focus follows the element that replaced the button
+    // No reload on a refusal: the row stays until the placements are edited.
+    expect(api.getReport).toHaveBeenCalledTimes(1)
+    const { useUI } = await import('../stores/ui')
+    const toast = useUI().toasts.at(-1)
+    expect(toast.type).toBe('info')
+    expect(toast.message).toContain('Milk')
   })
 
   describe('filters', () => {

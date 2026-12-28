@@ -116,6 +116,7 @@ TOOL_CATALOG: dict[str, ToolMeta] = {
     "move_item": ToolMeta("Place & stock", "Move an item", idempotent=True),
     "add_item_placement": ToolMeta("Place & stock", "Stock an item in another place"),
     "record_purchase": ToolMeta("Place & stock", "Record a purchase"),
+    "consume_item": ToolMeta("Place & stock", "Use some of an item"),
     "create_item": ToolMeta("Place & stock", "Add a new item"),
     "whats_running_low": ToolMeta("Place & stock", "Running low"),
     "list_checkouts": ToolMeta("Checkouts", "Who has what"),
@@ -167,7 +168,7 @@ Confirmation: merge_duplicate_items deletes an item, so its first call only retu
 
 Vault: while the vault is locked, searches, lists and totals leave out hidden items, and a tool answers "no item matching" for one. Only unhide_items with the user's passphrase shows them. Ask for the passphrase; never guess it.
 
-New stock of an item that exists: record_purchase. A new item: create_item. To delete items, the user must use the HomeHoard app. A deleted item, bin or location is in the Trash there for 30 days, and only the app can restore it: if a tool cannot find a thing that the user knows, tell the user to look in the Trash.
+New stock of an item that exists: record_purchase. Stock used up: consume_item. A new item: create_item. To delete items, the user must use the HomeHoard app. A deleted item, bin or location is in the Trash there for 30 days, and only the app can restore it: if a tool cannot find a thing that the user knows, tell the user to look in the Trash.
 
 Tool families (each description starts with its family):
 {index}"""
@@ -726,6 +727,24 @@ def record_purchase(name: ItemName, quantity: float, place: str = "") -> str:
         raise
     where = "" if done["where"] == "Unassigned" else f" in {done['where']}"
     return f"Added {done['bought']} {done['name']}{where} (total now {done['quantity']})."
+
+
+@_tool
+def consume_item(name: ItemName, quantity: float) -> str:
+    """Use some of an item: subtract the quantity from the stock on hand, for "we used 2".
+    The mirror of record_purchase: for buying more, use record_purchase. For an item not in the inventory, use create_item.
+    name: the item's name or id, e.g. "Batteries". quantity: how many were used, e.g. 2; using the last of it is allowed.
+    Using more than is on hand, or an item stocked in several places, is refused: nothing changes. Ambiguous name: changes nothing and returns the candidates. Ask the user, then call again with the id.
+    """
+    item, candidates = _resolve(name)
+    if candidates:
+        return _clarify(name, candidates)
+    if not item:
+        return _no_match(name)
+    # No validation here on purpose: the endpoint owns the quantity rules, and
+    # its 422/409 surface as this tool's error text (one copy of the rules).
+    done = _post(f"/items/{item['id']}/consume", {"quantity": quantity})
+    return f"Used {done['consumed']} {done['name']} ({done['quantity']} left)."
 
 
 def _resolve_place(ref: str):

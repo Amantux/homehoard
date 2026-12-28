@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.extensions import db
 from app.models import Group, Item, User
+from app.schemas.serializers import num
 from app.services.alerts import EXPIRING_SOON_DAYS, alert_digest
 from app.services.restock import restock_state
 
@@ -89,6 +90,25 @@ def test_an_item_with_nothing_left_is_not_listed(auth_client, app):
 
     assert digest["counts"]["expiringSoon"] == 0
     assert "Empty milk" not in digest["text"]
+
+
+def test_every_expiring_row_carries_its_on_hand_quantity(auth_client, app):
+    """Additive like `reason`: each row carries the item's on-hand number —
+    the one a one-tap "used it up" posts (a restock row posts its
+    suggestedQuantity the same way — the button carries one number). Whole
+    counts go out as int, fractions as float, never a string. Selection,
+    counts and the digest text are untouched."""
+    gid = _gid(app)
+    _add(app, gid, "Yogurt", quantity=2, expires_on=_midnight(TODAY))
+    _add(app, gid, "Cream", quantity=2.5, expires_on=_midnight(TODAY))
+
+    with app.app_context():
+        digest = alert_digest(gid, now=NOW)
+
+    rows = {r["name"]: r for r in digest["expiringSoon"]}
+    assert rows["Yogurt"]["quantity"] == 2
+    assert rows["Cream"]["quantity"] == 2.5
+    assert digest["counts"]["expiringSoon"] == 2
 
 
 def test_any_item_with_an_expiry_qualifies_not_only_consumables(auth_client, app):
@@ -171,6 +191,9 @@ def test_every_expiring_row_resolves_to_a_live_in_window_item(auth_client, app):
             assert item.expires_on.date() <= TODAY + timedelta(days=EXPIRING_SOON_DAYS)
             assert row["expired"] == (item.expires_on.date() < TODAY)
             assert row["expires"] == item.expires_on.date().isoformat()
+            # The row carries the item's own on-hand number — never a second
+            # truth: what a tap on the row would post is what the item counts.
+            assert row["quantity"] == num(item.quantity or 0)
 
     assert {r["id"] for r in digest["expiringSoon"]} == set(live)
 
