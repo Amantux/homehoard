@@ -7,6 +7,7 @@ from .api_token import (  # noqa: F401
 from .location import Location  # noqa: F401
 from .label import Label, item_labels  # noqa: F401
 from .item import Item, ItemField, ItemHolding  # noqa: F401
+from .item_event import ItemEvent  # noqa: F401
 from .bin import Bin  # noqa: F401
 from .qrtag import QrTag, gen_token, KINDS  # noqa: F401
 from .attachment import Document, Attachment  # noqa: F401
@@ -45,6 +46,7 @@ __all__ = [
     "Label",
     "item_labels",
     "Item",
+    "ItemEvent",
     "ItemField",
     "ItemHolding",
     "Bin",

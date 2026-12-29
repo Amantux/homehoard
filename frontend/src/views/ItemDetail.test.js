@@ -412,3 +412,43 @@ describe('Maintenance page', () => {
     expect(w.findAll('button').filter((b) => b.text() === 'Mark done')).toHaveLength(3)
   })
 })
+
+describe('History tab', () => {
+  const ev = (id, over = {}) => ({
+    id, kind: 'edit', field: 'quantity', oldValue: '3', newValue: '2',
+    actor: 'ann', createdAt: '2026-12-29T10:00:00+00:00', ...over,
+  })
+  const withEvents = (list) => open(ItemDetail, {
+    '/items/i1': { ...base },
+    '/items/i1/maintenance': { entries: [], costTotal: 0 },
+    '/items/i1/events': list,
+  })
+
+  it('fetches the log only when the tab opens, and shows it newest first', async () => {
+    await withEvents([
+      ev('e1', { kind: 'checkout', field: null, oldValue: null, newValue: 'ann' }),
+      ev('e2', { kind: 'checkin', field: null, oldValue: 'sam', newValue: null }),
+      ev('e3', { kind: 'purchase', oldValue: '3', newValue: '5' }),
+      ev('e4', { kind: 'edit', field: 'expiresOn', oldValue: null, newValue: '2027-03-01' }),
+    ])
+    expect(api.get).not.toHaveBeenCalledWith('/items/i1/events')
+    await button('History').trigger('click')
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledWith('/items/i1/events')
+    expect(w.findAll('.event-list li strong').map((s) => s.text())).toEqual([
+      'Checked out to ann',
+      'Checked in from sam',
+      'Quantity 3 -> 5 (bought)',
+      'Expiry set to 2027-03-01',
+    ])
+    expect(w.get('.event-list li').text()).toContain('by ann')
+  })
+
+  it('says so when there is nothing to show yet', async () => {
+    await withEvents([])
+    await button('History').trigger('click')
+    await flushPromises()
+    expect(w.find('.event-list').exists()).toBe(false)
+    expect(w.text()).toContain('Nothing has happened to this item yet')
+  })
+})

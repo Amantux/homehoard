@@ -686,7 +686,15 @@ def test_viewing_and_applying_cost_the_same_queries_however_many_rows(app, api):
             api.post(f"{count.url}/lines", holdingId=r["holdingId"], recorded=2, outcome="missing")
         return _queries(app, count.view), _queries(app, count.apply)
 
-    assert queries(2) == queries(8)
+    view2, apply2 = queries(2)
+    view4, apply4 = queries(4)
+    view8, apply8 = queries(8)
+    # Viewing is bulk: the same queries however many rows. Applying is bulk too —
+    # plus the history each corrected placement leaves behind, one event write per
+    # corrected row — so its cost grows by the same constant per row, and never
+    # more. (apply4-apply2 spans two rows, apply8-apply4 spans four.)
+    assert view2 == view4 == view8
+    assert (apply4 - apply2) * 2 == apply8 - apply4
 
 
 def test_the_list_costs_the_same_queries_however_many_counts(app, api):

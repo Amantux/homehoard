@@ -29,6 +29,7 @@ from ..models import Bin, Item, ItemHolding, QrTag, Stocktake, StocktakeLine
 from ..timeutil import utcnow
 from ..utils_validation import to_quantity
 from . import vault
+from .history import log_event
 from .holdings import lock_items, resync_item
 
 # A phone page and one transaction: past this, count the bins one at a time.
@@ -280,6 +281,11 @@ def apply(stocktake, revision) -> list:
         raise Conflict("This count changed after you reviewed it. Check the changes, then apply.")
     items = {}
     for line in changes:
+        # The count becoming the record, per placement: the event the timeline
+        # shows — that placement's quantity, old -> new — in the apply's one
+        # transaction. Every rollback above takes the event back with the count.
+        log_event(db.session, line.item, "stocktake", field="quantity",
+                  old=line.holding.quantity, new=line.counted_quantity)
         line.holding.quantity = line.counted_quantity
         line.applied = True
         items[line.item_id] = line.item

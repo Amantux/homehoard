@@ -12,8 +12,8 @@ import pytest
 from app import worker
 from app.extensions import db
 from app.models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Group, Item,
-                        ItemField, ItemHolding, Label, Location, MaintenanceEntry, QrTag,
-                        Stocktake, StocktakeLine, TrashEntry, User)
+                        ItemEvent, ItemField, ItemHolding, Label, Location, MaintenanceEntry,
+                        QrTag, Stocktake, StocktakeLine, TrashEntry, User)
 from app.services import thumbnails, trash
 
 H = "/api/v1"
@@ -89,8 +89,9 @@ def _rows(app):
         return {m.__tablename__: sorted(
             [{k: v for k, v in trash._dump(r).items() if k != "updated_at"}
              for r in db.session.query(m)], key=lambda r: r["id"])
-            for m in (Item, ItemField, ItemHolding, Attachment, Document, MaintenanceEntry,
-                      CheckoutEntry, QrTag, AiSuggestion, Stocktake, StocktakeLine, Location, Bin)}
+            for m in (Item, ItemEvent, ItemField, ItemHolding, Attachment, Document,
+                      MaintenanceEntry, CheckoutEntry, QrTag, AiSuggestion, Stocktake,
+                      StocktakeLine, Location, Bin)}
 
 
 def _files(app):
@@ -137,6 +138,8 @@ def full(app, api):
         gid = db.session.get(Item, drill).group_id
         db.session.add(AiSuggestion(kind="categorize", status="accepted", label="Tools",
                                     confidence=0.75, item_id=drill, group_id=gid))
+        db.session.add(ItemEvent(item_id=drill, actor="T", kind="edit", field="name",
+                                 old_value="Drill", new_value="Drill press"))
         db.session.commit()
     before = _rows(app)
     empty = [t for t, rows in before.items() if not rows]
@@ -193,9 +196,9 @@ def test_every_column_of_a_deleted_row_is_in_the_snapshot(app, api, full):
 def test_a_table_that_points_at_a_deletable_row_is_in_the_snapshot():
     """A new table with a foreign key to one of these would go with the row, or stop the
     delete, and not come back. Add it to services/trash.py and to `full` above."""
-    known = {m.__tablename__ for m in (Item, ItemField, ItemHolding, Attachment, MaintenanceEntry,
-                                       CheckoutEntry, QrTag, AiSuggestion, Stocktake,
-                                       StocktakeLine, Location, Bin)} | {"item_labels"}
+    known = {m.__tablename__ for m in (Item, ItemEvent, ItemField, ItemHolding, Attachment,
+                                       MaintenanceEntry, CheckoutEntry, QrTag, AiSuggestion,
+                                       Stocktake, StocktakeLine, Location, Bin)} | {"item_labels"}
     pointing = {t.name for t in db.metadata.sorted_tables for fk in t.foreign_keys
                 if fk.column.table.name in ("items", "bins", "locations", "item_holdings",
                                             "maintenance_entries", "stocktakes")}

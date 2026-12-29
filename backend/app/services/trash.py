@@ -30,9 +30,9 @@ from sqlalchemy.exc import IntegrityError
 
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
-from ..models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Item, ItemField,
-                      ItemHolding, Label, Location, MaintenanceEntry, QrTag, Stocktake,
-                      StocktakeLine, TrashEntry, utcnow)
+from ..models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Item, ItemEvent,
+                      ItemField, ItemHolding, Label, Location, MaintenanceEntry, QrTag,
+                      Stocktake, StocktakeLine, TrashEntry, utcnow)
 from . import thumbnails, vault
 from .holdings import ensure_holding, lock_items, resync_item
 
@@ -130,6 +130,7 @@ def trash_item(item, user, make_room=True):
         "holdings": [_dump(h) for h in item.holdings],
         "maintenance": [_dump(m) for m in item.maintenance_entries],
         "checkouts": [_dump(c) for c in item.checkout_entries],
+        "events": [_dump(e) for e in item.events],
         **_attached(atts),
         "tags": [_dump(t) for t in db.session.query(QrTag).filter_by(item_id=item.id)],
         "suggestions": [_dump(s) for s in db.session.query(AiSuggestion).filter_by(item_id=item.id)],
@@ -413,6 +414,8 @@ def _restore_item(_kind, gid, payload) -> list:
     _add_all(ItemField, payload["fields"])
     _add_all(MaintenanceEntry, payload["maintenance"])
     _add_all(CheckoutEntry, payload["checkouts"])
+    # Entries trashed before item_events existed carry no events: nothing to bring back.
+    _add_all(ItemEvent, payload.get("events", ()))
     _restore_files(payload, gid)
     _add_all(AiSuggestion, payload["suggestions"], group_id=gid)
     _restore_lines(payload["lines"], gid)
