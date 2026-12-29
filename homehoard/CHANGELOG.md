@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **The full test run from the repo root no longer stops before a test.**
+  `cd <repo root> && python -m pytest -q` exited 2 with
+  `ERROR backend/tests - ModuleNotFoundError: No module named 'app'` and
+  `no tests collected`, because the backend suite's `pythonpath` and `testpaths`
+  only applied when pytest started in `backend/`. A repo-root `pytest.ini` now
+  points both at `backend/`; the Home Assistant integration suite keeps its own
+  config and environment.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses

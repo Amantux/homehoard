@@ -577,9 +577,11 @@ jobs:
           print(f"minimum leg: HA {installed} == hacs.json")
           EOF
       - name: Run integration tests
-        # asyncio_mode=auto: the async test fns have no per-test marker. sys.path
-        # is fixed in the tests' conftest so `custom_components.homehoard` imports.
-        run: .venv-ha/bin/python -m pytest custom_components/homehoard/tests -q -o asyncio_mode=auto
+        # The suite's own config (-c) supplies asyncio_mode=auto and keeps the
+        # repo-root pytest.ini's pythonpath=backend out of this venv; the async
+        # test fns have no per-test marker. sys.path is fixed in the tests'
+        # conftest so `custom_components.homehoard` imports.
+        run: .venv-ha/bin/python -m pytest custom_components/homehoard/tests -q -c custom_components/homehoard/tests/pytest.ini
 
   postgres-schema:
     # Boot-migrate against a REAL Postgres. The backend suite runs on SQLite,

@@ -657,6 +657,22 @@ pip install pytest
 pytest
 ```
 
+A bare `pytest` (or `python -m pytest`) from the repo root collects the same
+backend suite: the repo-root `pytest.ini` restates `backend/pytest.ini`'s
+`pythonpath` and `testpaths` against the real paths. It covers only that bare
+form — `testpaths` is ignored when pytest is given an explicit path, so
+`pytest tests` still means a directory that only exists under `backend/`.
+
+The Home Assistant integration suite needs its own environment and its own
+config (the repo-root one belongs to the backend interpreter):
+
+```bash
+python -m venv .venv-ha
+.venv-ha/bin/python -m pip install -r custom_components/homehoard/tests/requirements_test.txt
+.venv-ha/bin/python -m pytest custom_components/homehoard/tests -q \
+    -c custom_components/homehoard/tests/pytest.ini
+```
+
 On each push to `main`, GitHub Actions (`.github/workflows/ci.yml`) runs the tests, builds the
 frontend and **increases the patch version** in `homehoard/config.yaml` and the integration
 manifest. It then builds amd64 and **arm64 (Raspberry Pi 5)** images on native runners and

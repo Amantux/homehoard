@@ -56,6 +56,40 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first start — no manual migration. Connection pooling uses `pool_pre_ping` so a
   dropped remote-Postgres connection is recycled transparently.
 
+### Fixed
+- **The full test run from the repo root no longer stops before a test.**
+  `cd <repo root> && python -m pytest -q` exited 2 with
+  `ERROR backend/tests - ModuleNotFoundError: No module named 'app'` and
+  `no tests collected, 2 errors`, naming no failing test: `backend/pytest.ini`'s
+  `pythonpath = .` and `testpaths = tests` only apply when pytest starts in
+  `backend/`. The new repo-root `pytest.ini` restates them against the real paths
+  (`pythonpath = backend`, `testpaths = backend/tests`), so the bare root command
+  collects the backend suite — 2397 tests at 41c7ab85, the base this was fixed on
+  (2414 at idea 293's head `ef47d388`). It covers only the bare form, because
+  `testpaths` is ignored when pytest is given an explicit path. The Home Assistant
+  integration suite now has its own
+  `custom_components/homehoard/tests/pytest.ini` (`asyncio_mode = auto`) passed
+  with `-c`, so `pythonpath = backend` never leaks into that venv. A collect-only
+  regression test runs the root invocation on every backend test run.
+  Proved cold twice at `b7a6976`: two fresh `git clone`s, each with its own
+  `.venv-backend` built from `backend/requirements.txt` (`pip install
+  --require-hashes`, `pytest==9.2.0`), then `python -m pytest -q` from the repo
+  root. Both runs exited 0 with `2386 passed, 12 skipped` — 0 failed, 0 errors,
+  2398 collected, and no test named twice. The 12 skips are the env-gated ones
+  (Postgres-only, and the fixtures with no service behind them); a skip in this
+  suite is a test that did not run, so `postgres-schema` stays a separate CI job
+  rather than being trusted to the SQLite run. The rest of the gate, run as CI
+  runs it: `cd frontend && npm ci && npm run build && npx vitest run` (64 files,
+  664 tests, build 1.4 s), `npm run lint` (clean), `ruff check backend` (clean,
+  the BLE/S608/DTZ advisory tier still exit 0), both integration legs
+  (`171 passed` on the `latest` harness under Python 3.14, `171 passed` on the
+  `minimum` harness under 3.12 with installed HA 2024.11.0 == `hacs.json`), and
+  the `config` job (`tests/test_config_contract.py` 94 passed,
+  `tools/gen_config_docs.py --check` in sync). `ruff format --check` and `mypy`
+  are not this repo's gate: there is no mypy config and no CI step for either,
+  and `ruff format --check` would restyle 272 pre-existing files, so neither was
+  added here.
+
 ---
 
 ## [1.0.0] – 2026-07-19
