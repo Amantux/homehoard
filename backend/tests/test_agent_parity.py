@@ -56,6 +56,53 @@ def test_list_restock_excludes_hidden_items(auth_client, app, gid):
         assert _tool(gid, "list_restock") == []
 
 
+# ---- the shopping-list queue --------------------------------------------------
+
+def test_list_restock_includes_queued_rows_with_the_flag(auth_client, app, gid):
+    """The queue rides the same policy code: a queued row is flagged, carries
+    its note and addedAt, and needs no policy — Couch has no suggestion."""
+    _item(auth_client, "AA batteries", quantity=2, minQuantity=4, targetQuantity=12)
+    couch = _item(auth_client, "Couch", quantity=1)  # no policy — queued by hand
+    assert auth_client.post(f"/api/v1/items/{couch['id']}/shopping-list",
+                            json={"note": "the big one"}).status_code == 200
+
+    with app.app_context():
+        rows = _tool(gid, "list_restock")
+
+    assert [(r["name"], r["queued"]) for r in rows] == \
+        [("AA batteries", False), ("Couch", True)]
+    queued = rows[1]
+    assert queued["suggestedQuantity"] is None and queued["threshold"] is None
+    assert queued["note"] == "the big one" and queued["addedAt"]
+
+
+def test_list_restock_excludes_queued_hidden_items(auth_client, app, gid):
+    supply = _item(auth_client, "Secret supply", quantity=0)
+    assert auth_client.post(f"/api/v1/items/{supply['id']}/shopping-list",
+                            json={}).status_code == 200
+    _hide(app, supply["id"])
+
+    with app.app_context():
+        assert _tool(gid, "list_restock") == []
+
+
+def test_queue_list_then_buy_clears_the_queue(auth_client, app, gid):
+    """The flow a household runs: say "I will buy this", see it on the list,
+    buy it — the entry leaves with the purchase's own commit."""
+    rice = _item(auth_client, "Rice", quantity=0)
+    auth_client.post(f"/api/v1/items/{rice['id']}/shopping-list", json={})
+
+    with app.app_context():
+        rows = _tool(gid, "list_restock")
+        assert [r["name"] for r in rows] == ["Rice"] and rows[0]["queued"] is True
+
+    bought = auth_client.post(f"/api/v1/restock/{rice['id']}/restocked", json={})
+    assert bought.status_code == 200 and bought.get_json()["bought"] == 1
+
+    with app.app_context():
+        assert _tool(gid, "list_restock") == []
+
+
 # ---- checkouts -------------------------------------------------------------
 
 def test_check_out_then_list_then_check_in(auth_client, app, gid):

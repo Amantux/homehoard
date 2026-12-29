@@ -16,6 +16,15 @@ from .coordinator import HomeHoardDataUpdateCoordinator
 from .entity import device_info
 
 
+def _summary(row: dict) -> str:
+    """The row as a to-do summary: 'Name — buy N'. A hand-queued item has no
+    minimum-quantity policy, so it can have no suggested quantity — it reads
+    'buy', never 'buy None'."""
+    name = row.get("name", "?")
+    quantity = row.get("suggestedQuantity")
+    return f"{name} — buy {quantity}" if quantity is not None else f"{name} — buy"
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -28,9 +37,11 @@ class HomeHoardRestockTodoList(
 ):
     """The restock (shopping) list as a native HA to-do list.
 
-    Items mirror ``/api/v1/ha/summary``'s ``restock`` feed — the same policy
-    that drives ``GET /api/v1/restock`` and the notification digest, so the
-    to-do list can never disagree with the app.
+    Items mirror ``/api/v1/ha/summary``'s ``restock`` feed — the
+    minimum-quantity suggestions and the items queued by hand, the same rows
+    that drive ``GET /api/v1/restock`` and the notification digest, so the
+    to-do list can never disagree with the app. A queued item has no policy,
+    so it can have no suggested quantity: it reads "buy", never "buy None".
 
     Checking an item off is deliberately NOT an inventory write. A checkoff
     means "I bought it", not "it's on the shelf and counted" — silently bumping
@@ -74,13 +85,17 @@ class HomeHoardRestockTodoList(
         self._checked_off &= current_ids
         return [
             TodoItem(
-                summary=f"{r.get('name', '?')} — buy {r.get('suggestedQuantity')}",
+                summary=_summary(r),
                 uid=str(r["id"]),
                 status=TodoItemStatus.NEEDS_ACTION,
                 description=f"On hand: {r.get('onHand')}",
             )
             for r in items
-            if "id" in r and str(r["id"]) not in self._checked_off
+            if "id" in r
+            and str(r["id"]) not in self._checked_off
+            # The backend keeps hidden items out of the feed; the entity does
+            # not second-guess that if another version ever leaks one.
+            and not r.get("hidden")
         ]
 
     async def async_update_todo_item(self, item: TodoItem) -> None:

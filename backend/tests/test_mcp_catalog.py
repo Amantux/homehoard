@@ -30,7 +30,7 @@ def _domain_names():
 
 def test_registry_and_catalog_list_the_same_tools():
     assert {t.name for t in _tools()} == _domain_names()
-    assert len(_domain_names()) == 28
+    assert len(_domain_names()) == 29
 
 
 def test_no_tool_or_argument_was_renamed_or_removed():
@@ -47,6 +47,7 @@ def test_no_tool_or_argument_was_renamed_or_removed():
         "create_item": ["name", "quantity", "place", "labels", "price", "allow_duplicate"],
         "list_checkouts": [],
         "whats_running_low": [],
+        "add_to_shopping_list": ["name", "note"],
         "merge_duplicate_items": ["keep_name_or_id", "source_name_or_id", "confirm",
                                   "confirm_token"],
         "undo_merge": ["undo"],

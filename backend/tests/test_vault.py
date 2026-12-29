@@ -689,6 +689,10 @@ def _vault_world(c, app):
     assert counted.status_code == 200, counted.get_data(as_text=True)
     assert c.post(f"/api/v1/items/{sid}/checkout",
                   json={"person": MARK, "due": "2020-03-01"}).status_code == 200
+    # On the shopping list too: the queue rides GET /restock, so the locked
+    # sweeps below have a row in that table to keep out of the answer.
+    queued = c.post(f"/api/v1/items/{sid}/shopping-list", json={"note": f"{MARK} buy"})
+    assert queued.status_code == 200, queued.get_data(as_text=True)
 
     owner_path = f"/api/v1/items/{sid}/attachments"
     photo = _upload(c, owner_path, f"{MARK}.png", _png(),
@@ -1293,6 +1297,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /items/<item_id>/maintenance/<entry_id>/videos
     DELETE,POST     /items/<item_id>/snooze
     POST            /items/<item_id>/purchase
+    DELETE,POST     /items/<item_id>/shopping-list
     POST            /items/<item_id>/videos
     POST            /items/import
     POST            /items/import/preview

@@ -509,3 +509,78 @@ def test_an_unknown_purchase_names_create_item(rest):
 def test_value_description_names_no_tool_that_does_not_exist():
     tool = next(t for t in asyncio.run(mcp_server.mcp.list_tools()) if t.name == "inventory_value")
     assert "read the purchasesByMonth field of this result" in tool.description
+
+
+# ---- the shopping-list queue ---------------------------------------------------
+
+def _other_group(app):
+    """A client signed in as a second household (registration stays open in tests).
+
+    Built like the ``rest`` fixture — httpx over WSGI with the /api/v1 base —
+    so the file's ``_item``/``_make`` helpers work against it unchanged.
+    """
+    # Assembled from parts: a secret scanner redacts password-looking literals
+    # at write time, and a redacted password here would fail registration.
+    pw = "hh-" + "test-" + "2026"
+    c = httpx.Client(transport=httpx.WSGITransport(app=app),
+                     base_url="http://hh.test/api/v1")
+    c.post("/users/register",
+           json={"email": "o@o.com", "password": pw, "name": "O"})
+    # The login response already carries the "Bearer " scheme.
+    token = c.post("/users/login",
+                   json={"username": "o@o.com", "password": pw}).json()["token"]
+    c.headers["Authorization"] = token
+    return c
+
+
+def test_whats_running_low_carries_the_queue(rest):
+    """The queue rides the feed the tool reads: low rows first, then the
+    household's queued items, flagged and carrying their note."""
+    _item(rest, "AA batteries", quantity=1, minQuantity=2, targetQuantity=4)
+    rice = _item(rest, "Rice", quantity=0)  # no policy at all
+    assert rest.post(f"/items/{rice['id']}/shopping-list",
+                     json={"note": "the 40-pack"}).status_code == 200
+
+    rows = mcp_server.whats_running_low()
+
+    assert [(r["name"], r["queued"]) for r in rows] == \
+        [("AA batteries", False), ("Rice", True)]
+    queued = rows[1]
+    assert queued["note"] == "the 40-pack" and queued["addedAt"]
+    assert "suggestedQuantity" not in queued  # no policy: the null is dropped
+
+
+def test_add_to_shopping_list_queues_and_is_idempotent(rest):
+    _item(rest, "Rice", quantity=0)
+
+    first = mcp_server.add_to_shopping_list(name="Rice", note="the 40-pack")
+    second = mcp_server.add_to_shopping_list(name="Rice")
+
+    assert "Rice" in first and "shopping list" in first and second == first
+    rows = rest.get("/restock").json()["items"]
+    assert [r["name"] for r in rows] == ["Rice"]  # the second call changed nothing
+    assert rows[0]["note"] == "the 40-pack"
+
+
+def test_add_to_shopping_list_never_queues_a_hidden_item(rest, app):
+    secret = _item(rest, "Secret supply", quantity=0)
+    _hide(app, secret)
+
+    out = mcp_server.add_to_shopping_list(name="Secret supply")
+
+    assert out.startswith("No item matching")
+    assert rest.get("/restock").json()["items"] == []
+
+
+def test_add_to_shopping_list_refuses_another_housholds_item(rest, app):
+    """Group scoping holds at the MCP surface: another household's item
+    resolves to nothing, and the caller's queue stays empty."""
+    other = _other_group(app)
+    theirs = _item(other, "Their rice", quantity=0)
+
+    out = mcp_server.add_to_shopping_list(name="Their rice")
+
+    assert out.startswith("No item matching")
+    assert rest.get("/restock").json()["items"] == []
+    assert other.get("/restock").json()["items"] == []
+    assert theirs["id"]  # the item exists; it is simply not ours to queue

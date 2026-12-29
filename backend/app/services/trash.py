@@ -30,9 +30,9 @@ from sqlalchemy.exc import IntegrityError
 
 from ..backup_guard import refuse_during_backup
 from ..extensions import db
-from ..models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Item, ItemField,
-                      ItemHolding, Label, Location, MaintenanceEntry, QrTag, Stocktake,
-                      StocktakeLine, TrashEntry, utcnow)
+from ..models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Item,
+                      ItemField, ItemHolding, Label, Location, MaintenanceEntry, QrTag,
+                      ShoppingListItem, Stocktake, StocktakeLine, TrashEntry, User, utcnow)
 from . import thumbnails, vault
 from .holdings import ensure_holding, lock_items, resync_item
 
@@ -134,6 +134,8 @@ def trash_item(item, user, make_room=True):
         "tags": [_dump(t) for t in db.session.query(QrTag).filter_by(item_id=item.id)],
         "suggestions": [_dump(s) for s in db.session.query(AiSuggestion).filter_by(item_id=item.id)],
         "lines": [_dump(x) for x in db.session.query(StocktakeLine).filter_by(item_id=item.id)],
+        "shopping": [_dump(s)
+                     for s in db.session.query(ShoppingListItem).filter_by(item_id=item.id)],
         "labelIds": [lbl.id for lbl in item.labels],
         "childIds": [c.id for c in item.children],
         # Nobody was told of a hidden parent, so a restore can't say that it has gone.
@@ -364,6 +366,22 @@ def _restore_lines(lines, gid) -> None:
     db.session.flush()
 
 
+def _restore_shopping(payload, gid) -> None:
+    """The queue entries, with the item back so their FK has something to hold.
+    A member who has since left the household leaves their `added_by` null
+    rather than blocking the restore — the row is the household's, not the
+    account's (cf. ShoppingListItem). An entry trashed before the queue
+    existed carries no `shopping` key; there is nothing to put back."""
+    rows = payload.get("shopping") or []
+    if not rows:
+        return
+    known = {user_id for (user_id,) in db.session.query(User.id)}
+    for data in rows:
+        if data.get("added_by_id") not in known:
+            data["added_by_id"] = None
+    _add_all(ShoppingListItem, rows, group_id=gid)
+
+
 def _above(row) -> set:
     """The ids of a row and of everything it is inside."""
     seen = set()
@@ -416,6 +434,7 @@ def _restore_item(_kind, gid, payload) -> list:
     _restore_files(payload, gid)
     _add_all(AiSuggestion, payload["suggestions"], group_id=gid)
     _restore_lines(payload["lines"], gid)
+    _restore_shopping(payload, gid)
     _restore_tags(payload["tags"], gid, notices)
 
     labels = (db.session.query(Label)

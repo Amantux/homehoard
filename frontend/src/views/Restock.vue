@@ -52,12 +52,18 @@ const { snoozing, snooze, clear } = useSnooze({
   onGone: () => refresh(),
 })
 
-const lowCount = computed(() => rows.value.filter((r) => !bought.value[r.id]).length)
+const lowCount = computed(() => rows.value.filter((r) => !r.queued && !bought.value[r.id]).length)
+const queuedCount = computed(() => rows.value.filter((r) => r.queued && !bought.value[r.id]).length)
 // The "What counts here" line, phrased from the rules the rows actually carry;
 // null (no header) while the list is loading, empty, or reason-free.
 const header = computed(() => headerFor(rows.value))
+// The row the "Queued" header sits above: the first queued row, -1 when nothing
+// is queued. placeRows keeps queued rows together at the end, so one header
+// covers the whole block.
+const firstQueued = computed(() => rows.value.findIndex((r) => r.queued))
 // How many a tap records: the suggestion, until the user enters another amount.
-const amountText = (r) => amounts.value[r.id] ?? String(r.suggestedQuantity)
+// A queued row has no threshold, hence no suggestion: it buys 1 unless changed.
+const amountText = (r) => amounts.value[r.id] ?? String(r.suggestedQuantity ?? 1)
 // null when it is not a purchase: blank, zero or less, or finer than the 3 decimals
 // the server keeps.
 function amountOf(r) {
@@ -66,8 +72,8 @@ function amountOf(r) {
   return text && n > 0 && Number.isFinite(n) && Math.round(n * 1000) / 1000 === n ? n : null
 }
 const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `Bought ${amountOf(r) ?? ''}`.trim())
-// Every row here is low; the server flags the ones also expiring soon (same
-// window as the digest), so the badge and the row flag share that one answer.
+// The server flags the rows also expiring soon (same window as the digest), low
+// or queued alike, so the badge and the row flag share that one answer.
 const expiry = (r) => (r.isExpiringSoon ? expiryBadge(r.expiresOn) : null)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
@@ -90,17 +96,22 @@ async function placeRows(fresh) {
   let next = fresh
   if (Date.now() - lastTap < HOLD_MS) next = fitToSlots(fresh)
   else bought.value = {}
+  // Queued rows always render under the Queued header: a low row that turns up
+  // during a held gesture joins the low block instead of landing under it.
+  // Stable within each block, so held rows keep their order.
+  next = [...next.filter((r) => !r.queued), ...next.filter((r) => r.queued)]
   if (rows.value.some((r, i) => next[i]?.id !== r.id)) rowsMovedAt = Date.now()
 
   // A row that leaves takes keyboard focus with it, and moving one can drop it too:
-  // hand focus back, to whatever now sits in that slot if the row is gone.
+  // hand focus back, to whatever now sits in that slot if the row is gone. Slots
+  // count data rows only — the Queued header row is not one.
   const focused = document.activeElement
   const row = focused?.closest('.restock-table tbody tr')
-  const slot = row ? [...row.parentElement.children].indexOf(row) : -1
+  const slot = row ? [...row.parentElement.querySelectorAll('tr[data-slot]')].indexOf(row) : -1
   rows.value = next
   if (slot < 0) return
   await nextTick()
-  const actions = document.querySelectorAll('.restock-table tbody td:last-child > *')
+  const actions = document.querySelectorAll('.restock-table tbody tr[data-slot] td:last-child > *')
   const target = focused.isConnected ? focused : actions[slot] ?? actions[actions.length - 1] ?? heading.value
   target?.focus()
 }
@@ -137,9 +148,12 @@ async function markBought(r) {
     delete amounts.value[r.id]
     refresh()
     // The response IS the row's new state, and no refresh can move it. So the
-    // confirmation doesn't depend on that refresh ever coming back.
+    // confirmation doesn't depend on that refresh ever coming back. A queued row
+    // keeps its place under the Queued header while held: the entry the purchase
+    // cleared is gone from the server, but the row on screen is still the one
+    // that was queued, and Undo puts the count back.
     bought.value[r.id] = { res, before: r }
-    rows.value = rows.value.map((x) => (x.id === r.id ? res : x))
+    rows.value = rows.value.map((x) => (x.id === r.id ? { ...res, queued: r.queued } : x))
     // Buying the suggestion clears an item, so this means a smaller amount, or that
     // someone used some since the list loaded.
     const stillLow = res.isLow ? ', which is still at or below its minimum' : ''
@@ -199,6 +213,7 @@ async function undoBought(r) {
   <div class="page-head">
     <h1 ref="heading" tabindex="-1">Restock</h1>
     <span v-if="lowCount" class="badge warn">{{ lowCount }} low</span>
+    <span v-if="queuedCount" class="badge">{{ queuedCount }} queued</span>
     <div class="grow"></div>
   </div>
   <p v-if="header" class="muted counts-header">{{ header }}</p>
@@ -208,53 +223,59 @@ async function undoBought(r) {
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!rows.length" icon="🛒" title="Nothing is running low"
-              hint="Edit an item and enter a number for “Restock at”. When the quantity is at or below that number, the item shows here with the amount to buy." />
+              hint="Edit an item and enter a number for “Restock at”. When the quantity is at or below that number, the item shows here with the amount to buy. Items you add to your shopping list show here too, under Queued." />
 
   <div v-else class="card card-flush restock-table">
     <table>
       <thead><tr><th>Item</th><th>On hand</th><th>Restock at</th><th>Buy</th><th><span class="visually-hidden">Record purchase</span></th></tr></thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.id" class="clickable"
-            :class="{ done: bought[r.id], expiring: r.isExpiringSoon, snoozed: isSnoozed(r.snoozedUntil) }"
-            @click="router.push('/items/' + r.id)">
-          <td class="what">
-            <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
-            <span v-if="expiry(r)" class="badge" :class="expiry(r).tone" style="margin-left:6px">{{ expiry(r).text }}</span>
-            <span v-if="r.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
-            <RowReason :reason="r.reason" :row="r" />
-            <span v-if="expiry(r)?.tone === 'danger'" class="old-stock">The {{ r.onHand }} on hand
-              {{ Number(r.onHand) === 1 ? 'is' : 'are' }} expired. After you buy new stock, change the expiry date on the item page.</span>
-            <!-- In the name cell, not beside the one-tap button: that cell is
-                 the row's single action (the focus hand-off counts on it).
-                 @click.stop: acting must not also navigate. -->
-            <div v-if="!bought[r.id]" @click.stop>
-              <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
-                             @snooze="snooze(r, $event)" @clear="clear(r)" />
-            </div>
-          </td>
-          <td data-label="On hand">{{ r.onHand }}</td>
-          <td data-label="Restock at">{{ r.threshold }}</td>
-          <!-- @click.stop: a tap in the field must not open the item. -->
-          <td class="buy" @click.stop>
-            <span v-if="bought[r.id]" class="badge ok">Added {{ bought[r.id].res.bought }}</span>
-            <span v-else-if="multiPlaced[r.id]" class="badge warn">＋{{ r.suggestedQuantity }}</span>
-            <input v-else :id="'amount-' + r.id" type="number" inputmode="decimal" min="0" step="any"
-                   :value="amountText(r)" :readonly="!!busy[r.id]" :aria-label="`Amount bought of ${r.name}`"
-                   @input="amounts[r.id] = $event.target.value" @focus="$event.target.select()"
-                   @keydown.enter.prevent="enterAmount(r, $event)" />
-          </td>
-          <!-- @click.stop like every action inside a clickable row: without it,
-               recording a purchase would ALSO navigate to the item. -->
-          <td class="act" @click.stop>
-            <router-link v-if="multiPlaced[r.id]" :id="'placements-' + r.id" :to="'/items/' + r.id">Edit placements</router-link>
-            <!-- aria-disabled, not disabled: a disabled button drops keyboard focus,
-                 and one element for every state keeps it through Bought, Adding, Undo. -->
-            <button v-else class="secondary sm" :aria-disabled="!!busy[r.id]"
-                    :aria-label="`${buttonLabel(r)}: ${r.name}`" @click="tapRow(r)">
-              {{ buttonLabel(r) }}
-            </button>
-          </td>
-        </tr>
+        <template v-for="(r, i) in rows" :key="r.id">
+          <!-- The Queued header sits above the first queued row: queued rows are
+               kept together at the end (placeRows), so one header covers them. -->
+          <tr v-if="i === firstQueued" class="section-row"><td colspan="5">Queued</td></tr>
+          <tr class="clickable" :data-slot="i"
+              :class="{ done: bought[r.id], expiring: r.isExpiringSoon, snoozed: isSnoozed(r.snoozedUntil) }"
+              @click="router.push('/items/' + r.id)">
+            <td class="what">
+              <router-link :to="'/items/' + r.id" @click.stop><strong>{{ r.name }}</strong></router-link>
+              <span v-if="expiry(r)" class="badge" :class="expiry(r).tone" style="margin-left:6px">{{ expiry(r).text }}</span>
+              <span v-if="r.hidden" class="badge" style="margin-left:6px">🔒 Hidden</span>
+              <RowReason :reason="r.reason" :row="r" />
+              <span v-if="expiry(r)?.tone === 'danger'" class="old-stock">The {{ r.onHand }} on hand
+                {{ Number(r.onHand) === 1 ? 'is' : 'are' }} expired. After you buy new stock, change the expiry date on the item page.</span>
+              <!-- In the name cell, not beside the one-tap button: that cell is
+                   the row's single action (the focus hand-off counts on it).
+                   @click.stop: acting must not also navigate. -->
+              <div v-if="!bought[r.id]" @click.stop>
+                <SnoozeControl :item="r.name" :snoozed-until="r.snoozedUntil" :busy="!!snoozing[r.id]"
+                               @snooze="snooze(r, $event)" @clear="clear(r)" />
+              </div>
+            </td>
+            <td data-label="On hand">{{ r.onHand }}</td>
+            <!-- A queued row has no threshold: nothing to restock AT, just something to buy. -->
+            <td data-label="Restock at">{{ r.threshold ?? '—' }}</td>
+            <!-- @click.stop: a tap in the field must not open the item. -->
+            <td class="buy" @click.stop>
+              <span v-if="bought[r.id]" class="badge ok">Added {{ bought[r.id].res.bought }}</span>
+              <span v-else-if="multiPlaced[r.id]" class="badge warn">＋{{ r.suggestedQuantity ?? 1 }}</span>
+              <input v-else :id="'amount-' + r.id" type="number" inputmode="decimal" min="0" step="any"
+                     :value="amountText(r)" :readonly="!!busy[r.id]" :aria-label="`Amount bought of ${r.name}`"
+                     @input="amounts[r.id] = $event.target.value" @focus="$event.target.select()"
+                     @keydown.enter.prevent="enterAmount(r, $event)" />
+            </td>
+            <!-- @click.stop like every action inside a clickable row: without it,
+                 recording a purchase would ALSO navigate to the item. -->
+            <td class="act" @click.stop>
+              <router-link v-if="multiPlaced[r.id]" :id="'placements-' + r.id" :to="'/items/' + r.id">Edit placements</router-link>
+              <!-- aria-disabled, not disabled: a disabled button drops keyboard focus,
+                   and one element for every state keeps it through Bought, Adding, Undo. -->
+              <button v-else class="secondary sm" :aria-disabled="!!busy[r.id]"
+                      :aria-label="`${buttonLabel(r)}: ${r.name}`" @click="tapRow(r)">
+                {{ buttonLabel(r) }}
+              </button>
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
   </div>
@@ -274,9 +295,15 @@ async function undoBought(r) {
 .act { text-align: right; }
 .old-stock { display: block; font-size: 0.82rem; }
 .restock-table tr.done td { color: var(--muted); }
+/* The Queued header: a full-width divider above the first queued row, so the
+   block reads as one list, not as rows that leaked past the low ones. */
+.restock-table tr.section-row td {
+  background: var(--surface-2); color: var(--muted);
+  font-size: 0.82rem; font-weight: 600; letter-spacing: 0.03em;
+}
 /* Low AND expiring: a warning edge on the row's first cell — the same visual
-   language as the dashboard's "Needs attention" cards. Every row here is low,
-   so the server's isExpiringSoon flag is the whole condition. */
+   language as the dashboard's "Needs attention" cards. The server's isExpiringSoon
+   flag is the whole condition, low rows and queued rows alike. */
 .restock-table tr.expiring td:first-child { border-left: 3px solid var(--warning); }
 /* No double-tap zoom on the button: two quick taps must stay two taps on it. */
 .restock-table button { touch-action: manipulation; min-width: 5.5em; justify-content: center; }
@@ -284,9 +311,11 @@ async function undoBought(r) {
 @container (max-width: 560px) {
   thead { display: none; }
   table, tbody { display: block; }
-  tr { display: grid; grid-template-columns: repeat(2, auto) 1fr; gap: 0 20px; padding: 14px 16px;
+  tr[data-slot] { display: grid; grid-template-columns: repeat(2, auto) 1fr; gap: 0 20px; padding: 14px 16px;
     border-bottom: 1px solid var(--border); }
-  tr:last-child { border-bottom: none; }
+  tr[data-slot]:last-child { border-bottom: none; }
+  /* The Queued header is not a data row: it stays a block strip, not a card. */
+  tr.section-row { display: block; padding: 10px 16px; border-bottom: 1px solid var(--border); }
   td { padding: 3px 0; border: none; }
   td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 0.82rem; }
   .what { grid-column: 1 / -1; overflow-wrap: anywhere; }

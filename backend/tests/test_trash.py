@@ -13,7 +13,7 @@ from app import worker
 from app.extensions import db
 from app.models import (AiSuggestion, Attachment, Bin, CheckoutEntry, Document, Group, Item,
                         ItemField, ItemHolding, Label, Location, MaintenanceEntry, QrTag,
-                        Stocktake, StocktakeLine, TrashEntry, User)
+                        ShoppingListItem, Stocktake, StocktakeLine, TrashEntry, User)
 from app.services import thumbnails, trash
 
 H = "/api/v1"
@@ -90,7 +90,8 @@ def _rows(app):
             [{k: v for k, v in trash._dump(r).items() if k != "updated_at"}
              for r in db.session.query(m)], key=lambda r: r["id"])
             for m in (Item, ItemField, ItemHolding, Attachment, Document, MaintenanceEntry,
-                      CheckoutEntry, QrTag, AiSuggestion, Stocktake, StocktakeLine, Location, Bin)}
+                      CheckoutEntry, QrTag, AiSuggestion, Stocktake, StocktakeLine,
+                      ShoppingListItem, Location, Bin)}
 
 
 def _files(app):
@@ -133,6 +134,7 @@ def full(app, api):
     api.post(f"/items/{drill}/snooze", until=later)
     api.post(f"/items/{drill}/checkout/snooze", until=later)
     api.post(f"/items/{drill}/maintenance/{entry}/snooze", until=later)
+    api.post(f"/items/{drill}/shopping-list", note="the 40-pack")
     with app.app_context():
         gid = db.session.get(Item, drill).group_id
         db.session.add(AiSuggestion(kind="categorize", status="accepted", label="Tools",
@@ -195,7 +197,7 @@ def test_a_table_that_points_at_a_deletable_row_is_in_the_snapshot():
     delete, and not come back. Add it to services/trash.py and to `full` above."""
     known = {m.__tablename__ for m in (Item, ItemField, ItemHolding, Attachment, MaintenanceEntry,
                                        CheckoutEntry, QrTag, AiSuggestion, Stocktake,
-                                       StocktakeLine, Location, Bin)} | {"item_labels"}
+                                       StocktakeLine, ShoppingListItem, Location, Bin)} | {"item_labels"}
     pointing = {t.name for t in db.metadata.sorted_tables for fk in t.foreign_keys
                 if fk.column.table.name in ("items", "bins", "locations", "item_holdings",
                                             "maintenance_entries", "stocktakes")}

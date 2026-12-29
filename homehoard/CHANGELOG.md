@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- **The shopping-list queue reaches Home Assistant and the assistant.** The
+  HA Restock to-do list shows queued items next to the low-stock suggestions
+  — an item with no policy simply reads "buy", never "buy None" — and
+  checking one off stays local-only, as always. The MCP `whats_running_low`
+  tool now flags queued rows with their note and queue time, and the new
+  `add_to_shopping_list` tool puts an item on the list by name ("add X to
+  the list"), idempotently, with the same ambiguity and hidden-item
+  guarantees as every other tool.
+- **Deleting a queued item no longer 500s.** The queue row's two ORM
+  relationships now pair through `back_populates` with `passive_deletes`, so
+  trashing, merging, or resetting an item lets the database's `ON DELETE
+  CASCADE` take its shopping-list entry instead of the ORM trying to null a
+  `NOT NULL` column. A merge regression test covers the path; the queue UI is
+  now pinned by tests too — the Restock Queued section (order, badges,
+  null-safe amounts, buying a queued row, the queued-only and empty copy,
+  snooze independence), the Items/ItemDetail toggles, and the queue
+  composable (idempotent writes, pending guard, Undo, 404 handling).
+- **Shopping-list queue on screen: a Queued section on the Restock page, and a
+  queue toggle on the Items list and item page.** Queued items render under a
+  "Queued" header after the low rows and buy through the same one-tap row
+  (amount 1 when there is no policy suggestion). The ＋ Queue / 🛒 Queued
+  toggle writes the idempotent shopping-list endpoints from any item surface,
+  with Undo in the toast.
+- **Shopping-list queue: add items to buy by hand, whatever the policy says.**
+  `POST /api/v1/items/<id>/shopping-list` queues an item (with an optional
+  note; queueing twice is one entry), `DELETE` takes it off the list. Queued
+  items ride the existing restock feed after the low-stock rows, flagged
+  `queued: true` with their queue time and note; an item that is both low and
+  queued appears once, as a queued row. Marking a queued item bought stands
+  even when no minimum policy exists (default quantity 1, or the suggestion
+  when there is one) and clears the queue entry in the same transaction. The
+  morning digest stays low-stock news — queued rows never push — while the
+  Home Assistant summary lists them with no rule reason. Trashing a queued
+  item takes its entry to the Trash and restoring brings it back.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses

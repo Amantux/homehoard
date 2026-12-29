@@ -33,6 +33,8 @@ def _summary(items):
 
 BATTERIES = {"id": "i1", "name": "AA batteries", "onHand": 1, "suggestedQuantity": 11}
 BAGS = {"id": "i2", "name": "Bin bags", "onHand": 0, "suggestedQuantity": 2}
+# A hand-queued item: no minimum-quantity policy, so no suggested quantity.
+QUEUED = {"id": "i3", "name": "Rice", "onHand": 0, "suggestedQuantity": None}
 
 
 async def _setup(hass, aioclient_mock, items):
@@ -64,6 +66,38 @@ async def test_items_mirror_the_restock_feed(hass, aioclient_mock):
     assert [i.uid for i in items] == ["i1", "i2"]
     assert all(i.status == TodoItemStatus.NEEDS_ACTION for i in items)
     assert items[0].description == "On hand: 1"
+
+
+async def test_a_queued_row_without_a_policy_appears(hass, aioclient_mock):
+    """The queue rides the same feed. A hand-queued item has no minimum
+    quantity, so no suggested quantity — it reads 'buy', never 'buy None'."""
+    entity, _ = await _setup(hass, aioclient_mock, [BATTERIES, QUEUED])
+
+    items = entity.todo_items
+    assert [i.summary for i in items] == ["AA batteries — buy 11", "Rice — buy"]
+    assert [i.uid for i in items] == ["i1", "i3"]
+
+
+async def test_a_hidden_row_never_appears(hass, aioclient_mock):
+    """The backend keeps hidden items out of the feed; if a row ever carries
+    the flag, the entity still refuses to show it."""
+    entity, _ = await _setup(
+        hass, aioclient_mock, [BATTERIES, {**QUEUED, "hidden": True}]
+    )
+    assert [i.uid for i in entity.todo_items] == ["i1"]
+
+
+async def test_checking_off_a_queued_row_writes_nothing(hass, aioclient_mock):
+    """Same guarantee as any other row: a queue checkoff is local-only."""
+    entity, _ = await _setup(hass, aioclient_mock, [QUEUED])
+
+    await entity.async_update_todo_item(
+        TodoItem(summary="Rice — buy", uid="i3",
+                 status=TodoItemStatus.COMPLETED)
+    )
+
+    assert entity.todo_items == []
+    assert _non_get_calls(aioclient_mock) == [], "a checkoff must never POST/PUT"
 
 
 async def test_checkoff_hides_the_item_and_writes_nothing(hass, aioclient_mock):

@@ -6,6 +6,7 @@ import { money, shortDate, loadCurrency, assetIdText, expiryBadge } from '../for
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useTrash } from '../composables/useTrash'
+import { useQueue } from '../composables/useQueue'
 import Field from '../components/Field.vue'
 import { useHidePassphrase } from '../composables/useHidePassphrase'
 import { useVault } from '../stores/vault'
@@ -37,6 +38,12 @@ const id = route.params.id
 const showCapture = ref(false)
 
 const item = ref(null)
+// Queue writes for this item's surface: both endpoints are idempotent, the
+// response states the queue's truth, and the write's own data-changed signal
+// refreshes the lists behind this page.
+const { queueing, queue, unqueue } = useQueue({
+  apply: (_it, queued) => { if (item.value) item.value.queued = queued },
+})
 const binId = ref('')
 const locationId = ref('')
 const path = ref([])
@@ -482,6 +489,15 @@ async function addMaint() {
       <div v-else class="head-actions">
         <button ref="editButton" @click="startEdit">Edit</button>
         <button v-if="!item.checkedOut && !item.archived" class="secondary" :disabled="acting" @click="checkingOut = true">Check out</button>
+        <!-- Queued state lives on the item itself, so the toggle reads and writes
+             the same flag the Restock page's Queued section shows. -->
+        <button v-if="!item.archived" class="secondary" :class="{ 'queue-on': item.queued }"
+                :disabled="!!queueing[item.id]"
+                :aria-label="item.queued ? `Remove ${item.name} from the shopping list` : `Add ${item.name} to the shopping list`"
+                :title="item.queued ? 'On your shopping list — click to take it off' : 'Put on your shopping list'"
+                @click="item.queued ? unqueue(item) : queue(item)">
+          {{ queueing[item.id] ? '…' : item.queued ? '🛒 Queued' : '＋ Queue' }}
+        </button>
         <HeadMenu>
           <button class="secondary" :disabled="describing" @click="describe"
             title="Find this item online and save a description for search">
