@@ -222,8 +222,9 @@ def job_override(kind: str) -> dict:
     the server that key is for.
 
     ``enrich`` has its own preference; the organize jobs (``categorize`` /
-    ``cluster``) share the ``organize`` one. Blank fields mean "same as chat", so
-    an unset area behaves exactly as before.
+    ``cluster``) share the ``organize`` one. Blank fields mean "same as chat".
+    Without a provider that is chat's server and key too: Tools hides an address and a
+    key left from before, and they are not used.
     """
     prefix = "enrich" if kind == "enrich" else "organize"
     over = get_overrides()
@@ -231,7 +232,7 @@ def job_override(kind: str) -> dict:
         "provider": over.get(f"{prefix}_provider") or None,
         "model": over.get(f"{prefix}_model") or None,
         "base_url": _job_url(over, prefix),
-        "api_key": over.get(f"{prefix}_api_key") or None,
+        "api_key": (over.get(f"{prefix}_api_key") or None) if over.get(f"{prefix}_provider") else None,
         "api_key_server": _key_server(over, f"{prefix}_api_key") or None,
     }
 
@@ -271,10 +272,11 @@ def bind_saved_keys(config) -> None:
     for area in JOB_AREAS:
         name = f"{area}_api_key"
         if over.get(name) and not _key_server(over, name):
-            # Earlier versions used the task's address also with "Same as chat".
-            pairs.update(_key_pairs(name, over[name], effective_settings(
-                config, over, provider=over.get(f"{area}_provider") or None,
-                base_url=over.get(f"{area}_base_url") or None)))
+            if over.get(f"{area}_provider"):
+                pairs.update(job_key_pairs(config, over, area, over[name]))
+            else:       # left from another choice, so not for chat's server
+                left = origin(over.get(f"{area}_base_url", "")) or UNKNOWN_SERVER
+                pairs[f"{name}_server"] = f"{left}\n{_mark(over[name])}"
     if pairs:
         set_values(pairs)
 

@@ -153,7 +153,8 @@ def test_a_tasks_own_key_stays_with_its_server(auth_client, ctx):
 def test_an_older_key_belongs_to_the_address_in_use_at_the_first_start(auth_client, ctx):
     set_values({"ai_provider": "openai", "openai_base_url": A, "openai_api_key": "k-old",
                 "claude_api_key": "k-claude", "enrich_provider": "ollama", "enrich_base_url": B,
-                "enrich_api_key": "k-task", "organize_api_key": "k-same"})
+                "enrich_api_key": "k-task", "organize_provider": "openai",
+                "organize_api_key": "k-same"})
     assert key() == ""              # not known yet: not sent
     pc.bind_saved_keys(ctx)
     assert key() == "k-old" and key("claude") == "k-claude"
@@ -164,17 +165,17 @@ def test_an_older_key_belongs_to_the_address_in_use_at_the_first_start(auth_clie
     assert key() == ""
 
 
-@pytest.mark.parametrize("chat, server", [("ollama", "http://192.168.1.30:4000"),
-                                          ("claude", "https://api.anthropic.com")])
-def test_an_older_task_key_stays_with_an_address_left_from_before(ctx, chat, server):
-    """Earlier versions used that address also with "Same as chat"."""
+@pytest.mark.parametrize("chat", ["ollama", "claude"])
+@pytest.mark.parametrize("left, server", [(B, "http://192.168.1.30:4000"), ("", pc.UNKNOWN_SERVER)])
+def test_a_key_left_on_same_as_chat_is_not_taken_for_chats(ctx, chat, left, server):
+    """It was entered for another choice, which only an address left with it can tell."""
     set_values({"ai_provider": chat, "ollama_url": A, "ollama_api_key": "k-chat",
-                "claude_api_key": "k-claude", "enrich_base_url": B, "enrich_api_key": "k-task"})
+                "claude_api_key": "k-claude", "enrich_base_url": left, "enrich_api_key": "k-task"})
     pc.bind_saved_keys(ctx)
     assert pc.job_override("enrich")["api_key_server"] == server
-    if chat == "ollama":
-        p = resolve_job_provider("enrich")
-        assert (p.host, p.api_key) == (A, "k-chat")
+    assert resolve_job_provider("enrich") is None           # chat's own is used
+    set_values({"enrich_provider": chat, "enrich_base_url": ""})
+    assert resolve_job_provider("enrich").api_key == {"ollama": "k-chat", "claude": "k-claude"}[chat]
 
 
 def test_a_key_entered_after_a_downgrade_does_not_take_over_the_noted_server(auth_client, ctx):
