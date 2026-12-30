@@ -25,6 +25,9 @@
   `consume_item` tool: it subtracts the quantity from what you have on hand,
   the same one tap as the app's "Use one" / "Used it up". Using more than is
   on hand, or an item stocked in several places, is refused and nothing moves.
+- **The integration declares where it belongs in Home Assistant.** Its manifest
+  now carries `categories` (Shopping & groceries), so HACS no longer warns that
+  the integration has none.
 
 ## 1.1.75
 
