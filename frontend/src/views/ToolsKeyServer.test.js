@@ -68,7 +68,7 @@ test('an emptied address is the default server: in the note, the model list and 
   await click('List models')
   expect(api.post).toHaveBeenLastCalledWith('/settings/ai/models', expect.objectContaining({ baseUrl: '' }))
   await click('Save')
-  expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'openai', baseUrl: '', model: 'm' })
+  expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'openai', baseUrl: '' })
 })
 
 test('another provider shows its saved address, and a typed key goes only with the one shown', async () => {
@@ -85,7 +85,22 @@ test('another provider shows its saved address, and a typed key goes only with t
   expect(api.post.mock.lastCall[1].baseUrl).toBe('')
   await click('Save')
   expect(api.put).toHaveBeenLastCalledWith('/settings/ai',
-    { provider: 'ollama', baseUrl: '', model: 'saved-m', apiKey: 'typed' })
+    { provider: 'ollama', baseUrl: '', apiKey: 'typed' })
+})
+
+test('what the form fills in is not saved until it is changed', async () => {
+  await open()
+  await click('Save')
+  expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'openai' })
+  await w.findAll('select')[0].setValue('ollama')
+  await click('Save')
+  expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'ollama' })
+})
+
+test('a Claude task has no address box, as Claude has no address of its own', async () => {
+  await open({ provider: 'claude' })
+  expect(w.find('input[aria-label="AI descriptions server URL"]').exists()).toBe(false)
+  expect(w.find('input[aria-label="AI descriptions API key"]').exists()).toBe(true)
 })
 
 test('a task says where a blank address leads', async () => {

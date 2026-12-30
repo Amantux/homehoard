@@ -35,9 +35,14 @@ const needsBaseUrl = computed(() => ['ollama', 'openai'].includes(aiForm.value.p
 // Providers whose models we can enumerate from the server, incl. Ollama Cloud.
 const canListModels = computed(() => ['ollama', 'ollama_cloud', 'openai'].includes(aiForm.value.provider))
 
-// The address in the form always goes with Save and List models, so a typed key never goes
-// to an address that is not in the box. An emptied box means the default server.
-const aiAddress = () => (needsBaseUrl.value ? { baseUrl: aiForm.value.baseUrl } : {})
+// What the form shows at first for the selected provider: what is in use, also when that
+// comes from the add-on options. Untouched, it is not sent, so it keeps following those.
+const aiShown = computed(() => (aiForm.value.provider === ai.value.provider
+  ? ai.value : ai.value.connections?.[aiForm.value.provider]) || {})
+// A typed key always goes with the address in the box. An emptied box means the default server.
+const aiAddress = () => (needsBaseUrl.value
+  && (aiForm.value.apiKey || aiForm.value.baseUrl !== (aiShown.value.baseUrl || ''))
+  ? { baseUrl: aiForm.value.baseUrl } : {})
 // A key goes only to the server it was entered for. The page says so before Save, for the
 // address in the box; `at` is where a blank one leads.
 function originOf(url) {
@@ -179,18 +184,17 @@ async function loadAiModels() {
 // can't be saved under its namespace.
 watch(() => aiForm.value.provider, (next, prev) => {
   if (prev === undefined || next === prev) return
-  const shown = next === ai.value.provider ? ai.value : ai.value.connections?.[next]
-  aiForm.value.baseUrl = shown?.baseUrl || ''
-  aiForm.value.model = shown?.model || ''
+  aiForm.value.baseUrl = aiShown.value.baseUrl || ''
+  aiForm.value.model = aiShown.value.model || ''
   aiForm.value.apiKey = ''
 })
 
 function _aiPayload(extra = {}) {
-  // Always send the provider; send model/keys only when non-blank, so an untouched
-  // field never overwrites or cross-pollutes a saved value. The URL: see aiAddress.
+  // Always send the provider; send the model only when changed and keys only when non-blank,
+  // so an untouched field never overwrites a saved value. The URL: see aiAddress.
   const f = aiForm.value
   const p = { provider: f.provider, ...aiAddress(), ...extra }
-  if (f.model) p.model = f.model
+  if (f.model && f.model !== aiShown.value.model) p.model = f.model
   if (f.apiKey) p.apiKey = f.apiKey
   if (f.ollamaSearchKey) p.ollamaSearchKey = f.ollamaSearchKey
   return p
@@ -527,7 +531,7 @@ const actions = [
         :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
-        <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
+        <input v-if="jobAi[area.k].provider !== 'claude'" :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
                :placeholder="jobUrlHint(area.k)" />
         <input :aria-label="area.l + ' API key'" v-model="jobAi[area.k].apiKey" type="password" class="fill"
                :placeholder="jobAi[area.k].apiKeySet
