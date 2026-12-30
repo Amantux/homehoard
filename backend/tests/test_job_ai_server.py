@@ -17,7 +17,8 @@ def test_an_unset_area_still_means_same_as_chat(app):
     with app.app_context():
         assert resolve_job_provider("enrich") is None
         assert pc.job_override("enrich") == {
-            "provider": None, "model": None, "base_url": None, "api_key": None}
+            "provider": None, "model": None, "base_url": None, "api_key": None,
+            "api_key_server": None}
 
 
 def test_a_job_can_point_at_its_own_server(app):

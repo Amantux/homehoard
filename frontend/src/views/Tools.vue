@@ -35,6 +35,36 @@ const needsBaseUrl = computed(() => ['ollama', 'openai'].includes(aiForm.value.p
 // Providers whose models we can enumerate from the server, incl. Ollama Cloud.
 const canListModels = computed(() => ['ollama', 'ollama_cloud', 'openai'].includes(aiForm.value.provider))
 
+// The address in the form, as Save and List models send it. For the saved provider an
+// emptied box means the default server. For another one it is left out: the form does not
+// know that provider's saved address, which stays.
+const aiAddress = () => (aiForm.value.baseUrl || (needsBaseUrl.value && aiForm.value.provider === ai.value.provider)
+  ? { baseUrl: aiForm.value.baseUrl } : {})
+// A key goes only to the server it was entered for. The page says so before Save, for the
+// address in the box; `at` is where a blank one leads.
+function originOf(url) {
+  try { const u = new URL(url.trim()); return u.protocol.startsWith('http') ? u.origin : '' } catch { return '' }
+}
+function keyNote(typed, baseUrl, at, keyServers) {
+  const server = baseUrl ? originOf(baseUrl) : at
+  if (typed || !server || !keyServers?.length || keyServers.includes(server)) return ''
+  return `The API key is for ${keyServers[0]}. HomeHoard does not send it to ${server}. If this server needs a key, enter it here. It replaces a saved key.`
+}
+const aiKeyNote = computed(() => {
+  const conn = ai.value.connections?.[aiForm.value.provider]
+  return keyNote(aiForm.value.apiKey, aiForm.value.baseUrl,
+    'baseUrl' in aiAddress() ? conn?.defaultServer : conn?.server, conn?.keyServers)
+})
+// A task uses its own key, or chat's for the same provider, whichever is for its server.
+function jobKeyNote(area) {
+  const v = jobAi.value[area]
+  if (!v.provider) return ''        // same as chat, which has its own note
+  const chat = ai.value.connections?.[v.provider]
+  const own = v.clearApiKey ? [] : v.keyServers || []
+  // Claude has no address of its own: one left in the box does nothing.
+  return keyNote(v.apiKey, v.provider === 'claude' ? '' : v.baseUrl, chat?.server, [...own, ...(chat?.keyServers || [])])
+}
+
 async function loadAi() {
   aiLoadError.value = ''
   try {
@@ -105,7 +135,7 @@ async function saveJobAi() {
       const v = jobAi.value[a]
       body[a] = { provider: v.provider, model: v.model, baseUrl: v.baseUrl }
       if (v.apiKey) body[a].apiKey = v.apiKey
-      if (v.clearApiKey) body[a].clearApiKey = true
+      else if (v.clearApiKey) body[a].clearApiKey = true
     }
     setJobAi(await api.put('/settings/ai/jobs', body))
     ui.toast('AI settings for background tasks saved')
@@ -136,7 +166,7 @@ async function loadAiModels() {
   aiLoadingModels.value = true
   try {
     const r = await api.post('/settings/ai/models', {
-      provider: aiForm.value.provider, baseUrl: aiForm.value.baseUrl, apiKey: aiForm.value.apiKey })
+      provider: aiForm.value.provider, ...aiAddress(), apiKey: aiForm.value.apiKey })
     aiModels.value = r.models || []
     if (!aiModels.value.length) ui.toast('The server gave no models. Check the URL and the API key, or enter the model name.')
   } catch (e) { ui.error(e.message || 'Cannot list the models.') } finally { aiLoadingModels.value = false }
@@ -157,11 +187,10 @@ watch(() => aiForm.value.provider, (next, prev) => {
 })
 
 function _aiPayload(extra = {}) {
-  // Always send the provider; send URL/model/keys only when non-blank, so an
-  // untouched field never overwrites or cross-pollutes a saved value.
+  // Always send the provider; send model/keys only when non-blank, so an untouched
+  // field never overwrites or cross-pollutes a saved value. The URL: see aiAddress.
   const f = aiForm.value
-  const p = { provider: f.provider, ...extra }
-  if (f.baseUrl) p.baseUrl = f.baseUrl
+  const p = { provider: f.provider, ...aiAddress(), ...extra }
   if (f.model) p.model = f.model
   if (f.apiKey) p.apiKey = f.apiKey
   if (f.ollamaSearchKey) p.ollamaSearchKey = f.ollamaSearchKey
@@ -171,6 +200,7 @@ async function saveAi() {
   aiSaving.value = true
   try {
     ai.value = await api.put('/settings/ai', _aiPayload())
+    aiForm.value.baseUrl = ai.value.baseUrl
     aiForm.value.apiKey = ''
     aiForm.value.ollamaSearchKey = ''
     ui.toast('AI provider saved')
@@ -179,6 +209,7 @@ async function saveAi() {
 async function clearAiKey() {
   try {
     ai.value = await api.put('/settings/ai', _aiPayload({ clearApiKey: true }))
+    aiForm.value.baseUrl = ai.value.baseUrl
     aiForm.value.apiKey = ''
     ui.toast('API key deleted')
   } catch (e) { ui.error(e.message || 'Cannot delete the API key.') }
@@ -233,7 +264,10 @@ async function applyAiSettings() {
     // sent when the code carried one (AICFG2); blank leaves the stored key as-is.
     const hasKey = typeof cfg.apiKey === 'string' && !!cfg.apiKey.trim()
     const p = { provider: cfg.provider }
+    // A key in a code without an address is for the provider's own server, not for the
+    // address in use here.
     if (cfg.baseUrl) p.baseUrl = cfg.baseUrl
+    else if (hasKey) p.baseUrl = cfg.provider === 'openai' ? 'https://api.openai.com/v1' : ''
     if (cfg.model) p.model = cfg.model
     if (hasKey) p.apiKey = cfg.apiKey.trim()
     await api.put('/settings/ai', p)
@@ -410,6 +444,7 @@ const actions = [
         class="input-block" />
       <span v-if="ai.apiKeySet" class="muted" style="font-size:0.78rem">A key is saved. Leave this blank to keep it.
         <a href="#" style="color:var(--danger-text)" @click.prevent="clearAiKey">Delete saved key</a></span>
+      <span v-if="aiKeyNote" class="key-note txt-sm" style="display:block;color:var(--danger-text)">{{ aiKeyNote }}</span>
     </label>
     <label class="field-narrow">
       <span class="muted txt-sm">Ollama web search key (for AI descriptions)</span>
@@ -501,6 +536,7 @@ const actions = [
         <button v-if="jobAi[area.k].apiKeySet" type="button" class="secondary sm"
                 @click="clearJobKey(area.k)">Clear</button>
       </div>
+      <p v-if="jobKeyNote(area.k)" class="key-note txt-sm" style="color:var(--danger-text)">{{ jobKeyNote(area.k) }}</p>
     </div>
     <div class="row" style="justify-content:flex-end;max-width:520px">
       <button :disabled="jobAiSaving || !!jobAiLoadError" @click="saveJobAi">{{ jobAiSaving ? 'Saving…' : 'Save' }}</button>

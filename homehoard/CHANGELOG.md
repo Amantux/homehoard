@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **A saved AI key goes only to the server that you entered it for.** If you change the
+  address on the Tools page, for chat or for background tasks, HomeHoard keeps the key but
+  does not send it to the new address. The page tells you before you save. If you go back
+  to the old address, the key works again. If you enter a key for the new address, it
+  replaces the saved one.
+- Keys that you already saved stay with the address in use when you update.
+- A key from the environment (`HBOX_…`) goes only to the address from the environment. If you
+  set another address on the Tools page, enter the key there too.
+- If you empty the base URL and save, HomeHoard now uses the default server. Before, it kept
+  the old address.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses
