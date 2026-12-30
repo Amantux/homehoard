@@ -997,11 +997,11 @@ describe('Restock Queued section', () => {
     vi.useRealTimers()
   })
 
-  const button = (name) => wrapper.find(`button[aria-label$=\": ${name}\"]`)
+  const button = (name) => wrapper.find(`button[aria-label$=": ${name}"]`)
   const slots = () => wrapper.findAll('tr[data-slot]').map((tr) => tr.find('strong').text())
   const sectionRow = () => wrapper.find('tr.section-row')
   const badges = () => wrapper.findAll('.page-head .badge').map((b) => b.text())
-  const amount = (name) => wrapper.find(`input[aria-label=\"Amount bought of ${name}\"]`)
+  const amount = (name) => wrapper.find(`input[aria-label="Amount bought of ${name}"]`)
   // The header sits directly above the first queued row and no other.
   const headerAbove = (name) => {
     const all = wrapper.findAll('tbody tr')
