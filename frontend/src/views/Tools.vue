@@ -35,11 +35,9 @@ const needsBaseUrl = computed(() => ['ollama', 'openai'].includes(aiForm.value.p
 // Providers whose models we can enumerate from the server, incl. Ollama Cloud.
 const canListModels = computed(() => ['ollama', 'ollama_cloud', 'openai'].includes(aiForm.value.provider))
 
-// The address in the form, as Save and List models send it. For the saved provider an
-// emptied box means the default server. For another one it is left out: the form does not
-// know that provider's saved address, which stays.
-const aiAddress = () => (aiForm.value.baseUrl || (needsBaseUrl.value && aiForm.value.provider === ai.value.provider)
-  ? { baseUrl: aiForm.value.baseUrl } : {})
+// The address in the form always goes with Save and List models, so a typed key never goes
+// to an address that is not in the box. An emptied box means the default server.
+const aiAddress = () => (needsBaseUrl.value ? { baseUrl: aiForm.value.baseUrl } : {})
 // A key goes only to the server it was entered for. The page says so before Save, for the
 // address in the box; `at` is where a blank one leads.
 function originOf(url) {
@@ -53,7 +51,7 @@ function keyNote(typed, baseUrl, at, keyServers) {
 const aiKeyNote = computed(() => {
   const conn = ai.value.connections?.[aiForm.value.provider]
   return keyNote(aiForm.value.apiKey, aiForm.value.baseUrl,
-    'baseUrl' in aiAddress() ? conn?.defaultServer : conn?.server, conn?.keyServers)
+    conn?.defaultServer, conn?.keyServers)
 })
 // A task uses its own key, or chat's for the same provider, whichever is for its server.
 function jobKeyNote(area) {
@@ -63,6 +61,12 @@ function jobKeyNote(area) {
   const own = v.clearApiKey ? [] : v.keyServers || []
   // Claude has no address of its own: one left in the box does nothing.
   return keyNote(v.apiKey, v.provider === 'claude' ? '' : v.baseUrl, chat?.server, [...own, ...(chat?.keyServers || [])])
+}
+
+// Where a blank address of a task leads: the saved server of its provider.
+function jobUrlHint(area) {
+  const at = ai.value.connections?.[jobAi.value[area].provider]?.server
+  return at ? `server URL (blank = ${at})` : 'server URL (optional)'
 }
 
 async function loadAi() {
@@ -171,18 +175,13 @@ async function loadAiModels() {
     if (!aiModels.value.length) ui.toast('The server gave no models. Check the URL and the API key, or enter the model name.')
   } catch (e) { ui.error(e.message || 'Cannot list the models.') } finally { aiLoadingModels.value = false }
 }
-// Switching provider: drop the previous provider's URL/model/key from the form so
-// they can't be saved under the new provider's namespace. (Save also omits blanks.)
+// Switching provider: show the new one's saved URL and model, so the previous provider's
+// can't be saved under its namespace.
 watch(() => aiForm.value.provider, (next, prev) => {
   if (prev === undefined || next === prev) return
-  // Returning to the currently-saved provider restores its loaded values.
-  if (next === ai.value.provider) {
-    aiForm.value.baseUrl = ai.value.baseUrl
-    aiForm.value.model = ai.value.model
-  } else {
-    aiForm.value.baseUrl = ''
-    aiForm.value.model = ''
-  }
+  const shown = next === ai.value.provider ? ai.value : ai.value.connections?.[next]
+  aiForm.value.baseUrl = shown?.baseUrl || ''
+  aiForm.value.model = shown?.model || ''
   aiForm.value.apiKey = ''
 })
 
@@ -529,7 +528,7 @@ const actions = [
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
         <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
-               placeholder="server URL (blank = same as chat)" />
+               :placeholder="jobUrlHint(area.k)" />
         <input :aria-label="area.l + ' API key'" v-model="jobAi[area.k].apiKey" type="password" class="fill"
                :placeholder="jobAi[area.k].apiKeySet
                  ? '•••• (saved, blank = keep)' : 'API key (optional)'" />

@@ -9,7 +9,8 @@ const { api } = await import('../api')
 const Tools = (await import('./Tools.vue')).default
 
 const OPENAI = 'https://api.openai.com', GATEWAY = 'http://box-a:4000'
-const conn = (server, keyServers, defaultServer = server) => ({ server, keyServers, defaultServer })
+const conn = (server, keyServers, defaultServer = server) => ({ server, keyServers, defaultServer,
+  baseUrl: server === defaultServer ? '' : server, model: 'saved-m' })
 const area = (a) => ({ provider: '', model: '', baseUrl: '', apiKeySet: false, keyServers: [], modelNotice: null, ...a })
 let saved, w
 async function open(enrich = {}) {
@@ -70,14 +71,27 @@ test('an emptied address is the default server: in the note, the model list and 
   expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'openai', baseUrl: '', model: 'm' })
 })
 
-test('another provider with a blank address keeps its saved one, also on a second Save', async () => {
+test('another provider shows its saved address, and a typed key goes only with the one shown', async () => {
   await open()
   await w.findAll('select')[0].setValue('ollama')
-  saved = { ...saved, provider: 'ollama', baseUrl: 'http://box-b:11434' }
+  const box = () => w.findAll('input').find((i) => i.element.value === 'http://box-b:11434')
+  expect(box()).toBeTruthy()
+  await w.find('input[placeholder="optional for a local server"]').setValue('typed')
+  await click('List models')
+  expect(api.post).toHaveBeenLastCalledWith('/settings/ai/models',
+    { provider: 'ollama', baseUrl: 'http://box-b:11434', apiKey: 'typed' })
+  await box().setValue('')
+  await click('List models')
+  expect(api.post.mock.lastCall[1].baseUrl).toBe('')
   await click('Save')
-  expect(api.put).toHaveBeenLastCalledWith('/settings/ai', { provider: 'ollama' })
-  await click('Save')
-  expect(api.put.mock.lastCall[1].baseUrl).toBe('http://box-b:11434')
+  expect(api.put).toHaveBeenLastCalledWith('/settings/ai',
+    { provider: 'ollama', baseUrl: '', model: 'saved-m', apiKey: 'typed' })
+})
+
+test('a task says where a blank address leads', async () => {
+  await open({ provider: 'ollama' })
+  expect(w.find('input[aria-label="AI descriptions server URL"]').attributes('placeholder'))
+    .toBe('server URL (blank = http://box-b:11434)')
 })
 
 test('a pasted code with a key and no address does not keep the address in use here', async () => {

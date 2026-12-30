@@ -165,6 +165,14 @@ def test_an_older_key_belongs_to_the_address_in_use_at_the_first_start(auth_clie
     assert key() == ""
 
 
+def test_a_probe_with_a_typed_key(ctx):
+    cloud = pc.probe_config(provider="ollama_cloud", base_url=B, api_key="k-typed")
+    assert (cloud.OLLAMA_CLOUD_HOST, pc.server_of(cloud)) == (pc.OLLAMA_CLOUD_HOST,) * 2
+    pc.set_overrides(provider="openai", base_url=A, api_key="k-a")
+    assert pc.key_withheld(pc.probe_config(base_url=B))
+    assert not pc.key_withheld(pc.probe_config(base_url=B, api_key="k-typed"))
+
+
 @pytest.mark.parametrize("chat", ["ollama", "claude"])
 @pytest.mark.parametrize("left, server", [(B, "http://192.168.1.30:4000"), ("", pc.UNKNOWN_SERVER)])
 def test_a_key_left_on_same_as_chat_is_not_taken_for_chats(ctx, chat, left, server):
@@ -293,6 +301,7 @@ def test_the_admin_sees_which_server_a_key_is_for_and_never_the_key(auth_client,
     auth_client.put(AI, json={"provider": "openai", "baseUrl": url, "apiKey": "k-secret with a space"})
     r = auth_client.put(AI, json={"provider": "openai", "baseUrl": B})
     assert r.get_json()["connections"]["openai"] == {
+        "baseUrl": B, "model": pc.openai_model(pc.effective()),
         "server": "http://192.168.1.30:4000", "defaultServer": OPENAI,
         "keyServers": ["http://192.168.1.20:4000"]}
     assert r.get_json()["apiKeySet"] is True         # still saved, and can be cleared

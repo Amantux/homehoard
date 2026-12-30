@@ -65,8 +65,8 @@ def _base(config) -> dict:
 
 
 def origin(url: str) -> str:
-    """``scheme://host[:port]``, read by the library that makes the request. "" when it
-    cannot be read. Never any userinfo."""
+    """``scheme://host[:port]``, read the way the libraries that make the requests do. ""
+    when it cannot be read. Never any userinfo."""
     try:
         u = httpx.URL((url or "").strip())
         host = u.raw_host.decode()
@@ -357,8 +357,8 @@ def settings_view(config=None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values.
 
     The form compares ``connections`` with the address in it, to say when a key is not
-    sent: per provider the server in use, the one a cleared address leads to, and the
-    servers there are keys for."""
+    sent: per provider its saved address and model, the server in use, the one a cleared
+    address leads to, and the servers there are keys for."""
     from flask import current_app
     cfg = config if config is not None else current_app.config
     over = get_overrides()
@@ -368,6 +368,8 @@ def settings_view(config=None) -> dict:
             "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
                             if eff.AI_PROVIDER == "openai" else None),
             "connections": {p: {
+                **{f: _active_view(SimpleNamespace(**{**vars(eff), "AI_PROVIDER": p}))[f]
+                   for f in ("baseUrl", "model")},
                 "server": server_of(eff, p),
                 "defaultServer": server_of(effective_settings(cfg, over, provider=p, base_url="")),
                 "keyServers": eff.KEY_SERVERS[p]} for p in _ENDPOINT},
