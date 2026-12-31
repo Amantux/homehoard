@@ -28,7 +28,9 @@ def test_blank_override_falls_back_to_env():
 
 def test_namespaced_keys_do_not_cross_providers():
     eff = pc.effective_settings(_BASE, {"ai_provider": "openai", "openai_api_key": "sk-oa",
-                                        "claude_api_key": "sk-cl"})
+                                        "openai_api_key_server": "https://api.openai.com\nsk-oa",
+                                        "claude_api_key": "sk-cl",
+                                        "claude_api_key_server": "https://api.anthropic.com\nsk-cl"})
     # OpenAI is active; its key resolves, Claude's stays isolated on its own attr.
     assert eff.OPENAI_API_KEY == "sk-oa" and eff.ANTHROPIC_API_KEY == "sk-cl"
 
