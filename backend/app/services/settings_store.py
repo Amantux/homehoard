@@ -30,6 +30,9 @@ AI_KEYS = (
     # set_values(), so a new key that is not here looks saved and is not.
     "enrich_provider", "enrich_model", "enrich_base_url", "enrich_api_key",
     "organize_provider", "organize_model", "organize_base_url", "organize_api_key",
+    # The server each saved key is for (see provider_config).
+    "ollama_api_key_server", "ollama_cloud_api_key_server", "openai_api_key_server",
+    "claude_api_key_server", "enrich_api_key_server", "organize_api_key_server",
 )
 
 

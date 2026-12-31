@@ -73,6 +73,15 @@ describe('ChatAssistant', () => {
     w.unmount()
   })
 
+  it('says when the key is for another server, not that nothing is set up', async () => {
+    diagnostics = { aiProvider: 'openai', aiKeyElsewhere: true }
+    const w = await mountOpen()
+    expect(w.text()).toContain('The API key is for another AI server')
+    expect(w.text()).not.toContain('There is no AI provider')
+    expect(w.find('.pinput').element.disabled).toBe(true)
+    w.unmount()
+  })
+
   it('shows the input and suggestions when a provider is configured', async () => {
     const w = await mountOpen()
     expect(w.find('.ai-tag').text()).toBe('ollama')

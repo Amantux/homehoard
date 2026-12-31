@@ -91,8 +91,9 @@ delta, then sends the final event. Adapters override it with real token streamin
 - **Precedence, per field:** non-empty DB override **>** env / add-on default.
 - Each provider has its own keys in storage (`<provider>_<field>`). When you change the
   provider, HomeHoard never sends the secret of one vendor to another.
-- A saved key belongs to its server. If you change the base URL, you must enter the key for the
-  new server in the same save, or clear the saved key.
+- A key goes only to the server (scheme, host and port) it was entered for. If you change the base
+  URL, HomeHoard keeps the key but does not send it to the new server: enter the key for that server,
+  which replaces the saved one. A key from the environment goes only to the address from the environment.
 - **`get_provider()`** reads the configuration and makes the active adapter. It raises
   `ProviderError` if no provider is set, or if a key, host or model is missing.
 - **`resolve_job_provider(kind, opts)`** selects the provider for a background job: first the
