@@ -23,6 +23,7 @@ def test_ollama_cloud_requires_a_key(app):
         with pytest.raises(ProviderError):
             get_provider()  # model set but no key → not fully configured
         set_values({"ollama_cloud_api_key": "sk-cloud-abc"})
+        pc.bind_saved_keys(app.config)
         p = get_provider()
         assert p.name == "ollama_cloud"
         assert p.host == "https://ollama.com"  # host is pinned, not user-editable
@@ -35,5 +36,6 @@ def test_ollama_cloud_key_is_separate_from_local_ollama(app):
         # A local-Ollama key must NOT satisfy Ollama Cloud — separate namespace.
         set_values({"ai_provider": "ollama_cloud", "ollama_cloud_model": "m",
                     "ollama_api_key": "local-only-key"})
+        pc.bind_saved_keys(app.config)
         with pytest.raises(ProviderError):
             get_provider()
