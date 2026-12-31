@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .ai.base import ModelNotFound
+from .ai.base import KeyElsewhere, ModelNotFound
 from .ai.provider_config import effective
 from .ai.registry import get_provider_or_none
 
@@ -84,10 +84,10 @@ def _synthesize(fields, results, provider=None, note=""):
             kws = [str(k).strip() for k in (data.get("keywords") or []) if k]
             if desc:
                 return {"description": desc, "keywords": kws}
-        except ModelNotFound:
+        except (KeyElsewhere, ModelNotFound):
             if given:
                 raise   # a job: every item would get the same answer
-            _LOGGER.info("the configured model does not exist, using snippet")
+            _LOGGER.info("the configured model or key cannot be used, using snippet")
         except Exception as exc:  # noqa: BLE001 - fall back to raw snippet
             _LOGGER.info("model synthesis failed, using snippet: %s", exc)
     top = results[0] if results else {}

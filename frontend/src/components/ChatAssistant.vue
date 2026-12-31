@@ -25,13 +25,13 @@ const inputEl = ref(null)
 
 // Provider status → badge + proactive setup state (via the login-gated
 // /diagnostics, which reports the effective provider name — never a secret).
-const aiStatus = ref({ enabled: true, provider: '' })
+const aiStatus = ref({ enabled: true, provider: '', keyElsewhere: false })
 const notConfigured = computed(() => aiStatus.value.enabled === false)
 async function loadStatus() {
   try {
     const d = await api.get('/diagnostics')
     const p = (d.aiProvider || '').toLowerCase()
-    aiStatus.value = { enabled: !!p && p !== 'none', provider: p === 'none' ? '' : p }
+    aiStatus.value = { enabled: !!p && p !== 'none' && !d.aiKeyElsewhere, provider: p === 'none' ? '' : p, keyElsewhere: !!d.aiKeyElsewhere }
   } catch (e) { /* stay optimistic */ }
 }
 
@@ -226,7 +226,10 @@ async function send(text) {
 
         <div ref="body" class="pbody" role="log" aria-live="polite" aria-label="Conversation">
           <div v-if="!msgs.length" class="empty">
-            <template v-if="notConfigured">
+            <p v-if="aiStatus.keyElsewhere" class="muted">🔑 The API key is for another AI server, so HomeHoard does not
+              send it to the server in use. The owner of the first household can enter the key for this server in
+              <router-link to="/tools" @click="toggle">Tools → AI provider</router-link>.</p>
+            <template v-else-if="notConfigured">
               <p class="muted">🔌 There is no AI provider. The owner of the first household can set one up in
                 <router-link to="/tools" @click="toggle">Tools → AI provider</router-link>
                 (for example Ollama, a local OpenAI-compatible model or Claude).</p>
@@ -275,7 +278,7 @@ async function send(text) {
 
         <div class="pfoot">
           <input ref="inputEl" v-model="input" class="pinput"
-                 :placeholder="notConfigured ? 'Set up an AI provider first' : 'Ask the assistant…'"
+                 :placeholder="aiStatus.keyElsewhere ? 'Enter the AI key first' : notConfigured ? 'Set up an AI provider first' : 'Ask the assistant…'"
                  :disabled="busy || notConfigured" @keyup.enter="send()"
                  aria-label="Message the assistant" />
           <button class="send" :disabled="busy || notConfigured || !input.trim()" @click="send()">{{ busy ? 'Sending…' : 'Send' }}</button>

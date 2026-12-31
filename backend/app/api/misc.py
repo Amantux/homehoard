@@ -172,15 +172,18 @@ def diagnostics():
     becomes a PUBLIC GitHub issue."""
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
     try:
-        from ..services.ai import provider_config
+        from ..services.ai import provider_config, registry
         provider = provider_config.effective().AI_PROVIDER or "none"
+        key_elsewhere = registry.key_is_elsewhere()
     except Exception:  # noqa: BLE001 - diagnostics must never 500
-        provider = "unknown"
+        provider, key_elsewhere = "unknown", False
     return jsonify(
         {
             "app": "HomeHoard",
             "dbBackend": "sqlite" if uri.startswith("sqlite") else "postgresql",
             "aiProvider": provider,
+            # The chat panel then says so, not that nothing is set up. Never which server.
+            "aiKeyElsewhere": key_elsewhere,
             "mcpEnabled": bool(current_app.config["MCP_ENABLED"]),
             "authDisabled": bool(current_app.config.get("DISABLE_AUTH")),
         }
@@ -243,13 +246,15 @@ def _job_ai_view(o) -> dict:
     """UI view of the async-job AI settings. Never includes the API key value —
     only whether one is stored."""
     from ..services.ai.openai_models import shutdown_notice
-    from ..services.ai.provider_config import effective_for, openai_model
+    from ..services.ai.provider_config import effective_for, job_key_servers, openai_model
 
     def notice(area):
         """About the model the job ends up with, also when the area leaves it blank. An
         area that is the same as chat has chat's own warning."""
         own = {f: o.get(f"{area}_{f}") for f in ("provider", "model", "base_url")}
-        eff = effective_for(**own)
+        # "Same as chat" is chat's server too, whatever address is left from before.
+        eff = effective_for(own["provider"], own["model"],
+                            base_url=own["base_url"] if own["provider"] else None)
         if eff.AI_PROVIDER != "openai" or not any(own.values()):
             return None
         return shutdown_notice(openai_model(eff), eff.OPENAI_BASE_URL)
@@ -258,7 +263,8 @@ def _job_ai_view(o) -> dict:
                    "model": o.get(f"{area}_model", ""),
                    "modelNotice": notice(area),
                    "baseUrl": o.get(f"{area}_base_url", ""),
-                   "apiKeySet": bool(o.get(f"{area}_api_key", ""))}
+                   "apiKeySet": bool(o.get(f"{area}_api_key", "")),
+                   "keyServers": job_key_servers(o, area)}
             for area in ("enrich", "organize")}
 
 
@@ -310,22 +316,13 @@ def put_ai_job_settings():
                 ok, err = llm_url_ok(url)
                 if not ok:
                     return jsonify({"error": f"{area}: {err}"}), 422
-            # The stored key was set for the stored server, and is never sent to
-            # another (HH-10): a new address brings its own key, or clears it.
-            stored = get_overrides()
-            if (url.rstrip("/") != (stored.get(f"{area}_base_url") or "").strip().rstrip("/")
-                    and stored.get(f"{area}_api_key")
-                    and not blk.get("apiKey") and not blk.get("clearApiKey")):
-                return jsonify({"error": f"{area}: you changed the server address. "
-                                         "Enter the API key for the new server, or clear "
-                                         "the saved key."}), 422
             pairs[f"{area}_base_url"] = url
         # Blank means "leave the stored key alone" — the form never receives it
         # back, so treating blank as a clear would wipe it on every save.
-        if blk.get("clearApiKey"):
-            pairs[f"{area}_api_key"] = ""
-        elif blk.get("apiKey"):
-            pairs[f"{area}_api_key"] = str(blk["apiKey"])
+        if blk.get("clearApiKey") or blk.get("apiKey"):
+            pairs.update(provider_config.job_key_pairs(
+                current_app.config, {**get_overrides(), **pairs}, area,
+                "" if blk.get("clearApiKey") else str(blk["apiKey"])))
     if pairs:
         set_values(pairs)
     return jsonify(_job_ai_view(get_overrides()))
@@ -399,15 +396,6 @@ def put_ai_settings():
         ok, err = llm_url_ok(str(base_url))
         if not ok:
             return jsonify({"error": err}), 422
-        # A key set for one server is never sent to another (HH-10): moving the URL
-        # needs the new server's key in the same save.
-        if not data.get("apiKey") and provider_config.new_endpoint_needs_key(
-                str(provider) if provider is not None else None, str(base_url),
-                clear_api_key=bool(data.get("clearApiKey"))):
-            return jsonify({"error": "You changed the server address. HomeHoard sends the "
-                                     "saved key only to the old server. Enter the key for "
-                                     "the new server. If it needs no key, clear the saved "
-                                     "key."}), 422
     provider_config.set_overrides(
         provider=str(provider) if provider is not None else None,
         base_url=str(base_url) if base_url is not None else None,
@@ -449,7 +437,8 @@ def probe_ai_models():
         if not ok:
             return jsonify({"error": err}), 422
     eff = provider_config.probe_config(
-        provider=data.get("provider"), base_url=base_url, api_key=data.get("apiKey"))
+        provider=data.get("provider"),
+        base_url=str(base_url) if base_url is not None else None, api_key=data.get("apiKey"))
     return jsonify({"models": provider_config.list_models(eff)})
 
 

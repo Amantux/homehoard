@@ -17,7 +17,8 @@ def test_an_unset_area_still_means_same_as_chat(app):
     with app.app_context():
         assert resolve_job_provider("enrich") is None
         assert pc.job_override("enrich") == {
-            "provider": None, "model": None, "base_url": None, "api_key": None}
+            "provider": None, "model": None, "base_url": None, "api_key": None,
+            "api_key_server": None}
 
 
 def test_a_job_can_point_at_its_own_server(app):
@@ -85,7 +86,7 @@ def test_a_blank_apikey_on_resave_keeps_the_stored_one(auth_client, app):
     left empty. An earlier version of this test simply omitted the field, so
     "blank means clear" was never actually exercised — the mutation survived.
     """
-    auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"apiKey": "sk-keep-me"}})
+    auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"provider": "openai", "apiKey": "sk-keep-me"}})
     auth_client.put("/api/v1/settings/ai/jobs",
                     json={"enrich": {"model": "other", "apiKey": ""}})
 
@@ -94,7 +95,7 @@ def test_a_blank_apikey_on_resave_keeps_the_stored_one(auth_client, app):
 
 
 def test_clearing_the_async_key_is_explicit(auth_client, app):
-    auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"apiKey": "sk-gone"}})
+    auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"provider": "openai", "apiKey": "sk-gone"}})
     auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"clearApiKey": True}})
 
     with app.app_context():
