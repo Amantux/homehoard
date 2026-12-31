@@ -352,6 +352,13 @@ def _init_schema(app):
             _run_migrations(app)
             from .auth import rotate_known_backdoor_passwords
             rotate_known_backdoor_passwords()
+            from .services.ai.provider_config import bind_saved_keys
+            try:
+                bind_saved_keys(app.config)
+            except Exception as exc:  # noqa: BLE001 - a key without its server is not sent
+                db.session.rollback()
+                _LOGGER.error("could not note the servers of saved AI keys: %s",
+                              type(exc).__name__)
 
 
 def _warn_stranded_sqlite(app, db_filename):

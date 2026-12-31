@@ -64,6 +64,17 @@ class ModelNotFound(ProviderError):
     that word to mean that none is set up."""
 
 
+class KeyElsewhere(ProviderError):
+    """There is a key, but for another server. Any member can read this message, so it
+    names no server, and it does not say "provider" either (see ModelNotFound)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The API key is for another AI server, so HomeHoard does not send it to the "
+            "server in use. The owner of the first household can enter the key for this "
+            "server on the Tools page.")
+
+
 # "The model `x` does not exist" (OpenAI, vLLM), "model 'x' not found" (Ollama) and
 # "model: x" (Anthropic), but not a path with "/models/" in it.
 _NO_MODEL = re.compile(r"^model: \S|(?<![/\w])model:?\s+\S+\s+(?:does not exist|not found)", re.I)
@@ -123,9 +134,14 @@ class AIProvider(ABC):
     model: str = ""
     #: where the person changes ``model``; a job with its own preference says so
     model_setting: str = "on the Tools page"
+    #: there is a key, but for another server
+    key_withheld: bool = False
 
     def _failed(self, label: str, exc: BaseException, shut_down=False, use="") -> NoReturn:
         """Raise the ``ProviderError`` for a failed call. ``use``: the model to suggest."""
+        if (self.key_withheld and getattr(getattr(exc, "response", None), "status_code", None)
+                in (401, 403)):
+            raise KeyElsewhere() from exc
         if not _says_no_such_model(exc):
             raise ProviderError(
                 f"{self.name} request failed: {safe_upstream_detail(exc)}") from exc

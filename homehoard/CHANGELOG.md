@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.76
+
+- **A saved AI key goes only to the server that you entered it for.** If you change the
+  address on the Tools page, for chat or for background tasks, HomeHoard keeps the key but
+  does not send it to the new address. The page tells you before you save. If you go back
+  to the old address, the key works again. If you enter a key for the new address, it
+  replaces the saved one.
+- Keys that you already saved stay with the address in use when you update.
+- **A background task set to "Same as chat" now really uses chat's server and key.** Before,
+  it could still use an address saved for it earlier, which the page did not show. If you
+  want such a task to run on its own server, select a provider for it on the Tools page.
+- When you select another AI provider on the Tools page, you now see its saved address and model.
+- A key from the environment (`HBOX_…`) goes only to the address from the environment. If you
+  set another address on the Tools page, enter the key there too.
+- If you empty the base URL and save, HomeHoard now uses the default server. Before, it kept
+  the old address.
+
 ## Unreleased
 
 - **The shopping-list queue reaches Home Assistant and the assistant.** The
