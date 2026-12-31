@@ -35,7 +35,7 @@ class OllamaProvider(AIProvider):
                            headers=self._headers(), timeout=self.timeout)
             r.raise_for_status()
         except httpx.HTTPError as exc:
-            raise ProviderError(f"ollama request failed: {safe_upstream_detail(exc)}") from exc
+            self._failed("Ollama", exc)
         try:
             data = r.json()
         except ValueError as exc:  # a proxy's HTML error page, a truncated body
@@ -106,6 +106,8 @@ class OllamaProvider(AIProvider):
         try:
             with httpx.stream("POST", f"{self.host}/api/chat", json=payload,
                               headers=self._headers(), timeout=self.timeout) as r:
+                if r.is_error:
+                    r.read()   # the reason is in the body
                 r.raise_for_status()
                 for line in r.iter_lines():
                     if not line:
@@ -120,7 +122,7 @@ class OllamaProvider(AIProvider):
                     if obj.get("done"):
                         break
         except httpx.HTTPError as exc:
-            raise ProviderError(f"ollama request failed: {safe_upstream_detail(exc)}") from exc
+            self._failed("Ollama", exc)
         out = ChatResult(content=content)
         for i, call in enumerate(raw_calls):
             fn = call.get("function", {})

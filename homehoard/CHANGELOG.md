@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.1.76
+
+- **A saved AI key goes only to the server that you entered it for.** If you change the
+  address on the Tools page, for chat or for background tasks, HomeHoard keeps the key but
+  does not send it to the new address. The page tells you before you save. If you go back
+  to the old address, the key works again. If you enter a key for the new address, it
+  replaces the saved one.
+- Keys that you already saved stay with the address in use when you update.
+- **A background task set to "Same as chat" now really uses chat's server and key.** Before,
+  it could still use an address saved for it earlier, which the page did not show. If you
+  want such a task to run on its own server, select a provider for it on the Tools page.
+- When you select another AI provider on the Tools page, you now see its saved address and model.
+- A key from the environment (`HBOX_…`) goes only to the address from the environment. If you
+  set another address on the Tools page, enter the key there too.
+- If you empty the base URL and save, HomeHoard now uses the default server. Before, it kept
+  the old address.
+
+## 1.1.75
+
+- **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses
+  `gpt-6-luna`.** It costs less per token. OpenAI also shuts down `gpt-4o`, `gpt-4.1`
+  and `gpt-4.1-mini` that day. Nothing changes if your base URL is another server, such as
+  LiteLLM or Azure. If that server passes requests on to OpenAI, see the documentation.
+- **Do you use OpenAI? Look at the model on the Tools page.** HomeHoard keeps a saved
+  model, and the old default was saved with it if you saved that form. If the model is
+  one of these four, a warning shows below it. Before that date, select
+  **Use gpt-6-luna** there, then **Save**.
+- When an AI service says it has no such model, HomeHoard now tells you so, and which
+  setting to change. AI descriptions stop with that message. Before, they used a piece of a
+  search result.
+
 ## 1.1.74
 
 This release fixes about 100 points where testers had to stop, guess or repeat.
