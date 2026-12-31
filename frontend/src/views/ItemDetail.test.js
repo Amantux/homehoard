@@ -88,6 +88,90 @@ describe('Item page', () => {
     expect(w.find('.field-error').exists()).toBe(false)
   })
 
+  it('offers Use one and Used it up while there is stock', async () => {
+    await item()
+    expect(button('Use one')).toBeTruthy()
+    expect(button('Used it up')).toBeTruthy()
+  })
+
+  it('offers neither use button when nothing is counted', async () => {
+    await item({ quantity: 0 })
+    expect(button('Use one')).toBeUndefined()
+    expect(button('Used it up')).toBeUndefined()
+  })
+
+  it('Use one posts a single unit to the consume endpoint', async () => {
+    await item()
+    api.post.mockResolvedValue({ ...base, quantity: 1, consumed: 1, previousOnHand: 2 })
+    await button('Use one').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/i1/consume', { quantity: 1 })
+  })
+
+  it('Used it up posts the whole quantity the page shows', async () => {
+    await item({ quantity: 3 })
+    api.post.mockResolvedValue({ ...base, quantity: 0, consumed: 3, previousOnHand: 3 })
+    await button('Used it up').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/i1/consume', { quantity: 3 })
+  })
+
+  it('a use lands on the page: the count drops and the buttons follow the stock', async () => {
+    await item({ quantity: 1 })
+    api.post.mockResolvedValue({ ...base, quantity: 0, consumed: 1, previousOnHand: 1 })
+    await button('Used it up').trigger('click')
+    await flushPromises()
+    expect(useUI().toasts.at(-1).message).toBe('Used 1. You now have 0 of “Paracetamol”')
+    // The buttons render off the quantity, so their going is the reload showing.
+    expect(button('Use one')).toBeUndefined()
+    expect(button('Used it up')).toBeUndefined()
+  })
+
+  it('a refused use says why and leaves the page as it was', async () => {
+    await item()
+    api.post.mockRejectedValue(Object.assign(
+      new Error('This item is stocked in several places. To change the quantity, edit placements.'),
+      { status: 409 }))
+    await button('Use one').trigger('click')
+    await flushPromises()
+    expect(useUI().toasts.at(-1)).toMatchObject({
+      type: 'error',
+      message: 'This item is stocked in several places. To change the quantity, edit placements.',
+    })
+    expect(button('Use one')).toBeTruthy() // stock and buttons remain
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('Undo of a use puts back the exact number, while nothing has moved', async () => {
+    await item()
+    api.post.mockResolvedValue({ ...base, quantity: 1, consumed: 1, previousOnHand: 2 })
+    await button('Use one').trigger('click')
+    await flushPromises()
+    const toast = useUI().toasts.at(-1)
+    expect(toast.action.label).toBe('Undo')
+    // The page's reads now report the post-use count, so Undo can verify.
+    api.get.mockImplementation(async (url) => (url === '/items/i1' ? { ...base, quantity: 1 } : []))
+    api.put.mockResolvedValue({ ...base, quantity: 2 })
+    await toast.action.run()
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/items/i1', { quantity: 2 })
+    expect(useUI().toasts.at(-1).message).toBe('Use undone. You have 2 of “Paracetamol”')
+  })
+
+  it('Undo refuses when the count moved on since the use', async () => {
+    await item()
+    api.post.mockResolvedValue({ ...base, quantity: 1, consumed: 1, previousOnHand: 2 })
+    await button('Use one').trigger('click')
+    await flushPromises()
+    const toast = useUI().toasts.at(-1)
+    // Someone added stock in the meantime: the count no longer reads as the use left it.
+    api.get.mockImplementation(async (url) => (url === '/items/i1' ? { ...base, quantity: 5 } : []))
+    await toast.action.run()
+    await flushPromises()
+    expect(api.put).not.toHaveBeenCalled()
+    expect(useUI().toasts.at(-1).type).toBe('error')
+  })
+
   it('an expired item says so and can be archived with Undo', async () => {
     await item({ expiresOn: addDays(localToday(), -5) })
     expect(w.find('.page-head .badge.danger').text()).toBe('Expired')

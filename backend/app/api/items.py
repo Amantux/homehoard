@@ -754,6 +754,86 @@ def _add_purchase(item, holding, bought):
     return previous
 
 
+@bp.post("/items/<item_id>/consume")
+@login_required
+def consume_item(item_id):
+    """One-tap stock resolution: "used N" SUBTRACTS N from on-hand.
+
+    N is the body's {quantity} (> 0, the same to_quantity rules as every other
+    quantity write). Equal to the on-hand is allowed — that is "used it up";
+    more than that is refused, because stock cannot go negative.
+
+    The guard order mirrors the sibling restock_restocked, and the order is
+    load-bearing: the lock before anything reads the item, then scoping/404,
+    then the several-placements 409, then the kept/counted guards, and only
+    then the body. A route that validated the body first would 422 an unscoped
+    id, which leaks that the id exists.
+
+    Unlike a purchase this never clears the low-stock snooze — consuming can
+    only make an item lower, never un-low it, so resync_item's own not-low
+    check is the only touchpoint. expires_on stays untouched as well: a later
+    restock sets a fresh date. No new expiry/restock trigger logic: the digest
+    and the restock list already work both ends — expiring_clause drops a
+    used-up item ("an empty carton cannot go off") and restock_state picks up
+    one that drops below its minimum.
+
+    Returns the item (the same serializer as GET /api/v1/items/<id>) plus
+    `consumed` and `previousOnHand`: the values an Undo toast needs, exact
+    rather than recomputed from floats on the client.
+    """
+    from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
+
+    # One tap at a time per item, each judged against what the previous one
+    # left, so two "use one" taps cannot each pass the bound check against the
+    # same on-hand. A no-op UPDATE because it locks on both backends: the row
+    # on Postgres, the database's write lock on SQLite (where with_for_update
+    # does nothing). A refusal rolls it back.
+    db.session.execute(
+        update(Item)
+        .where(Item.id == item_id, Item.group_id == current_group().id)
+        .values(group_id=Item.group_id)
+        .execution_options(synchronize_session=False))
+
+    item = _get(item_id)
+    if len(item.holdings) > 1:
+        abort(409, description="This item is stocked in several places. To change the quantity, edit placements.")
+    # Kept items only: a sold or archived item is no longer kept, and both
+    # expiring_clause and restock_state already treat it as such.
+    if item.archived or item.sold_date is not None:
+        abort(422, description="This item is no longer kept, so there is "
+                               "nothing to use.")
+    # Never let ensure_holding fabricate stock (it mirrors the quantity, or 1
+    # when NULL) for an item that was never counted.
+    if item.quantity is None:
+        abort(422, description="This item has no counted quantity, so there "
+                               "is nothing to use.")
+
+    # The body only after the guards, and through json_body like every other
+    # write route. An explicit null means "not given"; 0 is refused: using
+    # nothing is not a use.
+    raw = json_body().get("quantity")
+    n = to_quantity(raw)
+    if quantity_too_large(raw):
+        abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
+    if n is None or n <= 0:
+        abort(422, description="quantity must be a positive number with at most "
+                               "3 decimal places")
+    if n > item.quantity:
+        abort(422, description="You cannot use more than is on hand.")
+
+    ensure_holding(item)  # no holding: mirror the current quantity into one
+    holding = item.holdings[0]
+    # The same `or 0` resync_item uses, so a NULL holding cannot TypeError
+    # the subtraction.
+    previous = holding.quantity or 0
+    holding.quantity = previous - n
+    resync_item(item)
+    db.session.commit()
+
+    return jsonify({**item_out(item), "consumed": num(n),
+                    "previousOnHand": num(previous)})
+
+
 @bp.post("/items/<item_id>/purchase")
 @login_required
 def purchase_item(item_id):

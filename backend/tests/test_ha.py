@@ -49,13 +49,15 @@ def test_summary_maintenance_overdue(auth_client):
 
 def test_summary_lists_items_expiring_within_the_digest_window(auth_client):
     """The dashboard's expiring-soon row reads the same helper the notifier
-    digest calls, so the two can never disagree about what is expiring."""
+    digest calls, so the two can never disagree about what is expiring — and
+    each row carries its own on-hand quantity, the number the row's tap posts.
+    """
     in_window = (datetime.utcnow() + timedelta(days=5)).date().isoformat()
     outside = (datetime.utcnow() + timedelta(days=45)).date().isoformat()
     passed = (datetime.utcnow() - timedelta(days=2)).date().isoformat()
-    milk = _item(auth_client, "Milk", expiresOn=in_window)
+    milk = _item(auth_client, "Milk", expiresOn=in_window, quantity=3)
     _item(auth_client, "Ham", expiresOn=outside)
-    yogurt = _item(auth_client, "Yogurt", expiresOn=passed)
+    yogurt = _item(auth_client, "Yogurt", expiresOn=passed, quantity=2)
 
     rows = auth_client.get("/api/v1/ha/summary").get_json()["expiringSoon"]
 
@@ -63,11 +65,11 @@ def test_summary_lists_items_expiring_within_the_digest_window(auth_client):
     assert rows["count"] == 2 and rows["expired"] == 1
     assert rows["items"] == [
         {"id": yogurt["id"], "name": "Yogurt", "expires": passed, "expired": True,
-         "where": "Unassigned",
+         "where": "Unassigned", "quantity": 2,
          "reason": {"rule": "item_expired",
                     "params": {"expires": passed, "daysExpired": 2}}},
         {"id": milk["id"], "name": "Milk", "expires": in_window, "expired": False,
-         "where": "Unassigned",
+         "where": "Unassigned", "quantity": 3,
          "reason": {"rule": "item_expiring_soon",
                     "params": {"days": 30, "expires": in_window}}},
     ]

@@ -1,6 +1,7 @@
 {
   "domain": "homehoard",
   "name": "HomeHoard",
+  "categories": ["productivity_information.shopping_groceries"],
   "codeowners": [
     "@Amantux"
   ],

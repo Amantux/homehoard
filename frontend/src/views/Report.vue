@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, apiUrl } from '../api'
 import { useUI } from '../stores/ui'
@@ -211,6 +211,49 @@ async function setInsured(it, insured, box = null) {
     ui.error('Cannot change this item. ' + (e.message || 'Try again.'))
   } finally {
     saving.delete(it.id)
+  }
+}
+
+// ── Used it up: one tap on the digest's expiring rows ───────────────────────
+// The digest report's expiringSoon section — food and medicine expiry — is the
+// one place a report row knows how much stock an expiring item has. The
+// flattened table row does not carry the count and gains no field for this, so
+// the tap reads it from the section. Only that section names expiry rows:
+// warranty expiry lives in warrantyExpiringSoon and the stale report, and the
+// inventory report's expiring section is warranty and checkout dues — none of
+// them get the action, because consuming warranty stock is not what this is.
+const expiringSoonById = computed(() => {
+  const out = {}
+  for (const r of report.value?.expiringSoon || []) out[r.id] = r
+  return out
+})
+const consuming = new Set() // the ids on their way: no second tap (the saving pattern above)
+const multiPlaced = ref({}) // item id -> true once the server refused a tap (409), as in Restock.vue
+
+async function useItUp(row) {
+  if (consuming.has(row.id)) return
+  consuming.add(row.id)
+  try {
+    // The row carries the number the tap posts; the endpoint does the
+    // arithmetic. The report reloads as a whole — the used-up row is gone from
+    // the digest, and the totals are the server's.
+    await api.post('/items/' + row.id + '/consume', { quantity: row.quantity })
+    ui.toast(`${row.name}: used it up`, 'success')
+    // The totals are the server's. The toast can outlive the page.
+    if (!closed) await load({ quiet: true })
+  } catch (e) {
+    if (e.status === 409) {
+      // Several placements: the row falls back to its link to the item page,
+      // exactly as the restock rows do.
+      multiPlaced.value[row.id] = true
+      ui.toast(`"${row.name}" is in more than one place. Edit its placements to change the quantity.`, 'info')
+      await nextTick()
+      document.getElementById(`placements-${row.id}`)?.focus() // the button it replaced had focus
+    } else {
+      ui.error('Cannot use this item. ' + (e.message || 'Try again.'))
+    }
+  } finally {
+    consuming.delete(row.id)
   }
 }
 
@@ -453,6 +496,18 @@ async function downloadCsv() {
               <router-link v-if="row.itemId" :to="'/items/' + row.itemId"><strong>{{ row[nameKey] }}</strong></router-link>
               <strong v-else>{{ row[nameKey] }}</strong>
               <span v-if="row.hidden" class="badge no-print">🔒 Hidden</span>
+              <!-- The digest's expiringSoon rows (food and medicine expiry): one
+                   tap uses up the stock, and the row leaves the report on the
+                   reload. The row's link to the item stays; a refused tap (409)
+                   swaps the button for a link to the placements, exactly as the
+                   restock rows do. Warranty rows never reach here. -->
+              <template v-if="expiringSoonById[row.itemId]">
+                <router-link v-if="multiPlaced[row.itemId]" :id="'placements-' + row.itemId" class="no-print"
+                             :to="'/items/' + row.itemId">Edit placements</router-link>
+                <button v-else type="button" class="secondary sm no-print row-use"
+                        :aria-label="`Used it up: all ${expiringSoonById[row.itemId].quantity} of ${row[nameKey]}`"
+                        @click="useItUp(expiringSoonById[row.itemId])">Used it up</button>
+              </template>
             </td>
             <td v-for="c in otherColumns" :key="c.key" :data-label="c.label" :class="{ num: c.kind === 'money', txt: c.kind === 'text' || c.kind === 'list' }">{{ cell(row[c.key], c.kind) }}</td>
           </tr>
@@ -498,7 +553,9 @@ td:first-child { min-width:120px; }
 .filter-text { margin:0 0 12px; overflow-wrap:anywhere; }
 .gap-links { display:flex; flex-wrap:wrap; gap:0 18px; margin-top:6px; }
 .gap-links a { white-space:nowrap; display:inline-flex; align-items:center; min-height:32px; }
-@media (pointer:coarse) { .page-head button, .toolbar button, .toolbar select { min-height:44px; } .gap-links a, .attention-row > a { display:inline-flex; align-items:center; min-height:44px; } }
+/* The 'used it up' tap lives in the row's name cell, beside its link. */
+.row-use { margin-left:6px; }
+@media (pointer:coarse) { .page-head button, .toolbar button, .toolbar select, .row-use { min-height:44px; } .gap-links a, .attention-row > a { display:inline-flex; align-items:center; min-height:44px; } }
 .gap-links .first { flex-basis:100%; font-weight:600; }
 .linklike { display:inline; padding:0; border:none; background:none; color:var(--accent); font:inherit; }
 .linklike:hover { background:none; text-decoration:underline; }

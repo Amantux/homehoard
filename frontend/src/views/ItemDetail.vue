@@ -241,6 +241,54 @@ async function setArchived(archived, message) {
     acting.value = false
   }
 }
+
+// ── Use: take stock off the count, one tap at a time ────────────────────────
+// "Use one" posts 1, "Used it up" posts the whole on-hand count the page is
+// showing — the button carries the number, the endpoint does the arithmetic.
+// A several-places item answers 409, and it surfaces like any other failed
+// write; nothing here needs to know why a use was refused.
+async function consume(n) {
+  if (acting.value) return
+  acting.value = true
+  try {
+    // The response IS the item's new state — the same item_out the page reads —
+    // so the count on the page follows the tap at once.
+    const res = await api.post(`/items/${id}/consume`, { quantity: n })
+    item.value = res
+    ui.toast(`Used ${res.consumed}. You now have ${res.quantity} of “${res.name}”`, 'success',
+      { action: { label: 'Undo', run: () => undoConsume(res) } })
+  } catch (e) {
+    ui.error(e.message || 'Cannot use this item.')
+  } finally {
+    acting.value = false
+  }
+}
+
+// Undo puts back the exact number the use took — and only while the count
+// still reads what the use left it, so a later edit is never clobbered. The
+// same guard the restock list's purchase Undo uses.
+async function undoConsume(res) {
+  try {
+    const now = await api.get(`/items/${id}`)
+    const after = now.quantity === res.quantity
+      ? await api.put(`/items/${id}`, { quantity: res.previousOnHand })
+      : now
+    // An Undo can arrive while the edit form is open: keep what was typed.
+    if (editing.value) item.value.quantity = after.quantity
+    else item.value = after
+    if (after.quantity === res.previousOnHand) {
+      ui.toast(`Use undone. You have ${res.previousOnHand} of “${res.name}”`)
+    } else {
+      ui.error(`Cannot undo: the quantity of “${res.name}” changed since (now ${after.quantity}).`)
+    }
+  } catch (e) {
+    // Deleted, or hidden by a vault that locked meanwhile: the use may well
+    // stand, so don't claim it is gone.
+    if (e.status === 404) ui.toast(`“${res.name}” is no longer available here, so you cannot undo this.`, 'info')
+    else ui.error(e.message || `Cannot undo the use of “${res.name}”.`)
+  }
+}
+
 const expiry = computed(() => {
   const b = expiryBadge(item.value?.expiresOn)
   return b && { ...b, text: b.text[0].toUpperCase() + b.text.slice(1) }
@@ -550,7 +598,14 @@ async function addMaint() {
               </template>
               <dt>Quantity</dt><dd>{{ item.quantity }} ·
                 <button type="button" class="linklike" @click="goToPlacements">
-                  {{ item.placementCount > 1 ? `in ${item.placementCount} places` : 'move or add' }}</button></dd>
+                  {{ item.placementCount > 1 ? `in ${item.placementCount} places` : 'move or add' }}</button>
+                <template v-if="item.quantity > 0">
+                  <button type="button" class="secondary sm" style="margin-left:8px" :disabled="acting"
+                    :aria-label="`Use one ${item.name}`" @click="consume(1)">Use one</button>
+                  <button type="button" class="secondary sm" style="margin-left:4px" :disabled="acting"
+                    :aria-label="`Used it up: all ${item.quantity} of ${item.name}`"
+                    @click="consume(item.quantity)">Used it up</button>
+                </template></dd>
               <dt>Restock</dt><dd>{{ restock }}</dd>
               <dt>Manufacturer</dt><dd>{{ item.manufacturer || '—' }}</dd>
               <dt>Model #</dt><dd>{{ item.modelNumber || '—' }}</dd>

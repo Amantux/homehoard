@@ -151,15 +151,21 @@ Source: `backend/app/services/alerts.py` — `alert_digest`, `active_warranty_it
 `open_maintenance`.
 
 Payload keys: `counts`, `overdueCheckouts`, `warrantyExpiringSoon`,
-`maintenanceOverdue`, `isEmpty`, `text`.
+`expiringSoon`, `maintenanceOverdue`, `isEmpty`, `text`.
 
 `counts` keys: `restock`, `overdueCheckouts`, `warrantyExpiringSoon`,
-`maintenanceOverdue` (counts of each).
+`expiringSoon`, `maintenanceOverdue` (counts of each).
 
 Digest row shapes:
 
 - `overdueCheckouts[]`: `{id, name, to}` — `to` = `checked_out_to` (may be `""`).
 - `warrantyExpiringSoon[]`: `{id, name, expires}` — `expires` = `warranty_expires.date().isoformat()`.
+- `expiringSoon[]`: `{id, name, expires, expired, reason, quantity}` — built once in
+  `alerts.expiring_row`: the HA summary's rows are these rows plus `where`; the MCP
+  `items_expiring` tool projects the summary's rows and keeps its own key list.
+  `expires` = the expiry calendar day, `expired`/`reason` per §2, and `quantity` =
+  the item's on-hand (`num(item.quantity or 0)`) — the number the row's one-tap
+  "used it up" posts.
 - `maintenanceOverdue[]`: `{id, name, itemId, scheduled}` — `scheduled` = `scheduled_date.date().isoformat()`.
 
 Quirks:
@@ -355,7 +361,7 @@ is **report-specific**. Derived from the inventories above:
 | `lineValue` / `totalValue` / `value` / `totalItemPrice` / `total` / `costTotal` | inventory, HA summary, restock, stats, BOM | Report-specific |
 | `warrantyStatus` / `warranty` / `warrantiesExpiring` / `expires` / `lifetime_warranty` | inventory, digest, HA summary/calendar, stats | Report-specific |
 | `purchasePrice` / `purchaseFrom` / `purchaseDate` / `serialNumber` / `imageId` / `location` / `labels` | inventory, item_summary, exports, `_item_brief` | Report-specific |
-| `quantity` / `onHand` / `threshold` / `target` / `suggestedQuantity` / `minQuantity` / `targetQuantity` | inventory, restock, HA summary, checkouts, `_item_brief`, exports | Report-specific |
+| `quantity` / `onHand` / `threshold` / `target` / `suggestedQuantity` / `minQuantity` / `targetQuantity` | inventory, restock, digest expiring rows, HA summary, checkouts, `_item_brief`, exports | Report-specific |
 | `checkedOut` / `checkedOutTo` / `checkedOutAt` / `checkoutDue` / `overdue` / `to` | checkouts, HA summary, MCP `list_checkouts` | Report-specific |
 | `scheduledDate` / `scheduled` / `completedDate` / `status` / `cost` / `recurMonths` / `itemId` / `itemName` | maintenance, calendar, digest, stats | Report-specific |
 | `isEmpty` / `text` / `counts` / `_link` / `generatedAt` / `currency` / `health` / `group` / `where` / `placements` / `videos` | envelope of a single report | Report-specific |
