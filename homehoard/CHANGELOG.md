@@ -88,7 +88,7 @@ This release fixes about 100 points where testers had to stop, guess or repeat.
 - A quantity of 0 stays 0 when you create or edit an item.
 - Messages say what to do and do not name server settings.
 
-## Unreleased
+## 1.1.77
 
 - The household alert digest behind the summary sensor and notification
   messages now ships with automated consistency checks, so the numbers you
