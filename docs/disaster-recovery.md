@@ -1,8 +1,10 @@
 # Disaster Recovery
 
-HomeHoard's durable state is small and file-based. This doc is verified against
-`scripts/backup.py` / `scripts/restore_verify.py`, both of which were **executed**
-end-to-end (evidence below), not merely written.
+HomeHoard keeps its data in files. This page describes `scripts/backup.py` and
+`scripts/restore_verify.py` for a **standalone** install with SQLite. For the Home Assistant
+add-on, see "Backup and restore" in the add-on's Documentation tab. For Postgres, use `pg_dump`.
+
+The image does not contain the scripts. Run them from a clone of the repository.
 
 ## Backup inventory
 
@@ -11,36 +13,38 @@ end-to-end (evidence below), not merely written.
 | `homehoard.db` (SQLite) | ✅ | online `.backup()` (consistent under load, incl. WAL) | **durable** |
 | `attachments/` (photos/docs) | ✅ | `attachments.tar.gz` | **durable** |
 | `manifest.json` (checksums, counts) | ✅ | generated per backup | integrity metadata |
-| Rate-limit state (Flask-Limiter) | ❌ | in-memory | **disposable / reconstructable** |
-| Frontend build (`frontend/dist`) | ❌ | rebuilt from source | reconstructable |
-| Secrets (`HBOX_SECRET_KEY`, tokens) | ❌ (by design) | see "Secrets" below | out of band |
+| Short-term rate limits (Flask-Limiter) | ❌ | in memory | not needed |
+| Failed sign-in and vault guess counts | ✅ | in the DB | durable |
+| Frontend build (`frontend/dist`) | ❌ | made again from source | not needed |
+| Secrets (`HBOX_SECRET_KEY`, `.secret_key`, `.integration_token`) | ❌ (by design) | see "Secrets recovery" below | keep separately |
 | Deployment manifests | ✅ (in git) | `Dockerfile`, compose, workflows | versioned |
-| Schema/migration state | ✅ (implicit) | schema lives in the DB; `_migrate` is additive | in-DB |
+| Schema/migration state | ✅ (implicit) | the DB holds the schema and its Alembic revision | in-DB |
 
-There is **no Redis / broker / Neo4j** to back up (verified absent).
+HomeHoard has no Redis or message broker to back up.
 
 ## Frequency / retention / RPO / RTO
 
-- **Frequency:** on-demand today (`scripts/backup.py`). Recommended: cron/systemd
-  timer hourly or daily depending on tolerance. *(P2 — needs a storage target.)*
-- **Retention:** operator-defined (keep last N backup dirs). Not yet automated.
-- **Encryption:** backups are plaintext; encrypt at rest via the storage target
-  (e.g. `age`, S3 SSE) — the DB may contain PII (serials, purchase prices).
-- **RPO (recovery point):** = backup interval. With daily backups, ≤24h data loss.
-- **RTO (recovery time):** **measured 0.9s** for a 6-item / 188 KB dev DB (see
-  evidence). Scales with DB + attachment size; re-measure on prod-sized data.
-- **Ownership:** the deploying operator (single-tenant self-host).
+- **Frequency:** you run `scripts/backup.py` yourself. We recommend a cron job or systemd
+  timer, each hour or each day.
+- **Retention:** you decide how many backups to keep. Nothing deletes old backups.
+- **Encryption:** backups are plain text and can contain personal data (serial numbers,
+  prices, hidden items). Encrypt them where you store them (for example `age`, S3 SSE).
+- **RPO (recovery point):** the time between backups. With daily backups, you can lose up to
+  24 hours of data.
+- **RTO (recovery time):** **0.9s measured** for a 6-item / 188 KB test database (see below).
+  It increases with the size of the data, so measure it with your own.
+- **Owner:** the person who runs the install.
 
 ## Create a backup
 
 ```bash
-# Against a running or stopped instance (online backup is safe while running):
+# HomeHoard can be running or stopped:
 python3 scripts/backup.py --data-dir /data --out /backups/homehoard-$(date +%Y%m%d-%H%M%S)
 ```
 
-Produces `homehoard.db`, `attachments.tar.gz`, `manifest.json` in `--out`.
+The script writes `homehoard.db`, `attachments.tar.gz` and `manifest.json` in `--out`.
 
-## Verify a backup is restorable (run this regularly — a backup you can't restore is not a backup)
+## Check that you can restore a backup (do this regularly)
 
 ```bash
 python3 scripts/restore_verify.py --backup /backups/homehoard-<ts> --report restore-report.json
@@ -48,13 +52,16 @@ echo "exit=$?"   # 0 = PASS
 cat restore-report.json
 ```
 
-The verifier restores into an **isolated temp dir**, checks SHA-256 vs the
-manifest, runs `PRAGMA integrity_check` + `quick_check`, boots the real app
-against the restored data, confirms `/ready`, runs representative queries, checks
-the restored item count matches the manifest, then cleans up. **It never writes to
-the source or to any production system.**
+The script **never writes to the backup or to your live install.** It does these steps in a
+temporary directory:
 
-### Executed evidence (dev DB)
+1. Restore the backup and compare the SHA-256 checksums with the manifest.
+2. Run `PRAGMA integrity_check` and `quick_check`.
+3. Start the app with the restored data and check `/ready`.
+4. Run some queries and compare the item count with the manifest.
+5. Delete the temporary directory.
+
+### Example result (test database)
 
 ```
 Restore verification: PASS  (0.91s)
@@ -71,22 +78,21 @@ Restore verification: PASS  (0.91s)
   [OK ] read_is_stable               6 == 6
 ```
 
-This same round trip runs in CI: `pytest tests/test_operability.py::test_backup_and_restore_verification_roundtrip`.
+CI does the same backup and restore: `pytest tests/test_operability.py::test_backup_and_restore_verification_roundtrip`.
 
 ## Full restore into production (runbook)
 
-See **`docs/runbooks/restore-failure.md`** for the step-by-step, including the
-stop → restore → readiness-check → resume ordering and abort conditions.
+See **`docs/runbooks/restore-failure.md`** for the steps and for when to stop.
 
 ## Secrets recovery
 
-`HBOX_SECRET_KEY` and API tokens are **not** in backups. On restore with a *new*
-secret, all existing JWT sessions are invalidated (users re-log in); API tokens
-are stored hashed in the DB and survive a DB restore. Keep `HBOX_SECRET_KEY` in
-your secret manager / `.env` outside the repo. See `docs/deployment.md`.
+These backups do **not** contain the key that signs sessions. Keep `HBOX_SECRET_KEY` in your
+secret manager or in an `.env` file outside the repository. If you did not set it, keep a copy of
+`/data/.secret_key`. After a restore with a *new* key, everyone must sign in again. API keys
+continue to work, because the database holds their hashes. See `docs/deployment.md`.
 
-## Not yet verified (pending)
+## Not yet tested
 
-- Restore of a **prod-sized** DB (RTO/RPO numbers above are dev-scale).
-- Restore on a live **Home Assistant add-on** (`/data` is Supervisor-managed).
-- Offsite/immutable backup copy (currently local `--out` only).
+- A restore of a **large** database (the numbers above are from a small one).
+- A restore on a live **Home Assistant add-on** (the Supervisor controls `/data`).
+- An offsite or immutable backup copy (`--out` is a local directory).

@@ -3,6 +3,9 @@
 The provider config drives chat + tooling and is edited only by the founding
 household's owner (instance admin). No live vendor calls here.
 """
+import pytest
+
+from app.integration_token import ensure_integration_token
 
 
 def _second_group_owner_token(client):
@@ -101,3 +104,47 @@ def test_ai_settings_get_hidden_from_non_founding_owner_403(auth_client):
     token = _second_group_owner_token(auth_client)
     auth_client.environ_base["HTTP_AUTHORIZATION"] = token
     assert auth_client.get("/api/v1/settings/ai").status_code == 403
+
+
+def _login(app, email):
+    c = app.test_client()
+    c.post("/api/v1/users/register", json={"email": email, "password": "password", "name": email})
+    c.environ_base["HTTP_AUTHORIZATION"] = c.post(
+        "/api/v1/users/login", json={"username": email, "password": "password"}).get_json()["token"]
+    return c
+
+
+def test_the_first_to_register_is_the_admin_of_a_default_docker_install(app):
+    """Auth on and MCP on are the defaults, and with both the entrypoint mints the integration
+    token at first boot. That creates a household around the shared local user before anyone
+    can register, and nobody can sign in as that user, so nobody could be the admin. The token
+    itself stops counting as one: its household isn't anyone's."""
+    token = ensure_integration_token(app)
+    first, second = _login(app, "a@a.com"), _login(app, "b@b.com")
+    machine = app.test_client()
+    machine.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {token}"
+
+    assert first.get("/api/v1/settings/ai").status_code == 200
+    assert second.get("/api/v1/settings/ai").status_code == 403
+    assert machine.get("/api/v1/settings/ai").status_code == 403
+
+
+def test_the_shared_local_user_is_the_admin_in_open_mode(noauth_app):
+    """Open mode is the one place someone can be that user: it is everyone on the port."""
+    assert noauth_app.test_client().get("/api/v1/settings/ai").status_code == 200
+
+
+@pytest.mark.parametrize("which", ["app", "noauth_app"])
+def test_the_first_ha_user_is_the_admin_of_the_add_on(which, request):
+    """One household, which the token created at boot and the HA users then joined. With auth
+    on or off, its HA owner qualifies, and a second HA user is a member."""
+    app = request.getfixturevalue(which)
+    ensure_integration_token(app)
+
+    def ha(ha_id):
+        return app.test_client().get(
+            "/api/v1/settings/ai", environ_overrides={"REMOTE_ADDR": "172.30.32.2"},
+            headers={"X-Remote-User-Id": ha_id}).status_code
+
+    assert ha("alice") == 200
+    assert ha("bob") == 403

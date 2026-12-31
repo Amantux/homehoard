@@ -1,11 +1,11 @@
 """Serialization helpers producing homebox-compatible camelCase JSON."""
 import json
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 from ..services.videos import embed_url, video_mime
 from ..services import money
 from ..services import vault
-from ..timeutil import iso_utc
+from ..timeutil import iso_utc, to_local, utcnow
 
 
 def iso(dt):
@@ -41,28 +41,31 @@ def job_out(j):
     }
 
 
-def chat_message_out(m):
+def chat_message_out(m, withheld=False):
+    trace = json.loads(m.tool_trace) if m.tool_trace and not withheld else []
     return {
         "id": m.id,
         "role": m.role,
-        "content": m.content,
-        "toolTrace": json.loads(m.tool_trace) if m.tool_trace else [],
+        "content": vault.WITHHELD if withheld else m.content,
+        "toolTrace": vault.served_trace(trace),
         "createdAt": iso(m.created_at),
     }
 
 
-def chat_session_summary(s):
+def chat_session_summary(s, withhold):
+    """``withhold`` is ``vault.locked_terms``: what this session may not read."""
     return {
         "id": s.id,
-        "title": s.title,
+        "title": vault.chat_title(s, withhold),
         "createdAt": iso(s.created_at),
         "updatedAt": iso(s.updated_at),
     }
 
 
-def chat_session_out(s):
-    data = chat_session_summary(s)
-    data["messages"] = [chat_message_out(m) for m in s.messages]
+def chat_session_out(s, withhold):
+    data = chat_session_summary(s, withhold)
+    withheld = vault.withheld_lines(s, withhold)
+    data["messages"] = [chat_message_out(m, m.id in withheld) for m in s.messages]
     return data
 
 
@@ -85,6 +88,7 @@ def user_out(u):
         "isSuperuser": u.is_superuser,
         "groupId": u.group_id,
         "groupName": u.group.name if u.group else None,
+        "mustChangePassword": bool(u.must_change_password),
     }
 
 
@@ -146,8 +150,7 @@ def location_out(loc, with_items=True, counts=None):
     data["itemCount"] = len(holdings)
     data["childCount"] = len(loc.children)
     if with_items:
-        data["items"] = [item_summary(h.item) | {"quantityHere": num(h.quantity)}
-                         for h in holdings]
+        data["items"] = [placed_item(h) for h in holdings]
         data["totalPrice"] = money.out(money.total(
             (h.item.purchase_price, h.quantity) for h in holdings))
     return data
@@ -216,10 +219,27 @@ def maintenance_out(m):
         "completedDate": iso(m.completed_date),
         "recurMonths": m.recur_months,
         "itemId": m.item_id,
+        # The calendar day the job's snooze ends (null = not snoozed): the app
+        # list keeps a snoozed job and dims it; the digest and HA summary go
+        # quiet on it (services/report_dates.is_snoozed).
+        "snoozedUntil": iso(m.snoozed_until),
         # Videos for THIS job. Ride along in the existing per-item maintenance
         # payload, matching how the item detail page already loads its tabs.
         "videos": [attachment_out(a) for a in m.attachments],
     }
+
+
+def checkout_flags(due, today=None):
+    """`overdue` and `dueSoon`, by the household-local calendar date: the rule of the alert
+    digest and the HA summary (report_dates.is_past_due). Due today is due soon, not
+    overdue, and an overdue checkout is never also due soon."""
+    from ..services.alerts import CHECKOUT_DUE_SOON_DAYS  # local: alerts loads the models
+    from ..services.report_dates import is_past_due
+    today = today or to_local(utcnow()).date()
+    overdue = is_past_due(due, today)
+    return {"overdue": overdue,
+            "dueSoon": bool(due and not overdue
+                            and today <= due.date() <= today + timedelta(days=CHECKOUT_DUE_SOON_DAYS))}
 
 
 def checkout_out(e):
@@ -244,6 +264,8 @@ def item_summary(i):
         "placementCount": len(i.holdings),
         "insured": i.insured,
         "archived": i.archived,
+        # Only a session with the vault open ever gets a row where this is true.
+        "hidden": bool(i.hidden),
         "assetId": _fmt_asset(i.asset_id),
         "purchasePrice": money.out(i.purchase_price),
         "imageId": primary.document_id if primary else None,
@@ -252,8 +274,22 @@ def item_summary(i):
         "labels": [label_summary(lbl) for lbl in i.labels],
         "checkedOut": i.checked_out,
         "checkedOutTo": i.checked_out_to,
+        # On the SUMMARY (not just item_out): list rows badge expiry, and
+        # item_out inherits it via item_summary(i). Calendar date — see the
+        # column comment in models/item.py.
+        "expiresOn": iso(i.expires_on),
         "createdAt": iso(i.created_at),
         "updatedAt": iso(i.updated_at),
+    }
+
+
+def placed_item(h):
+    """The item of a placement, as a row on the page of that place: the bin, location and
+    quantity of this placement, not those of the item's largest one."""
+    return item_summary(h.item) | {
+        "quantityHere": num(h.quantity),
+        "bin": bin_summary(h.bin) if h.bin else None,
+        "location": location_summary(h.location) if h.location else None,
     }
 
 
@@ -280,13 +316,21 @@ def item_out(i):
             "warrantyDetails": i.warranty_details,
             "checkedOutAt": iso(i.checked_out_at),
             "checkoutDue": iso(i.checkout_due),
+            **checkout_flags(i.checkout_due),
+            # The calendar day each of the item's snoozes ends (null = not
+            # snoozed): snoozedUntil is the low-stock one, checkoutSnoozedUntil
+            # the checkout one. The snooze endpoints answer with the item, so a
+            # caller dims/un-dims the row straight from the response.
+            "snoozedUntil": iso(i.snoozed_until),
+            "checkoutSnoozedUntil": iso(i.checkout_snoozed_until),
             "checkoutHistory": [
                 checkout_out(e)
                 for e in sorted(i.checkout_entries, key=lambda e: e.created_at,
                                 reverse=True)
             ],
-            "parent": item_summary(i.parent) if i.parent else None,
-            "children": [item_summary(c) for c in i.children],
+            # A relative is reached through a RELATIONSHIP too, so through the vault.
+            "parent": item_summary(i.parent) if vault.readable(i.parent) else None,
+            "children": [item_summary(c) for c in vault.readable_items(i.children)],
             "fields": [field_out(f) for f in i.fields],
             "attachments": [attachment_out(a) for a in i.attachments],
             # Per-placement quantities, largest first. quantity above is the total.
@@ -341,8 +385,7 @@ def bin_out(b):
     holdings = vault.readable_holdings(
         sorted((h for h in b.holdings if h.item),
                key=lambda h: (h.item.name or "").lower()))
-    data["items"] = [item_summary(h.item) | {"quantityHere": num(h.quantity)}
-                     for h in holdings]
+    data["items"] = [placed_item(h) for h in holdings]
     data["itemCount"] = len(holdings)
     data["totalPrice"] = money.out(money.total(
         (h.item.purchase_price, h.quantity) for h in holdings))

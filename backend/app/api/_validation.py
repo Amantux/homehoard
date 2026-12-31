@@ -6,10 +6,11 @@ handler in ``app/__init__.py`` adds ``fields``), so the SPA can render each
 message under its input instead of a single toast.
 """
 import unicodedata
+from datetime import date, datetime, timedelta
 from typing import NoReturn
 
 from flask import request
-from werkzeug.exceptions import BadRequest, UnprocessableEntity
+from werkzeug.exceptions import BadRequest, UnprocessableEntity, UnsupportedMediaType
 
 
 class FieldValidationError(UnprocessableEntity):
@@ -28,9 +29,16 @@ def json_body() -> dict:
     """The request's JSON body as a dict, or a 422. ``get_json(force=True)``
     hands back whatever parsed — a list, a string, a number — and the handler's
     ``data.get(...)`` then 500s; a non-object body is a client error."""
-    # force=True as before: clients that omit the JSON content type keep working.
     if not request.get_data():
         return {}  # empty body: same as the old ``... or {}``
+    # A body sent with no credential must say it is JSON. text/plain (and the form
+    # types) need no CORS preflight, so with auth off any web page could otherwise
+    # post one and have it run as the household owner. A caller presenting an
+    # Authorization header proves itself with that instead, so machine clients
+    # that omit the content type keep working (hence force=True below).
+    if not request.is_json and not request.headers.get("Authorization", "").strip():
+        raise UnsupportedMediaType(
+            description="Send the request body as JSON (Content-Type: application/json)")
     try:
         data = request.get_json(force=True)
     except BadRequest:
@@ -91,3 +99,35 @@ def list_limit() -> int | None:
     except ValueError:
         return None
     return min(max(1, n), LIST_LIMIT_MAX)
+
+
+# The furthest a snooze reaches: one call must never silence an alert for good
+# (9999-12-31 would). A longer quiet is a re-snooze when it comes back.
+SNOOZE_MAX_DAYS = 365
+
+
+def snooze_until(data: dict, group) -> datetime:
+    """The ``until`` of a snooze body: an ISO calendar day (``YYYY-MM-DD``), the
+    household-local day the attention row comes back on. Returned as UTC
+    midnight, how every calendar date is stored. 422 (on ``until``) unless it is
+    a real day strictly after the household's today — a snooze that is already
+    over would be a write that changes nothing the user can see — and at most
+    ``SNOOZE_MAX_DAYS`` after it."""
+    from ..services.report_dates import today_local  # local: api -> services only here
+
+    raw = data.get("until")
+    try:
+        day = date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        day = None
+    if day is None:
+        abort_fields({"until": "Select the day when this comes back (YYYY-MM-DD)."},
+                     "until must be a calendar date (YYYY-MM-DD)")
+    today = today_local(group)
+    if day <= today:
+        abort_fields({"until": "Select a day after today."},
+                     "until must be after today")
+    if day > today + timedelta(days=SNOOZE_MAX_DAYS):
+        abort_fields({"until": "Select a day within a year. You can snooze it again when it comes back."},
+                     "until must be within a year")
+    return datetime(day.year, day.month, day.day)

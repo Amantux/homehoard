@@ -3,7 +3,7 @@
 Two read surfaces answer the same question — which of the household's items are
 missing a key fact — and they must answer it identically:
 
-* the data-completeness report: ``backend/app/api/reports.py::inventory_report``
+* the data-completeness report: ``backend/app/api/reports.py::report``
   derives each item's flags through ``backend/app/api/reports.py::_row`` and ships
   the per-field missing counts in ``summary.completeness``;
 * the item list's gap filter: ``backend/app/api/items.py::list_items`` behind
@@ -18,14 +18,14 @@ fail naming both call sites on any disagreement.
 from datetime import timedelta
 
 from app.api.items import list_items
-from app.api.reports import inventory_report
+from app.api.reports import report
 from app.services.completeness import COMPLETENESS_FIELDS, completeness_flags
 from app.extensions import db
 from app.models import Attachment, Document, Item, Label, Location
 from app.timeutil import utcnow
 
 # The two call sites the parity test holds to the same answer.
-REPORT_CALL_SITE = f"{inventory_report.__module__}.{inventory_report.__name__}"
+REPORT_CALL_SITE = f"{report.__module__}.{report.__name__}"
 LIST_CALL_SITE = f"{list_items.__module__}.{list_items.__name__}"
 
 

@@ -166,7 +166,11 @@ def test_test_button_returns_instead_of_hanging_on_a_dead_endpoint(
         caller.join(3)  # deadline is 0.15s; a hung send must not hang the route
         assert not caller.is_alive(), "test route hung past the deadline"
         assert outcome["resp"].status_code == 400
-        assert outcome["resp"].get_json() == {"error": "notify failed"}
+        # The route's failure wording is the API's current one (the base's
+        # wording fix); the deadline decides WHEN it comes back, not what it says.
+        assert outcome["resp"].get_json() == {
+            "error": "HomeHoard could not send the test notification. "
+                     "Check the notifier URL."}
     finally:
         release.set()
         caller.join(5)
@@ -174,26 +178,17 @@ def test_test_button_returns_instead_of_hanging_on_a_dead_endpoint(
 
 def test_test_button_still_rejects_empty_and_unsafe_urls(auth_client):
     r = auth_client.post("/api/v1/notifiers/test", json={})
-    assert r.status_code == 422 and r.get_json() == {"error": "url required"}
+    assert r.status_code == 422 and r.get_json() == {"error": "Enter a notifier URL."}
     r = auth_client.post("/api/v1/notifiers/test", json={"url": ""})
-    assert r.status_code == 422 and r.get_json() == {"error": "url required"}
+    assert r.status_code == 422 and r.get_json() == {"error": "Enter a notifier URL."}
     r = auth_client.post("/api/v1/notifiers/test",
                         json={"url": "http://127.0.0.1/x"})
     assert r.status_code == 422
-    assert r.get_json() == {"error": "notifier URL is not allowed"}
+    assert r.get_json() == {"error": "This notifier URL is not allowed. "
+                                     "Enter a different URL."}
 
 
-def test_test_button_falls_back_when_apprise_is_missing(monkeypatch,
-                                                       auth_client):
-    """A None entry in sys.modules makes `import apprise` raise ImportError —
-    the fallback path (validate the URL shape, accept plausible ones) is
-    unchanged by the bounded-send work."""
-    monkeypatch.setitem(sys.modules, "apprise", None)
-    # "://" present → accepted without sending.
-    r = auth_client.post("/api/v1/notifiers/test", json={"url": SAFE_URL})
-    assert r.status_code == 204
-    # "://" absent → refused. (tgram:/chat passes url_is_safe: tgram is a
-    # token-only scheme, so its authority is never resolved.)
-    r = auth_client.post("/api/v1/notifiers/test", json={"url": "tgram:/chat"})
-    assert r.status_code == 400
-    assert r.get_json() == {"error": "invalid url"}
+# The ImportError fallback (no Apprise installed) is NOT retested here: the base
+# replaced the old accept-plausible-URLs fallback with a 501 ("no notification
+# sender is installed"), and test_notifier_dispatch.py's
+# test_notifier_test_says_so_when_no_sender_is_installed owns that behavior.

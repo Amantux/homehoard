@@ -453,3 +453,13 @@ def test_a_secret_in_a_pre_upgrade_log_file_is_redacted_on_the_way_out(tmp_path,
     out = read_recent(str(tmp_path), level="INFO", limit=10)
 
     assert "hunter2" not in str(out)
+
+
+def test_the_http_client_does_not_log_each_request_url(tmp_path, restore_logging):
+    """httpx logs every URL at INFO, query string included. The MCP sidecar calls the app
+    with what its caller searched for, and its log is readable through a debug tool."""
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    configure(_Settings(tmp_path), process="test", force=True)
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert logging.getLogger("httpx").isEnabledFor(logging.WARNING)

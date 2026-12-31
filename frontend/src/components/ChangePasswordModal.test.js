@@ -46,7 +46,7 @@ describe('ChangePasswordModal', () => {
   it('flags a mismatched confirmation without calling the API', async () => {
     await fill('old-password', 'new-password-1', 'new-password-2')
     expect(api.put).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain("Passwords don't match.")
+    expect(wrapper.text()).toContain('The passwords are not the same.')
     expect(wrapper.emitted('close')).toBeUndefined()
   })
 
@@ -63,7 +63,7 @@ describe('ChangePasswordModal', () => {
     })
     await fill('wrong', 'new-password-1', 'new-password-1')
     const fields = wrapper.findAll('label.field')
-    expect(fields[0].text()).toContain('Current password is incorrect.')
+    expect(fields[0].text()).toContain('The current password is not correct.')
     expect(setToken).not.toHaveBeenCalled()
     expect(wrapper.emitted('close')).toBeUndefined()
   })
@@ -75,5 +75,13 @@ describe('ChangePasswordModal', () => {
     await fill('old-password', 'short', 'short')
     const fields = wrapper.findAll('label.field')
     expect(fields[1].text()).toContain('password must be at least 8 characters')
+  })
+
+  it('asks before it drops a typed password', async () => {
+    const { useUI } = await import('../stores/ui')
+    await wrapper.findAll('input[type="password"]')[0].setValue('secret')
+    await wrapper.findAll('button').find((b) => b.text() === 'Cancel').trigger('click')
+    expect(useUI().confirmRequest?.title).toBe('Discard the new password?')
+    expect(wrapper.emitted('close')).toBeUndefined()
   })
 })

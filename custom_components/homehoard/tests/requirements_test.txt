@@ -9,3 +9,7 @@
 # `mcp` package and stop backend test modules collecting. Use a venv, or let CI
 # run it.
 pytest-homeassistant-custom-component==0.13.375
+# Ahead of what Home Assistant ships (2026.12 still pins 7.x). HomeHoard uses no
+# Bluetooth; this only affects the harness, whose autouse fixture patches a
+# function habluetooth 10 dropped. conftest.py puts a stand-in there.
+habluetooth==10.0.1

@@ -49,6 +49,7 @@ RAW_URL = f"https://raw.githubusercontent.com/Amantux/homehoard/main/{RELATIVE}"
 
 BASE = "http://127.0.0.1:7745"
 SUMMARY = f"{BASE}/api/v1/ha/summary"
+RESOLVE = f"{BASE}/api/v1/resolve"
 
 # The harness runs in US/Pacific. The digest is set for 08:00 local.
 BEFORE_TRIGGER = "2026-01-15 07:59:30-08:00"
@@ -69,8 +70,15 @@ def _entry(entry_id, item_id="i9", overdue=True, name="Filter change", item_name
     }
 
 
-def _summary(low=(), entries=(), count=None):
+def _checked(item_id, name="Ladder", to="Bob", overdue=True, days=3):
     return {
+        "id": item_id, "name": name, "to": to,
+        "overdue": overdue, "daysOverdue": days,
+    }
+
+
+def _summary(low=(), entries=(), count=None, checked=None):
+    summary = {
         "health": True,
         "restock": {"count": len(low) if count is None else count, "items": list(low)},
         "maintenance": {
@@ -78,8 +86,13 @@ def _summary(low=(), entries=(), count=None):
             "upcoming30": 0,
             "entries": list(entries),
         },
-        "totals": {},
+        "totals": {"checkedOut": len(checked)} if checked is not None else {},
     }
+    # An older server has no checkedOutItems at all; the blueprint must degrade to
+    # nothing rather than error on the missing key.
+    if checked is not None:
+        summary["checkedOutItems"] = list(checked)
+    return summary
 
 
 def _load_file():
@@ -100,7 +113,8 @@ async def digest(hass, aioclient_mock, tmp_path, freezer):
     """Run the blueprint as a real automation; returns the notify calls it made."""
 
     async def _run(
-        low=(), entries=(), notifier="mobile_app_phone", count=None, device_name=None, also=None
+        low=(), entries=(), notifier="mobile_app_phone", count=None, device_name=None, also=None,
+        checked=None,
     ):
         freezer.move_to(BEFORE_TRIGGER)
         # Where HA looks for it, which is also where an import by URL saves it.
@@ -109,7 +123,7 @@ async def digest(hass, aioclient_mock, tmp_path, freezer):
         shutil.copy(BLUEPRINT, folder / BLUEPRINT.name)
         hass.config.config_dir = str(tmp_path)
 
-        aioclient_mock.get(SUMMARY, json=_summary(low, entries, count))
+        aioclient_mock.get(SUMMARY, json=_summary(low, entries, count, checked))
         entry = MockConfigEntry(
             domain=DOMAIN, data={CONF_HOST: "http://127.0.0.1", CONF_PORT: 7745, CONF_TOKEN: ""}
         )
@@ -173,6 +187,13 @@ def _writes(aioclient_mock):
     return [
         (c[0].lower(), str(c[1])) for c in aioclient_mock.mock_calls if c[0].lower() != "get"
     ]
+
+
+def _summary_polls(aioclient_mock):
+    return sum(
+        1 for c in aioclient_mock.mock_calls
+        if c[0].lower() == "get" and str(c[1]).endswith("/api/v1/ha/summary")
+    )
 
 
 # --- the file itself --------------------------------------------------------
@@ -391,6 +412,145 @@ async def test_rows_nothing_tells_apart_are_listed_without_a_button(hass, digest
     assert calls[0].data["message"].count("Batteries (buy 3)") == 2
     assert calls[0].data["message"].count("Filter change (Furnace)") == 2
     assert [b["action"] for b in _buttons(calls[0])] == ["hoard:restock:c:11"]
+
+
+# --- overdue checkouts: listed, and one tap to return them -------------------
+
+async def test_overdue_checkouts_are_listed_with_borrower_and_days(hass, digest):
+    """The heading counts overdue checkouts only; borrower and days are optional."""
+    calls = await digest(checked=[
+        _checked("i1", name="Ladder", to="Bob", days=3),
+        _checked("i2", name="Drill", to="", days=1),
+        _checked("i3", name="Saw", to=None, days=0),
+        _checked("i4", name="Clamp", to="Al", overdue=False),
+    ])
+
+    assert calls[0].data["message"] == (
+        "Overdue for return (3):\n"
+        "Ladder (to Bob) - 3d overdue\n"
+        "Drill - 1d overdue\n"
+        "Saw"
+    )
+
+
+async def test_the_overdue_section_names_ten_of_each(hass, digest):
+    """The heading is the total; the list stops at ten, most overdue first."""
+    calls = await digest(
+        checked=[_checked(f"i{n}", name=f"Item {n}", days=12 - n) for n in range(12)]
+    )
+
+    message = calls[0].data["message"]
+    assert "Overdue for return (12):" in message
+    assert "Item 0 (to Bob) - 12d overdue" in message
+    assert "Item 9" in message and "Item 10" not in message
+
+
+async def test_returned_buttons_carry_the_name_and_route(hass, digest):
+    """Most overdue first; each is the name-based checkin action, which routes."""
+    calls = await digest(checked=[
+        _checked("i1", name="Drill", days=1),
+        _checked("i2", name="Ladder", days=3),
+        _checked("i3", name="Saw", days=2),
+    ])
+
+    assert _buttons(calls[0]) == [
+        {"action": "hoard:checkin:Ladder", "title": "Returned: Ladder"},
+        {"action": "hoard:checkin:Saw", "title": "Returned: Saw"},
+        {"action": "hoard:checkin:Drill", "title": "Returned: Drill"},
+    ]
+    assert all(notifications._route(b["action"]) for b in _buttons(calls[0]))
+
+
+async def test_a_returned_tap_resolves_then_checks_in(hass, digest, aioclient_mock):
+    """The name goes to the resolver; only the id it returns is checked in."""
+    aioclient_mock.get(RESOLVE, json={"confidence": "high", "match": {"id": "i1", "name": "Ladder"}})
+    aioclient_mock.post(f"{BASE}/api/v1/items/i1/checkin", json={})
+    calls = await digest(checked=[_checked("i1", name="Ladder")])
+
+    assert _buttons(calls[0]) == [{"action": "hoard:checkin:Ladder", "title": "Returned: Ladder"}]
+
+    await _tap_all(hass, calls[0])
+
+    assert _writes(aioclient_mock) == [("post", f"{BASE}/api/v1/items/i1/checkin")]
+
+
+async def test_at_most_three_returned_buttons_most_overdue_first(hass, digest):
+    calls = await digest(
+        checked=[_checked(f"i{n}", name=f"Item {n}", days=n) for n in range(5)]
+    )
+
+    returned = [b["action"] for b in _buttons(calls[0]) if b["action"].startswith("hoard:checkin:")]
+    assert len(returned) <= 3
+    # days are 0..4, so the three most overdue are Item 4, Item 3, Item 2.
+    assert returned == ["hoard:checkin:Item 4", "hoard:checkin:Item 3", "hoard:checkin:Item 2"]
+
+
+async def test_overdue_checkouts_take_the_button_slots_first(hass, digest):
+    """Returned first, then Done, then Bought fills the remainder; never more than 3."""
+    calls = await digest(
+        low=[_low(f"i{n}", name=f"Item {n}") for n in range(3)],
+        entries=[_entry(f"e{n}", name=f"Job {n}") for n in range(3)],
+        checked=[_checked(f"c{n}", name=f"Loan {n}", days=n) for n in range(3)],
+    )
+
+    actions = [b["action"] for b in _buttons(calls[0])]
+    assert len(actions) <= 3
+    # Three overdue checkouts fill all three slots; no Done, no Bought.
+    assert actions == ["hoard:checkin:Loan 2", "hoard:checkin:Loan 1", "hoard:checkin:Loan 0"]
+
+
+async def test_ambiguous_returned_names_are_listed_without_a_button(hass, digest):
+    """Two loans sharing a name could act on the wrong one, with no undo."""
+    calls = await digest(checked=[
+        _checked("i1", name="Ladder", to="Bob", days=3),
+        _checked("i2", name="Ladder", to="Al", days=1),
+    ])
+
+    assert calls[0].data["message"].count("Ladder") == 2
+    assert _buttons(calls[0]) == []
+
+
+async def test_a_server_too_old_to_list_checkouts_gets_no_section(hass, digest):
+    """No checkedOutItems in the summary: report the rest, offer no checkins."""
+    calls = await digest(low=[_low("i1")], entries=[_entry("e1")])
+
+    assert "Overdue for return" not in calls[0].data["message"]
+    assert calls[0].data["message"] == (
+        "Running low (1): AA batteries (buy 11).\n"
+        "Maintenance overdue (1): Filter change (Furnace)."
+    )
+    assert [b["action"] for b in _buttons(calls[0])] == [
+        "hoard:restock:i1:11", "hoard:maintenance_done:i9:e1",
+    ]
+
+
+async def test_an_integration_with_no_checked_out_sensor_gets_no_section(
+    hass, digest, monkeypatch
+):
+    """The blueprint reads loans through the sensor; no sensor, nothing to list."""
+    monkeypatch.setattr(
+        sensor, "SENSORS", tuple(d for d in sensor.SENSORS if d.key != "checked_out")
+    )
+    calls = await digest(low=[_low("i1")], checked=[_checked("i1", name="Ladder")])
+
+    assert hass.states.get("sensor.homehoard_checked_out") is None
+    assert "Overdue for return" not in calls[0].data["message"]
+    assert [b["action"] for b in _buttons(calls[0])] == ["hoard:restock:i1:11"]
+
+
+async def test_a_stale_returned_tap_is_logged_and_changes_nothing(
+    hass, digest, aioclient_mock, caplog
+):
+    """Checked in from the app already: the server refuses, and nothing refreshes."""
+    aioclient_mock.get(RESOLVE, json={"confidence": "high", "match": {"id": "i1", "name": "Ladder"}})
+    aioclient_mock.post(f"{BASE}/api/v1/items/i1/checkin", status=409, json={"error": "nope"})
+    calls = await digest(checked=[_checked("i1", name="Ladder")])
+    polls = _summary_polls(aioclient_mock)
+
+    await _tap_all(hass, calls[0])
+
+    assert "Check-in of 'Ladder': already_in" in caplog.text
+    assert _summary_polls(aioclient_mock) == polls, "refreshed although nothing changed"
 
 
 # --- when it stays quiet or holds back --------------------------------------

@@ -1,8 +1,47 @@
+import socket
+
 import pytest
 
-from app import create_app
+from app import create_app, setup_code
 from app.config import Config
 from app.extensions import db
+
+_REAL_SETUP_CODE_APPLIES = setup_code.applies
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test reaches a server, whichever HTTP library it uses: a name does not
+    resolve, as on a machine that is offline, and a connection fails the test."""
+    lookup = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kw):
+        kw["flags"] = kw.get("flags", 0) | (0 if host == "localhost" else socket.AI_NUMERICHOST)
+        return lookup(host, *args, **kw)
+
+    def local_only(real):
+        def connect(sock, address):
+            if sock.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1"):
+                pytest.fail(f"a test tried to reach {address[0]}")
+            return real(sock, address)
+        return connect
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, local_only(getattr(socket.socket, name)))
+
+
+@pytest.fixture(autouse=True)
+def _no_setup_code(monkeypatch):
+    """Nearly every test registers a first account on a standalone app with sign-in
+    on, which outside tests takes the one-time setup code (app/setup_code.py).
+    Tests of that code ask for `setup_code_on`."""
+    monkeypatch.setattr(setup_code, "applies", lambda: False)
+
+
+@pytest.fixture()
+def setup_code_on(monkeypatch):
+    monkeypatch.setattr(setup_code, "applies", _REAL_SETUP_CODE_APPLIES)
 
 
 @pytest.fixture()
@@ -15,8 +54,14 @@ def app(tmp_path):
         RATELIMIT_ENABLED = False
         PROXY_HOPS = 0
         WORKER_ENABLED = False  # tests drive job functions directly, no poller thread
+        # Set explicitly, so registration stays open past the first account (left
+        # at the default it closes itself: see test_registration_lifecycle.py).
+        ALLOW_REGISTRATION = True
 
     app = create_app(TestConfig)
+    # Model the add-on: honour HA ingress identity from 172.30.32.2 (outside the
+    # Supervisor it is ignored — see test_auth_hardening_minor.py).
+    app.config["INGRESS_TRUSTED"] = True
     yield app
     with app.app_context():
         db.session.remove()
@@ -53,6 +98,7 @@ def noauth_app(tmp_path):
         WORKER_ENABLED = False  # a live poller would outlive the drop_all below
 
     app = create_app(NoAuthConfig)
+    app.config["INGRESS_TRUSTED"] = True  # as for `app` above
     yield app
     with app.app_context():
         db.session.remove()

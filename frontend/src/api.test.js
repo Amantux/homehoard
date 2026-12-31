@@ -27,7 +27,7 @@ describe('api errors', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(500, '<html>Bad Gateway</html>', 'text/html')))
     const e = await api.get('/items').catch((x) => x)
     expect(e.status).toBe(500)
-    expect(e.message).toBe('HomeHoard hit an error. Try again.')
+    expect(e.message).toBe('HomeHoard had an error. Try again.')
     expect(e.message).not.toContain('<html>')
   })
 
@@ -53,6 +53,14 @@ describe('write hook', () => {
   })
   afterEach(() => { setWriteHook(null); vi.unstubAllGlobals() })
 
+  it('a delete that went to the Trash gives its trash id', async () => {
+    const gone = { ...res(204, '', ''), headers: { get: (h) => (h === 'x-homehoard-trash-id' ? 't1' : null) } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(gone))
+    expect(await api.del('/items/1')).toEqual({ trashId: 't1' })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(200, { id: 'h' }, 'application/json')))
+    expect(await api.del('/holdings/1')).toEqual({ id: 'h' })
+  })
+
   it('fires on a successful write, not on GET or a failed write', async () => {
     const hook = vi.fn()
     setWriteHook(hook)
@@ -64,6 +72,19 @@ describe('write hook', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(422, { error: 'bad' }, 'application/json')))
     await api.post('/items', {}).catch(() => {})
     expect(hook).toHaveBeenCalledTimes(1)
+  })
+
+  it('names the action, and gives a failed write its message', async () => {
+    const done = vi.fn()
+    const failed = vi.fn()
+    setWriteHook(done, failed)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(422, { error: 'bad' }, 'application/json')))
+    await api.get('/items/1').catch(() => {})
+    await api.put('/items/1', {}).catch(() => {})
+    expect(failed.mock.calls).toEqual([['PUT /items/1', 'bad']])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res(200, {}, 'application/json')))
+    await api.put('/items/1', {})
+    expect(done).toHaveBeenCalledWith('PUT /items/1')
   })
 })
 
@@ -141,7 +162,7 @@ describe('streamPost errors and malformed lines', () => {
     const e = await streamPost('/chat', {}, () => {}).catch((x) => x)
     expect(e).toBeInstanceOf(ApiError)
     expect(e.status).toBe(500)
-    expect(e.message).toMatch(/^HomeHoard hit an error/)
+    expect(e.message).toMatch(/^HomeHoard had an error/)
   })
 
   it("503 JSON keeps the server's error text (ChatAssistant keys on 'provider')", async () => {

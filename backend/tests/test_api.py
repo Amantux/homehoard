@@ -204,8 +204,9 @@ def test_csv_roundtrip(auth_client):
 
 def test_csv_import_unescapes_formula_guard(auth_client):
     # A CSV shaped like our own export: a leading ' guards formula-injection cells
-    # (name starting with '-', a negative price). Import must reverse the escaping.
-    csv = "HB.name,HB.quantity,HB.purchase_price\n'-40C Probe,2,'-5.00\n"
+    # (name starting with '-', a signed price). Import must reverse the escaping. A
+    # negative price is refused now, as through the API, so the price here is '+5.00.
+    csv = "HB.name,HB.quantity,HB.purchase_price\n'-40C Probe,2,'+5.00\n"
 
     r = auth_client.post(
         "/api/v1/items/import",
@@ -216,7 +217,7 @@ def test_csv_import_unescapes_formula_guard(auth_client):
 
     item = auth_client.get("/api/v1/items").get_json()["items"][0]
     assert item["name"] == "-40C Probe"  # leading quote stripped, lossless
-    assert item["purchasePrice"] == -5.0
+    assert item["purchasePrice"] == 5.0
 
 
 def test_csv_roundtrips_barcode(auth_client):

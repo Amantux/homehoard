@@ -8,6 +8,7 @@
   locked, and is once unlocked.
 """
 from contextlib import contextmanager
+from datetime import date, timedelta
 
 from sqlalchemy import event
 
@@ -134,6 +135,37 @@ def test_list_counts_follow_the_vault(app, auth_client):
     r = auth_client.post("/api/v1/vault/unlock", json={"phrase": "open sesame"})
     assert r.status_code == 200
     assert counts() == (3, 2), "an unlocked vault lost the hidden item"
+
+
+def test_ha_summary_query_count_does_not_grow_with_expiring_items(app, auth_client):
+    """Each row says where the item is. Home Assistant polls this, so a bin, a location
+    and its parents must not cost a query for each row."""
+    soon = (date.today() + timedelta(days=3)).isoformat()
+    ids = []
+    for i in range(15):
+        shelf = _loc(auth_client, f"Shelf {i}", _loc(auth_client, f"Room {i}"))
+        crate = auth_client.post("/api/v1/bins",
+                                 json={"name": f"Crate {i}", "locationId": shelf}).get_json()
+        place = {"binId": crate["id"]} if i % 2 else {"locationId": shelf}
+        ids.append(auth_client.post("/api/v1/items",
+                                    json={"name": f"Jar {i}", **place}).get_json()["id"])
+
+    def summary():
+        with _count_queries(app) as n:
+            rows = auth_client.get("/api/v1/ha/summary").get_json()["expiringSoon"]["items"]
+        return n["n"], rows
+
+    def expire(some):
+        for item_id in some:
+            assert auth_client.patch(f"/api/v1/items/{item_id}",
+                                     json={"expiresOn": soon}).status_code == 200
+
+    expire(ids[:2])
+    small, _ = summary()
+    expire(ids[2:])
+    large, rows = summary()
+    assert len(rows) == 15 and rows[1]["where"] == "Crate 1 · Room 1 › Shelf 1"
+    assert large <= small, f"/ha/summary went from {small} to {large} queries"
 
 
 def test_ha_summary_and_calendar_accept_any_offset(app, auth_client):

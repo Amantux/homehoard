@@ -57,7 +57,7 @@ def test_csv_date_columns_stay_calendar_dates_under_a_local_zone(app, gid):
     from app.models import Item
     from app.services.csv_io import export_items, import_items
     with app.app_context():
-        assert import_items(gid, "HB.name,HB.purchase_time\nKettle,2026-01-01\n") == 1
+        assert import_items(gid, "HB.name,HB.purchase_time\nKettle,2026-01-01\n")["imported"] == 1
         item = db.session.query(Item).filter_by(name="Kettle").one()
         assert item.purchase_date.replace(tzinfo=None) == datetime(2026, 1, 1, 0, 0)
         rows = list(csv.DictReader(io.StringIO(export_items(gid))))

@@ -49,12 +49,12 @@ def snapshot_sqlite(db_path, data_dir, current_rev):
         except OSError:
             pass
         raise SnapshotError(
-            "Could not back up the database before upgrading it (is the data "
-            f"directory full or read-only? check {backups}). The upgrade was NOT "
-            "applied and your data is unchanged; free space and restart."
+            "HomeHoard could not back up the database before the upgrade. The "
+            "upgrade was NOT applied, and your data is unchanged. Make sure that "
+            f"{backups} is writable and has free space, then restart."
         ) from exc
 
-    _LOGGER.warning("pre-upgrade snapshot of the database written to %s", dst)
+    _LOGGER.warning("saved a copy of the database before the upgrade: %s", dst)
     _rotate(backups)
     return dst
 

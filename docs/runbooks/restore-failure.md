@@ -1,55 +1,54 @@
-# Runbook: Restore failure / database corruption
+# Runbook: A restore failed or the database is damaged
 
-**When:** the DB is corrupt/lost, or `scripts/restore_verify.py` exits non-zero,
-or you need to recover onto a fresh host.
+**When:** the database is damaged or lost, `scripts/restore_verify.py` does not exit with 0, or you
+move to a new host. These steps are for a standalone install with SQLite.
 
-## 0. Do no harm
+## 0. Keep the current database
 ```bash
-# Never overwrite the current DB until you have a verified good backup restored.
+# Make a copy before you change anything.
 cp /data/homehoard.db /data/homehoard.db.bad-$(date +%s) 2>/dev/null || true
 ```
 
-## 1. Pick a backup and VERIFY it before trusting it
+## 1. Select a backup and check it
 ```bash
 ls -1dt /backups/homehoard-*        # newest first
 python3 scripts/restore_verify.py --backup /backups/homehoard-<ts> --report /tmp/rv.json
 echo "exit=$?"                       # must be 0
 python3 -m json.tool /tmp/rv.json    # every check ok:true
 ```
-If verification FAILS, try the next-older backup. A failing `integrity_check`
-means that artifact is corrupt — do not restore it.
+If the check fails, try the next older backup. Do not restore a backup that fails
+`integrity_check`.
 
-## 2. Restore into a stopped instance
+## 2. Stop the app and restore
 ```bash
-docker stop homehoard                       # take the app down (brief outage)
-# Restore DB + attachments from the verified backup:
+docker stop homehoard                       # HomeHoard is not available now
+# Restore the database and attachments from the backup:
 cp /backups/homehoard-<ts>/homehoard.db /data/homehoard.db
-rm -f /data/homehoard.db-wal /data/homehoard.db-shm   # stale WAL from the bad DB
+rm -f /data/homehoard.db-wal /data/homehoard.db-shm   # old WAL from the damaged database
 mkdir -p /data/attachments
 tar -xzf /backups/homehoard-<ts>/attachments.tar.gz -C /data/attachments
 chown -R 1000:1000 /data                    # app runs as uid 1000
 ```
 
-## 3. Start and confirm READINESS (not just "up")
+## 3. Start the app and check that it is ready
 ```bash
 docker start homehoard
 until curl -fsS http://127.0.0.1:7745/api/v1/ready; do sleep 2; done
 curl -s http://127.0.0.1:7745/api/v1/ready         # ready:true, database:ok, storage:ok
-# Spot-check data:
+# Check the app status:
 curl -s "http://127.0.0.1:7745/api/v1/status"
 ```
 
-## 4. Validate integrity in place
+## 4. Check the restored database
 ```bash
 docker exec homehoard python3 - <<'PY'
 import sqlite3; print(sqlite3.connect('/data/homehoard.db').execute('PRAGMA integrity_check').fetchone()[0])
 PY
 ```
 
-## Expectations & abort
-- **Data loss:** everything written since the chosen backup (= your RPO).
-- **Duration (RTO):** seconds for small DBs; re-measure for large ones.
-- **Background jobs:** none exist — nothing to resume; API tokens survive (stored
-  hashed in the DB).
-- **Abort** if no backup passes `restore_verify` — escalate; keep the corrupt DB
-  copy for forensic recovery (`.recover` may salvage rows) rather than deleting it.
+## What to expect
+- **Data loss:** you lose all changes made after the backup.
+- **Time:** seconds for a small database, more for a large one.
+- **API keys** continue to work, because the database holds their hashes.
+- **Stop** if no backup passes `restore_verify`. Do not delete the damaged database. The SQLite
+  `.recover` command can possibly get some rows back.

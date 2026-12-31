@@ -67,7 +67,7 @@ def test_identify_rejects_malformed_code(app, auth_client, monkeypatch, raw):
     monkeypatch.setattr(barcode, "identify_barcode", lambda c: seen.append(c))
     r = auth_client.get(f"/api/v1/items/identify/{raw}")
     assert r.status_code == 400
-    assert r.get_json() == {"error": "invalid barcode"}
+    assert r.get_json() == {"error": "This barcode is not valid."}
     assert seen == []
 
 

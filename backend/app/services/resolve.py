@@ -24,6 +24,9 @@ exactly one place.
 """
 from __future__ import annotations
 
+import re
+from difflib import SequenceMatcher
+
 # Score tiers. The gaps are deliberately wide so a stronger KIND of match always
 # beats a weaker one regardless of how many weak matches pile up: an exact name
 # outranks any prefix, a prefix outranks a bare substring, and a name match of
@@ -130,6 +133,75 @@ def is_confident(ranked) -> bool:
     return top >= STRONG_SCORE and (top - second) >= DOMINANCE_MARGIN
 
 
+# How alike two word stems must be (difflib ratio) for one to be a typo of the other,
+# and the shortest stem worth guessing about: "tap" is one letter from too many words.
+_TYPO_RATIO = 0.8
+_TYPO_MIN = 4
+MAX_NEAR = 3
+
+
+def _stem(word: str) -> str:
+    """Singular and plural to one stem: battery, batteries, batterys -> batter."""
+    word = word[:-1] if len(word) > 3 and word.endswith("s") else word
+    for end in ("ie", "y"):
+        if len(word) - len(end) > 3 and word.endswith(end):
+            return word[:-len(end)]
+    return word
+
+
+def _stems(text: str) -> list[str]:
+    return [_stem(w) for w in re.findall(r"\w+", (text or "").casefold())]
+
+
+def near(query: str, rows, limit: int = MAX_NEAR) -> list:
+    """The rows whose NAME is a likely typo away from ``query``, best first: every word
+    of the query is close to a word of the name. Only a question to ask ("did you mean
+    …?"), never a match to act on. ``rows`` must already be what the caller may see."""
+    wanted = _stems(query)
+    if not wanted:
+        return []
+    rows = [(row, _stems(row["name"])) for row in rows]
+    scores: list[dict[str, float]] = []
+    for want in wanted:
+        matcher = SequenceMatcher(b=want, autojunk=False)
+        close: dict[str, float] = {}
+        # Each distinct word once: a big inventory repeats the same few words.
+        for word in {w for _, words in rows for w in words}:
+            if word == want:
+                close[word] = 1.0
+            elif min(len(word), len(want)) >= _TYPO_MIN:
+                matcher.set_seq1(word)
+                if (matcher.real_quick_ratio() >= _TYPO_RATIO
+                        and matcher.ratio() >= _TYPO_RATIO):
+                    close[word] = matcher.ratio()
+        scores.append(close)
+    hits = []
+    for row, words in rows:
+        best = [max((close.get(w, 0.0) for w in words), default=0.0) for close in scores]
+        if all(best):
+            hits.append((-sum(best), (row["name"] or "").casefold(), row["id"], row))
+    return [hit[3] for hit in sorted(hits, key=lambda h: h[:3])[:limit]]
+
+
+# "where are my batteries?" -> "batteries". Only the words around the name go, so a name
+# that has one of them inside ("Lord of the Rings") stays whole. English only.
+_FILLER = (r"(?:(?:where|what|who)['’]?s|where|what|which|who|how|many|much|is|are|was|were|has|have|had|"
+           r"do|does|did|can(?=\s+(?:i|we|you)\b)|could|i|we|you|my|our|the|a|an|any|some|there|"
+           r"find|show|tell|me|please|put|got|keep|kept|store|stored|borrowed|in)")
+_LEADING = re.compile(rf"^(?:{_FILLER}\s+)+", re.IGNORECASE)
+_TRAILING = frozenset("please now left kept stored do did i we you have got put keep is are".split())
+
+
+def without_question(query: str) -> str:
+    """The thing a question is about, or the query itself if it is not a question."""
+    text = " ".join((query or "").split()).strip("?!.,;: ")
+    words = _LEADING.sub("", text).split(" ")
+    # A loop, not a pattern: "(\\s+word)+$" takes quadratic time on "now now now ... x".
+    while len(words) > 1 and words[-1].lower() in _TRAILING:
+        words.pop()
+    return " ".join(words) or query
+
+
 def candidate_out(row, matched_on, score=None) -> dict:
     """The shape a caller shows a user when asking which thing was meant."""
     name, labels, description = _from_dict(row)
@@ -145,6 +217,10 @@ def candidate_out(row, matched_on, score=None) -> dict:
         "where": row.get("where") or "",
         "matchedOn": matched_on,
     }
+    # What tells two of the same name in the same place apart.
+    for key in ("quantity", "assetId", "createdAt"):
+        if row.get(key) is not None:
+            out[key] = row[key]
     if row.get("type"):
         out["type"] = row["type"]
     if score is not None:

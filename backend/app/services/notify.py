@@ -9,7 +9,7 @@ import ipaddress
 import logging
 import socket
 import threading
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 _LOGGER = logging.getLogger("homehoard.notify")
 
@@ -24,19 +24,37 @@ _TIMEOUT = object()
 
 # Fail-safe design: the authority of these Apprise schemes is an ID/TOKEN, not a
 # network host, so their "hostname" must NOT be DNS-resolved (it isn't a host).
-# EVERY OTHER scheme is treated as host-addressed and is resolved-and-checked —
-# including self-hostable providers (gotify/mmost/rocket/nextcloud/ntfy/mqtt/
-# matrix, the http family) and any scheme we don't recognise. An earlier
-# allowlist of host-schemes was the wrong default: a host-addressed provider we
-# forgot to list (e.g. gotify://internal-box/token) sailed straight through
-# unresolved. A missing token scheme here only fails CLOSED (its token gets
-# resolved, fails, and the notifier is refused) — never an SSRF.
+# EVERY OTHER scheme on the allowlist below is treated as host-addressed and
+# is resolved-and-checked — including self-hostable providers
+# (gotify/mmost/rocket/nextcloud/ntfy/mqtt/matrix, the http family). A scheme
+# in neither list is refused outright, so a host-addressed provider we forgot
+# to list (e.g. gotify://internal-box/token) can never sail through
+# unresolved; a missing token scheme likewise fails CLOSED (refused by the
+# allowlist, or resolved-and-refused if allowlisted as host-addressed) — never
+# an SSRF.
 _TOKEN_ONLY_SCHEMES = {
     "discord", "tgram", "telegram", "slack", "join", "pover", "pushover",
     "pbul", "pushbullet", "prowl", "gitter", "flock", "webexteams", "msteams",
     "techulus", "pushed", "spush", "twilio", "clicksend", "nexmo", "vonage",
     "sns", "mailgun", "sendgrid", "ses", "pushjet", "faast", "boxcar",
 }
+
+
+# Host-addressed schemes (resolved and checked below). Together with the token
+# schemes above this is the whole allowlist: a scheme not named here is refused,
+# so an Apprise plugin added later is not reachable until someone vets it.
+_HOST_SCHEMES = {
+    "http", "https", "json", "jsons", "xml", "xmls", "form", "forms",
+    "gotify", "gotifys", "ntfy", "ntfys", "mmost", "mmosts", "rocket", "rockets",
+    "matrix", "matrixs", "nctalk", "nctalks", "ncloud", "mqtt", "mqtts",
+    "mailto", "mailtos", "bark", "barks", "signal", "signals", "zulip", "ifttt",
+    "pagerduty", "opsgenie", "line",
+}
+_ALLOWED_SCHEMES = _TOKEN_ONLY_SCHEMES | _HOST_SCHEMES
+
+# Query parameters that make a sender talk to a host other than the URL's own
+# (mailto://u:p@8.8.8.8?smtp=127.0.0.1 passes a check of the authority alone).
+_HOST_OVERRIDE_PARAMS = {"smtp", "server", "host", "hostname", "mx", "relay", "url", "endpoint"}
 
 
 def _is_blocked_ip(ip) -> bool:
@@ -59,7 +77,17 @@ def url_is_safe(url: str) -> bool:
         parsed = urlparse(url)
     except ValueError:
         return False
-    if not parsed.scheme:
+    if not parsed.scheme or parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+        return False
+    # Apprise splits one string into several URLs on commas and whitespace, so a
+    # second, unchecked target can ride along behind a harmless first one.
+    if any(c.isspace() or c == "," or ord(c) < 32 for c in url):
+        return False
+    try:
+        params = parse_qsl(parsed.query, keep_blank_values=True)
+    except ValueError:
+        return False
+    if any(k.strip().lower() in _HOST_OVERRIDE_PARAMS for k, _ in params):
         return False
     host = parsed.hostname
 

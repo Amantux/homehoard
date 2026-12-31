@@ -26,12 +26,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.txt
+          pip install "pytest==9.2.0"
       - name: Run pytest
         working-directory: backend
         run: pytest -q
@@ -43,12 +45,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.txt
+          pip install "pytest==9.2.0"
       - name: Settings + precedence tests
         working-directory: backend
         run: pytest tests/test_config_contract.py -q
@@ -118,9 +122,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "26"  # match the image (Dockerfile: node:26-alpine)
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install & build
@@ -141,7 +145,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate config.yaml / manifest.json / repository.yaml
         run: |
-          pip install pyyaml
+          pip install "pyyaml==6.0.5"
           python3 - <<'PY'
           import json, yaml, sys
           cfg = yaml.safe_load(open("homehoard/config.yaml"))
@@ -174,9 +178,9 @@ jobs:
         # Promote a rule into ruff.toml's blocking `select` only after its
         # backlog is fixed in its own commit.
         run: ruff check --select BLE,S608,DTZ --exit-zero --output-format=github backend
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "26"  # match the image (Dockerfile: node:26-alpine)
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: ESLint (frontend)
@@ -216,7 +220,7 @@ jobs:
           fi
           # Shipped paths, minus dependency manifests (one bot PR per bump).
           shipped=$(grep -E '^(backend/|frontend/|custom_components/|blueprints/|docker-entrypoint\.sh$|Dockerfile$)' "$CHANGED_LIST" \
-            | grep -vE '(^|/)(requirements[^/]*\.txt|package\.json|package-lock\.json)$' || true)
+            | grep -vE '(^|/)(requirements[^/]*\.(in|txt)|package\.json|package-lock\.json)$' || true)
           if [ -z "$shipped" ]; then
             echo "No shipped paths changed; no changelog entry needed."; exit 0
           fi
@@ -321,8 +325,12 @@ jobs:
           done
           if [ -z "$ok" ]; then echo "PREVIOUS RELEASE NEVER BECAME READY"; docker logs hh-prev; exit 1; fi
           base=http://127.0.0.1:7745/api/v1
+          # A standalone first registration takes the one-time setup code the
+          # entrypoint wrote (app/setup_code.py). Releases before it have no such
+          # file, so the code is empty, and they ignore the field.
+          code=$(docker exec hh-prev cat /data/.setup_code 2>/dev/null || true)
           curl -fsS -X POST "$base/users/register" -H 'Content-Type: application/json' \
-            -d '{"email":"smoke@example.com","name":"Smoke","password":"Smoke-upgrade-2026!"}'
+            -d "{\"email\":\"smoke@example.com\",\"name\":\"Smoke\",\"password\":\"Smoke-upgrade-2026!\",\"setupCode\":\"$code\"}"
           echo
           token=$(curl -fsS -X POST "$base/users/login" -H 'Content-Type: application/json' \
             -d '{"username":"smoke@example.com","password":"Smoke-upgrade-2026!"}' \
@@ -383,7 +391,28 @@ jobs:
           test -n "$servers"           # something must be running
           test "$servers" = "1000"     # sort -u collapses to exactly one value
           # MCP server must be listening on 7766 inside the container.
-          docker exec hh-ci python3 -c "import socket;s=socket.socket();s.settimeout(3);s.connect(('127.0.0.1',7766));print('mcp listening')"
+          # The sidecar starts after gunicorn, so /ready can answer first: retry
+          # for up to 30s instead of probing once.
+          docker exec hh-ci python3 -c "
+          import socket, sys, time
+          for _ in range(30):
+              try:
+                  socket.create_connection(('127.0.0.1', 7766), timeout=3).close()
+                  print('mcp listening'); sys.exit(0)
+              except OSError:
+                  time.sleep(1)
+          sys.exit('mcp never listened on 7766')"
+      - name: /app is read-only to the app user (root-run code cannot be rewritten)
+        run: |
+          set -euo pipefail
+          # HH-06: backup_hook.py runs as root from the Supervisor and the
+          # entrypoint runs as root at every start. If uid 1000 could write
+          # either, code execution in the server would become container root.
+          docker exec hh-ci gosu app sh -c '
+            for f in /app/backend/backup_hook.py /app/docker-entrypoint.sh /app/backend /app; do
+              if [ -w "$f" ]; then echo "::error::$f is writable by the app user"; exit 1; fi
+            done
+            echo "/app is not writable by the app user"'
       - name: Upgrade path (pre-upgrade snapshot, alembic at head, data intact)
         run: |
           set -euo pipefail
@@ -533,7 +562,7 @@ jobs:
         # test jobs" change cannot silently poison the backend interpreter.
         run: |
           python -m venv .venv-ha
-          .venv-ha/bin/python -m pip install --upgrade pip
+          .venv-ha/bin/python -m pip install "pip==26.2.1"
           .venv-ha/bin/python -m pip install -r custom_components/homehoard/tests/${{ matrix.requirements }}
       - name: Check minimum leg runs the declared minimum HA
         # requirements_test_min.txt is excluded from Dependabot; this catches it
@@ -583,12 +612,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14"  # match the runtime image (Dockerfile: python:3.14-slim)
+          python-version: "3.15"  # match the runtime image (Dockerfile: python:3.15-slim)
       - name: Install dependencies
         working-directory: backend
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          python -m pip install "pip==26.2.1"
+          # Same hash-locked set the image installs (HH-20); pytest is a pinned test-only extra.
+          pip install --require-hashes -r requirements.txt
+          pip install "pytest==9.2.0"
       - name: Create second database
         run: python -c "import psycopg; psycopg.connect('postgresql://homehoard:homehoard@localhost:5432/homehoard', autocommit=True).execute('CREATE DATABASE hh_roundtrip')"
       - name: Run Postgres boot-migrate tests
@@ -697,7 +728,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -709,6 +740,8 @@ jobs:
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           push: true
+          build-args: |
+            APP_VERSION=${{ needs.bump-version.outputs.new_version }}
           # Per-arch tags; merged into a multi-arch manifest by the next job.
           tags: |
             ghcr.io/amantux/homehoard:${{ needs.bump-version.outputs.new_version }}-${{ matrix.arch }}
@@ -720,7 +753,9 @@ jobs:
   merge-manifest:
     permissions:
       contents: read
-      packages: write   # pushes the multi-arch manifest to GHCR
+      packages: write       # pushes the multi-arch manifest to GHCR
+      id-token: write       # keyless signing identity for the provenance attestation
+      attestations: write   # stores the attestation
     name: Merge multi-arch manifest
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -730,7 +765,7 @@ jobs:
     needs: [bump-version, docker-build]
     steps:
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -744,6 +779,28 @@ jobs:
             ghcr.io/amantux/homehoard:${V}-amd64 \
             ghcr.io/amantux/homehoard:${V}-arm64
           echo "Published ghcr.io/amantux/homehoard:${V} (amd64 + arm64)"
+      - name: Resolve the published manifest digest
+        id: digest
+        # Provenance is an extra, never a gate: if either step fails the image
+        # is already published and the release still goes out.
+        continue-on-error: true
+        run: |
+          V=${{ needs.bump-version.outputs.new_version }}
+          d=$(docker buildx imagetools inspect "ghcr.io/amantux/homehoard:${V}" --format '{{json .Manifest}}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])')
+          case "$d" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "::error::bad digest '$d'"; exit 1;; esac
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance for the multi-arch manifest
+        # Signed provenance bound to the manifest digest, so consumers can
+        # `gh attestation verify oci://ghcr.io/amantux/homehoard:<tag> --owner Amantux`
+        # instead of trusting a mutable tag (HH-20).
+        if: steps.digest.outcome == 'success'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/amantux/homehoard
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
 
   # Cut a GitHub Release/tag per version so HACS surfaces clean update prompts.
   # Tags the bump commit (whose manifest.json already holds the new version) and

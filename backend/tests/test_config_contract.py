@@ -44,7 +44,7 @@ CONFIG_YAML = os.path.abspath(
 def _shipped_addon_options():
     """Keys under `options:` in the add-on manifest.
 
-    Hand-parsed rather than via PyYAML: yaml is not in backend/requirements.txt,
+    Hand-parsed rather than via PyYAML: yaml is not in backend/requirements.in,
     so importing it would pass locally and fail in CI. The block is a flat
     mapping of scalars, which this handles exactly.
     """

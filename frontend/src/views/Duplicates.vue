@@ -33,29 +33,38 @@ const groups = computed(() => {
     .sort((a, b) => b.length - a.length)
 })
 
-function where(i) {
-  return i.bin?.name || i.location?.name || 'no location'
+const place = (i) => i.bin?.name || i.location?.name || ''
+const where = (i) => place(i) || 'No location'
+// "the item in Garage" / "the item with no location"
+const itemIn = (i) => (place(i) ? `the item in ${place(i)}` : 'the item with no location')
+// Duplicates are often in the same place, so the place then cannot tell them apart: use the
+// age (the list shows it too).
+function names(keep, source) {
+  if (where(keep) !== where(source)) return [`${itemIn(keep)} (the oldest)`, itemIn(source)]
+  return [`the oldest item (quantity ${keep.quantity})`, 'the newer item']
 }
 
 async function mergeInto(keep, source) {
   // Destructive: the confirm names both objects and says what merging means —
   // this is the ONE place a dialog belongs, not on every create.
-  if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge “${source.name}” into the one in ${where(keep)}?`, body:
-    `Merge the “${source.name}” in ${where(source)} (qty ${source.quantity}) into ` +
-    `the one in ${where(keep)}? Quantities and placements combine, labels and ` +
-    `photos carry over, and the ${where(source)} entry is removed.` })) return
+  const [stays, goes] = names(keep, source)
+  if (!await confirm({ confirmLabel: 'Merge', danger: true, title: `Merge two “${keep.name}” items into one?`, body:
+    `HomeHoard keeps ${stays}. It moves the quantity (${source.quantity}), places, labels ` +
+    `and photos of ${goes} to it. Then it deletes ${goes}. ` +
+    `The total quantity will be ${Number((keep.quantity + source.quantity).toFixed(3))}.` })) return
   merging.value = source.id
   try {
     const merged = await api.post(`/items/${keep.id}/merge`, { sourceId: source.id })
     // The server's undo payload is the road back for a destructive action:
     // it recreates the source and moves the same holdings/photos/history rows
     // back, so Undo restores — it does not duplicate.
-    ui.toast(`Merged — “${keep.name}” now has both placements`, 'success', {
+    const places = merged.placementCount > 1 ? ` in ${merged.placementCount} places` : ''
+    ui.toast(`Merged. “${keep.name}” is now one item: quantity ${merged.quantity}${places}`, 'success', {
       action: { label: 'Undo', run: () => undoMerge(merged.undo, keep.name) },
     })
     await load()
   } catch (e) {
-    ui.error(e.message || 'Could not merge those.')
+    ui.error(e.message || 'Cannot merge the items.')
   } finally {
     merging.value = ''
   }
@@ -64,11 +73,11 @@ async function mergeInto(keep, source) {
 async function undoMerge(undo, name) {
   try {
     await api.post('/items/undo-merge', undo)
-    ui.toast(`Merge undone — “${name}” is split back out`)
+    ui.toast(`Merge undone. “${name}” is two items again`)
     await load()
   } catch (e) {
     // Errors persist until dismissed (house rule) — ui.error does that.
-    ui.error(e.message || 'Could not undo that merge.')
+    ui.error(e.message || 'Cannot undo the merge.')
   }
 }
 </script>
@@ -81,25 +90,26 @@ async function undoMerge(undo, name) {
   </div>
 
   <p v-if="!loading && !error && total > items.length" class="muted txt-sm" role="status">
-    Checked the first {{ items.length }} of {{ total }} items — duplicates among the rest aren't shown.
+    HomeHoard checked only the first {{ items.length }} of {{ total }} items. There can be more duplicates.
   </p>
   <div v-if="loading" class="card"><div class="skeleton" style="height:200px"></div></div>
   <ErrorState v-else-if="error" :message="error" @retry="load" />
   <EmptyState v-else-if="!groups.length" icon="✨" title="No duplicate names"
-              hint="When two items share a name, they show up here with a one-click merge — quantities and placements combine instead of splitting your counts." />
+              hint="Items with the same name show here. You can merge them into one item with one total quantity." />
 
   <div v-else class="stack">
     <div v-for="g in groups" :key="g[0].id" class="card">
       <h2 class="m-0" style="margin-bottom:8px">{{ g[0].name }} <span class="muted txt-sm">× {{ g.length }}</span></h2>
       <div v-for="(i, idx) in g" :key="i.id" class="row" style="padding:6px 0;border-top:1px solid var(--border)">
         <router-link :to="'/items/' + i.id" class="fill">
-          {{ where(i) }} · qty {{ i.quantity }}
+          {{ where(i) }} · quantity {{ i.quantity }}
           <span v-if="idx === 0" class="muted txt-sm">· oldest</span>
+          <span v-if="i.hidden" class="badge">🔒 Hidden</span>
         </router-link>
         <!-- Merge INTO the oldest (first) — it keeps history and identity. -->
         <button v-if="idx > 0" class="secondary sm" :disabled="merging === i.id"
                 @click="mergeInto(g[0], i)">
-          {{ merging === i.id ? 'Merging…' : '⇤ Merge into oldest' }}
+          {{ merging === i.id ? 'Merging…' : 'Merge into oldest' }}
         </button>
       </div>
     </div>

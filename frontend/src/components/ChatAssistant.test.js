@@ -23,6 +23,7 @@ vi.mock('../api', () => {
         return {}
       }),
       post: vi.fn(),
+      patch: vi.fn(),
     },
     streamPost: vi.fn(async (path, body, onEvent) => {
       for (const ev of streamEvents) onEvent(ev)
@@ -32,7 +33,7 @@ vi.mock('../api', () => {
 })
 
 import ChatAssistant from './ChatAssistant.vue'
-import { ApiError, streamPost } from '../api'
+import { ApiError, api, streamPost } from '../api'
 
 async function mountOpen() {
   const w = mount(ChatAssistant, {
@@ -64,7 +65,7 @@ describe('ChatAssistant', () => {
   it('shows the setup state, not the input, when no provider is configured', async () => {
     diagnostics = { aiProvider: 'none' }
     const w = await mountOpen()
-    expect(w.text()).toContain('No AI provider is set up yet')
+    expect(w.text()).toContain('There is no AI provider')
     expect(w.find('.ai-tag').text()).toBe('not set up')
     expect(w.find('.pinput').element.disabled).toBe(true)
     expect(w.find('.send').element.disabled).toBe(true)
@@ -109,7 +110,7 @@ describe('ChatAssistant', () => {
     await say(w, 'Where is my drill?')
     expect(w.findAll('.turn')).toHaveLength(0)
     expect(w.find('.ai-tag').text()).toBe('not set up')
-    expect(w.text()).toContain('No AI provider is set up yet')
+    expect(w.text()).toContain('There is no AI provider')
     w.unmount()
   })
 
@@ -120,6 +121,17 @@ describe('ChatAssistant', () => {
     const bubbles = w.findAll('.bubble')
     expect(bubbles.map((b) => b.text())).toEqual(['hello', 'Boom'])
     expect(bubbles[1].classes()).toContain('err')
+    w.unmount()
+  })
+
+  it('a failed AI call keeps the turn, shows the reference and leaves the input usable', async () => {
+    streamEvents = [{ type: 'error', error: 'The AI service returned an error (ref abc).' }]
+    const w = await mountOpen()
+    await say(w, 'hello')
+    expect(w.findAll('.bubble').map((b) => b.text())).toEqual(
+      ['hello', 'The AI service returned an error (ref abc).'])
+    expect(w.find('.ai-tag').text()).toBe('ollama')
+    expect(w.find('.pinput').element.disabled).toBe(false)
     w.unmount()
   })
 
@@ -134,4 +146,85 @@ describe('ChatAssistant', () => {
     expect(bubbles[1].classes()).toContain('err')
     w.unmount()
   })
+  describe('a merge the assistant proposed (HH-04)', () => {
+    const pending = {
+      tool: 'merge_duplicate_items', pending: true, label: 'Merge “AA cells” into “AA batteries”',
+      confirm: { op: 'merge_items', keepId: 'k1', sourceId: 's1' },
+    }
+    const undo = { keepId: 'k1', source: { name: 'AA cells' }, moved: {} }
+
+    it('merges only when the user presses Merge, via REST, then offers Undo', async () => {
+      streamEvents = [{ type: 'done', sessionId: 's', reply: 'Want me to merge?', actions: [{ ...pending, confirm: { ...pending.confirm } }] }]
+      api.post.mockResolvedValueOnce({ id: 'k1', undo })
+      const w = await mountOpen()
+      await say(w, 'merge my batteries')
+      expect(api.post).not.toHaveBeenCalled()
+      expect(w.text()).toContain('Merge “AA cells” into “AA batteries”')
+      await w.find('.merge-btn').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledWith('/items/k1/merge', { sourceId: 's1' })
+      expect(w.text()).toContain('✓ Merged')
+
+      api.post.mockResolvedValueOnce({})
+      await w.find('.undo-btn').trigger('click')
+      await flushPromises()
+      expect(api.post).toHaveBeenLastCalledWith('/items/undo-merge', undo)
+      expect(w.text()).toContain('Merge undone')
+      expect(w.find('.merge-btn').exists()).toBe(false)
+      w.unmount()
+    })
+
+    it('a failed merge keeps the button and shows why', async () => {
+      streamEvents = [{ type: 'done', sessionId: 's', reply: 'Merge?', actions: [{ ...pending, confirm: { ...pending.confirm } }] }]
+      api.post.mockRejectedValueOnce(new ApiError('Not found', 404))
+      const w = await mountOpen()
+      await say(w, 'merge')
+      await w.find('.merge-btn').trigger('click')
+      await flushPromises()
+      expect(w.find('.action-err').text()).toBe('Not found')
+      expect(w.find('.merge-btn').exists()).toBe(true)
+      w.unmount()
+    })
+  })
+
+  it('sets the first vault passphrase as a step of a hide that the assistant proposed', async () => {
+    let configured = false
+    api.get.mockImplementation(async (url) => (url === '/settings/chat' ? { stream: true }
+      : url === '/diagnostics' ? diagnostics : url === '/vault/status' ? { configured }
+        : url === '/me' ? { isOwner: true } : {}))
+    api.post.mockImplementation(async () => { configured = true; return {} })
+    streamEvents = [{ type: 'done', sessionId: 's1', reply: 'There is no vault passphrase.', actions: [
+      { tool: 'hide_item', pending: true, label: 'Hide “Laptop” in the vault', confirm: { op: 'hide_item', itemId: 'i1' } },
+      { tool: 'hide_item', pending: true, label: 'Hide “Ring” in the vault', confirm: { op: 'hide_item', itemId: 'i2' } }] }]
+    const w = await mountOpen()
+    await say(w, 'Hide my laptop')
+    for (const b of w.findAll('.hide-btn')) b.trigger('click') // both, before the first answer
+    await flushPromises()
+    expect(api.patch).not.toHaveBeenCalled()
+    const fields = w.findAll('[aria-modal="true"] input[type="password"]')
+    expect(fields).toHaveLength(2)
+    for (const f of fields) await f.setValue('open sesame')
+    await w.find('[aria-modal="true"] form').trigger('submit')
+    await flushPromises()
+    expect(api.patch).toHaveBeenCalledWith('/items/i1', { hidden: true })
+    expect(api.patch).toHaveBeenCalledWith('/items/i2', { hidden: true })
+    expect(w.text()).toContain('✓ Hidden in the vault')
+    w.unmount()
+  })
+})
+
+it('opens from the button in the top bar of a phone, and gives the focus back to it', async () => {
+  setActivePinia(createPinia())
+  document.body.innerHTML = '<button id="top">chat</button>'
+  const w = mount(ChatAssistant, { global: { stubs: { 'router-link': true, transition: false } }, attachTo: document.body })
+  await flushPromises()
+  const top = document.getElementById('top')
+  top.focus()
+  w.vm.toggle()
+  await flushPromises()
+  expect(w.find('.panel').exists()).toBe(true)
+  await w.find('.phone-close').trigger('click')
+  await flushPromises()
+  expect(document.activeElement).toBe(top)
+  w.unmount()
 })

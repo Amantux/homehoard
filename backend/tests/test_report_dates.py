@@ -30,3 +30,19 @@ def test_is_expiring_boundary_is_inclusive_at_today_and_window_edge():
     assert report_dates.is_expiring(
         datetime(2026, 3, 2, 5, 0), window_days,
         datetime(2026, 3, 2, tzinfo=timezone.utc)) is True
+
+
+def test_expiry_state_is_past_due_then_the_inclusive_window():
+    """The one item-expiry rule: the expiry day itself is expiring, not expired
+    (is_past_due), and the window's last day still counts (is_expiring)."""
+    today = date(2026, 3, 2)
+    state = report_dates.expiry_state
+    assert state(today - timedelta(days=1), 30, today) == "expired"
+    assert state(today, 30, today) == "expiring"
+    assert state(today + timedelta(days=30), 30, today) == "expiring"
+    assert state(today + timedelta(days=31), 30, today) is None
+    assert state(None, 30, today) is None
+    # A stored UTC-midnight datetime (or a legacy one with a time) is compared
+    # by calendar day, never shifted.
+    assert state(datetime(2026, 3, 1, 23, 59), 30, today) == "expired"
+    assert state(datetime(2026, 3, 2, 23, 59), 30, today) == "expiring"

@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .ai.base import ModelNotFound
 from .ai.provider_config import effective
 from .ai.registry import get_provider_or_none
 
@@ -69,6 +70,7 @@ def _synthesize(fields, results, provider=None, note=""):
     (or the configured one); falls back to a trimmed top-result snippet when none is
     available. ``note`` is optional user guidance folded into the prompt."""
     name = fields.get("name") or "this item"
+    given = provider is not None
     provider = provider or get_provider_or_none()
     if provider is not None:
         guidance = f"\n\nExtra guidance from the user: {note.strip()}" if note.strip() else ""
@@ -82,6 +84,10 @@ def _synthesize(fields, results, provider=None, note=""):
             kws = [str(k).strip() for k in (data.get("keywords") or []) if k]
             if desc:
                 return {"description": desc, "keywords": kws}
+        except ModelNotFound:
+            if given:
+                raise   # a job: every item would get the same answer
+            _LOGGER.info("the configured model does not exist, using snippet")
         except Exception as exc:  # noqa: BLE001 - fall back to raw snippet
             _LOGGER.info("model synthesis failed, using snippet: %s", exc)
     top = results[0] if results else {}
@@ -136,5 +142,7 @@ def describe(fields, *, provider=None, note="") -> dict | None:
     out = _synthesize(fields, results, provider=provider, note=note)
     if not out.get("description"):
         return None
-    out["sources"] = [r.get("url") for r in results[:3] if r.get("url")]
+    # Rendered as <a href>: keep only http(s) so a hostile result can't be javascript:/data:.
+    out["sources"] = [u for u in (r.get("url") for r in results[:3])
+                      if isinstance(u, str) and u.lower().startswith(("http://", "https://"))]
     return out

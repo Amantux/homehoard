@@ -115,7 +115,10 @@ def _fake_ctx(monkeypatch, request):
 
 
 def _req(auth):
-    return types.SimpleNamespace(headers={"authorization": auth} if auth else {})
+    """A request as the SDK hands it to tools: built on the scope where the
+    guard stored the caller key it validated (HH-01 — never re-parsed)."""
+    raw = auth[len("Bearer "):].strip() if auth and auth.startswith("Bearer ") else ""
+    return types.SimpleNamespace(scope={mcp_server._CALLER_KEY_SCOPE: raw})
 
 
 def test_e_caller_headers_relays_the_presented_key(monkeypatch):

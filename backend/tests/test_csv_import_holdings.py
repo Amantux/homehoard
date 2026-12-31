@@ -48,3 +48,42 @@ def test_fractional_import_quantity_is_preserved():
     assert csv_io._num_or("2.5", 1) == 2.5
     assert csv_io._num_or("abc", 1) == 1
     assert csv_io._num_or("3", 1) == 3
+
+
+def test_expires_on_imports_and_round_trips_through_export(auth_client, app):
+    """HB.expires_on imports like every other date column and survives the
+    export→import round trip. A legacy CSV without the column at all imports
+    with expires_on None — missing cell == empty cell == None."""
+    assert _import(auth_client,
+                   "HB.name,HB.quantity,HB.expires_on\nYogurt,2,2026-12-25\n"
+                   ).status_code in (200, 201)
+    yogurt = [i for i in auth_client.get("/api/v1/items").get_json()["items"]
+              if i["name"] == "Yogurt"][0]
+    assert yogurt["expiresOn"].startswith("2026-12-25")
+
+    # Export carries the header and the calendar-date cell (zone-free, like
+    # HB.purchase_time / HB.warranty_expires).
+    exported = auth_client.get("/api/v1/items/export").text
+    assert exported.splitlines()[0].endswith("HB.expires_on")
+    assert "2026-12-25" in exported
+
+    # Round trip: importing the export into a second household preserves it.
+    other = app.test_client()
+    other.post("/api/v1/users/register",
+               json={"email": "r@t.com", "password": "password", "name": "R"})
+    token = other.post("/api/v1/users/login",
+                       json={"username": "r@t.com", "password": "password"}
+                       ).get_json()["token"]
+    other.environ_base["HTTP_AUTHORIZATION"] = token
+    assert _import(other, exported).status_code in (200, 201)
+    back = [i for i in other.get("/api/v1/items").get_json()["items"]
+            if i["name"] == "Yogurt"][0]
+    assert back["expiresOn"].startswith("2026-12-25"), "round trip lost expiry"
+
+
+def test_legacy_csv_without_expires_on_imports_as_none(auth_client):
+    assert _import(auth_client, "HB.name,HB.quantity\nMilk,1\n").status_code \
+        in (200, 201)
+    milk = [i for i in auth_client.get("/api/v1/items").get_json()["items"]
+            if i["name"] == "Milk"][0]
+    assert milk["expiresOn"] is None

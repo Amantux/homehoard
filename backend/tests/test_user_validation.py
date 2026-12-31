@@ -53,7 +53,10 @@ def test_register_rejects_non_object_body(client, raw):
 def test_register_normalises_valid_email(client):
     r = _register(client, email="  Mixed@Example.COM ")
     assert r.status_code == 201
-    assert r.get_json()["email"] == "mixed@example.com"
+    # register no longer echoes the account (HH-24: same answer for a taken email)
+    login = client.post(f"{H}/users/login", json={"username": "mixed@example.com",
+                                                  "password": "password123"})
+    assert login.status_code == 200
 
 
 def test_update_self_non_string_email_is_422_not_500(auth_client):

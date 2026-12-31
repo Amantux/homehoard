@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from ...settings import FIELDS_BY_NAME
 from ..settings_store import get_overrides, set_values
+from .openai_models import default_model, shutdown_notice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def _base(config) -> dict:
         "OLLAMA_MODEL": (g("OLLAMA_MODEL") or _default("OLLAMA_MODEL")),
         "OLLAMA_API_KEY": (g("OLLAMA_API_KEY") or ""),
         "OPENAI_BASE_URL": (g("OPENAI_BASE_URL") or ""),
-        "OPENAI_MODEL": (g("OPENAI_MODEL") or _default("OPENAI_MODEL")),
+        "OPENAI_MODEL": (g("OPENAI_MODEL") or ""),
         "OPENAI_API_KEY": (g("OPENAI_API_KEY") or ""),
         "CLAUDE_MODEL": (g("CLAUDE_MODEL") or _default("CLAUDE_MODEL")),
         "ANTHROPIC_API_KEY": (g("ANTHROPIC_API_KEY") or ""),
@@ -121,14 +122,66 @@ def effective_for(provider=None, model=None, config=None,
     return eff
 
 
+# provider -> (the attribute holding its server URL, the one holding its key).
+_ENDPOINT = {"ollama": ("OLLAMA_HOST", "OLLAMA_API_KEY"),
+             "ollama_cloud": ("OLLAMA_CLOUD_HOST", "OLLAMA_CLOUD_API_KEY"),
+             "openai": ("OPENAI_BASE_URL", "OPENAI_API_KEY")}
+
+
+def _norm_url(provider: str, url) -> str:
+    url = (url or "").strip().rstrip("/")
+    if provider == "openai" and not url:
+        return "https://api.openai.com/v1"  # what a blank base URL means (SDK default)
+    return url
+
+
+def is_new_endpoint(eff, provider, base_url) -> bool:
+    """Does ``base_url`` name a different server than ``provider`` is configured for?
+
+    A configured key (DB or env/add-on option) was given for THAT server. Sent to
+    another one, it is readable by whoever runs it — including an admin who may set
+    the URL but was never meant to read an operator-supplied key (HH-10)."""
+    attrs = _ENDPOINT.get((provider or "").strip().lower())
+    if not attrs or not (base_url or "").strip():
+        return False
+    return _norm_url(provider, base_url) != _norm_url(provider, getattr(eff, attrs[0], ""))
+
+
+def _drop_key(eff, provider) -> None:
+    attrs = _ENDPOINT.get((provider or "").strip().lower())
+    if attrs:
+        setattr(eff, attrs[1], "")
+
+
+def new_endpoint_needs_key(provider, base_url, clear_api_key=False, config=None) -> bool:
+    """True when saving ``base_url`` for ``provider`` would pair an already-configured
+    key with a different server: the save must then bring that server's key itself.
+
+    Clearing the stored key doesn't help when the environment / add-on options also
+    hold one, as the effective config falls back to it. Only the providers whose base
+    URL is saved (ollama, openai) can move."""
+    from flask import current_app
+    cfg = config if config is not None else current_app.config
+    eff = effective(cfg)
+    p = (provider if provider is not None else eff.AI_PROVIDER or "").strip().lower()
+    if p not in ("ollama", "openai") or not is_new_endpoint(eff, p, base_url):
+        return False
+    key_attr = _ENDPOINT[p][1]
+    left = _base(cfg)[key_attr] if clear_api_key else getattr(eff, key_attr)
+    return bool(left)
+
+
 def _apply_endpoint_override(eff, base_url, api_key) -> None:
     """Point the resolved config at a different server / key.
 
     Writes the attribute the SELECTED provider actually reads, so an override can
     never land on the wrong provider's field — the same per-provider namespacing
-    the stored config follows.
+    the stored config follows. A server other than the configured one gets only the
+    key given with it, never the configured key (HH-10).
     """
     p = (getattr(eff, "AI_PROVIDER", "") or "").strip().lower()
+    if not api_key and is_new_endpoint(eff, p, base_url):
+        _drop_key(eff, p)
     if p == "ollama":
         if base_url:
             eff.OLLAMA_HOST = base_url
@@ -220,6 +273,11 @@ def set_overrides(provider=None, base_url=None, model=None, api_key=None,
 
 
 # --- reads for the UI -----------------------------------------------------
+def openai_model(eff) -> str:
+    """The chosen model, or the default of the server the settings point at."""
+    return eff.OPENAI_MODEL or default_model(eff.OPENAI_BASE_URL)
+
+
 def _active_view(eff) -> dict:
     p = eff.AI_PROVIDER
     if p == "ollama":
@@ -229,7 +287,7 @@ def _active_view(eff) -> dict:
         return {"baseUrl": "", "model": eff.OLLAMA_CLOUD_MODEL,
                 "apiKeySet": bool(eff.OLLAMA_CLOUD_API_KEY)}
     if p == "openai":
-        return {"baseUrl": eff.OPENAI_BASE_URL, "model": eff.OPENAI_MODEL,
+        return {"baseUrl": eff.OPENAI_BASE_URL, "model": openai_model(eff),
                 "apiKeySet": bool(eff.OPENAI_API_KEY)}
     if p == "claude":
         return {"baseUrl": "", "model": eff.CLAUDE_MODEL,
@@ -240,7 +298,10 @@ def _active_view(eff) -> dict:
 def settings_view(config=None) -> dict:
     """Redacted, UI-facing view of the effective AI config. No secret values."""
     eff = effective(config)
-    return {"provider": eff.AI_PROVIDER, **_active_view(eff),
+    view = _active_view(eff)
+    return {"provider": eff.AI_PROVIDER, **view,
+            "modelNotice": (shutdown_notice(view["model"], view["baseUrl"])
+                            if eff.AI_PROVIDER == "openai" else None),
             "validProviders": [p for p in VALID_PROVIDERS if p],
             "hasSearchKey": bool(eff.OLLAMA_SEARCH_KEY)}
 
@@ -251,6 +312,10 @@ def probe_config(config=None, provider=None, base_url=None, api_key=None) -> Sim
     eff = effective(config)
     p = (provider or eff.AI_PROVIDER or "").strip()
     eff.AI_PROVIDER = p
+    # Another server than the configured one is probed with the key in the form or
+    # none: the saved/env key is never sent to a URL the request supplied (HH-10).
+    if not api_key and p != "ollama_cloud" and is_new_endpoint(eff, p, base_url):
+        _drop_key(eff, p)
     if p == "ollama":
         if base_url:
             eff.OLLAMA_HOST = base_url.strip()
