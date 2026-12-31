@@ -118,6 +118,8 @@ TOOL_CATALOG: dict[str, ToolMeta] = {
     "record_purchase": ToolMeta("Place & stock", "Record a purchase"),
     "create_item": ToolMeta("Place & stock", "Add a new item"),
     "whats_running_low": ToolMeta("Place & stock", "Running low"),
+    "add_to_shopping_list": ToolMeta("Place & stock", "Add to the shopping list",
+                                     idempotent=True),
     "list_checkouts": ToolMeta("Checkouts", "Who has what"),
     "check_out_item": ToolMeta("Checkouts", "Check an item out", idempotent=True),
     "check_in_item": ToolMeta("Checkouts", "Check an item in", idempotent=True),
@@ -817,14 +819,30 @@ def list_checkouts(limit: int = 0) -> list[dict] | str:
 
 @_tool
 def whats_running_low(limit: int = 0) -> list[dict] | str:
-    """List the items at or below their minimum quantity, lowest first: a shopping list.
-    Only items with a minimum quantity can be on this list. limit: most rows (0 = all).
-    Each row: id, name, where, onHand, threshold, target, suggestedQuantity (how many to buy). When the user bought it, use record_purchase.
+    """List the items at or below their minimum quantity, lowest first, then the items queued by hand: a shopping list.
+    The low rows come from the policy; a queued row (queued: true, with its addedAt and note) is on the list because the household said it will buy it, whatever the policy. limit: most rows (0 = all).
+    Each row: id, name, where, onHand, threshold, target, suggestedQuantity (how many to buy — a queued item with no policy has none), queued. When the user bought it, use record_purchase; to put something else on the list, use add_to_shopping_list.
     """
     return [_row(r, "id", "name", "where", "onHand", "threshold", "target",
-                 "suggestedQuantity", "expiresOn", "snoozedUntil")
+                 "suggestedQuantity", "expiresOn", "snoozedUntil", "queued",
+                 "addedAt", "note")
             for r in _capped(_get("/restock").get("items", []), limit)
-            ] or "Nothing is running low. Only items with a minimum quantity can be on this list."
+            ] or "Nothing is running low and the shopping list is empty."
+
+
+@_tool
+def add_to_shopping_list(name: ItemName, note: str = "") -> str:
+    """Put an item on the household's shopping list, whatever its policy: for "I will buy this" or "add X to the list".
+    name: the item's name or id. note: an optional reminder that rides the list row, e.g. "the 40-pack".
+    Queueing is idempotent: the item is on the list once, and calling again changes nothing. Hidden items are never queued. Ambiguous name: nothing changes and the candidates come back. Ask the user, then call again with the id.
+    """
+    item, candidates = _resolve(name)
+    if candidates:
+        return _clarify(name, candidates)
+    if not item:
+        return _no_match(name)
+    _post(f"/items/{item['id']}/shopping-list", {"note": note})
+    return f"Added {item['name']} to the shopping list."
 
 
 # Two-step merge (HH-04). A merge deletes a row, and anything the model reads

@@ -943,3 +943,159 @@ describe('Restock expiry badges', () => {
     expect(badge.classes()).toContain('danger')
   })
 })
+
+// ---- Queued section ----------------------------------------------------------
+
+describe('Restock Queued section', () => {
+  // A queued row is the household saying "I will buy this": it may carry no
+  // policy at all (null threshold/target/suggestedQuantity), it rides after the
+  // low rows under one Queued header, and it buys through the same one-tap —
+  // the purchase clears the queue entry server-side, and the row is held with
+  // Undo. Queue and snooze are independent controls.
+  const FILTERS = {
+    id: 'f', name: 'Water filters', onHand: 0, threshold: null, target: null,
+    suggestedQuantity: null, expiresOn: null, isExpiringSoon: false,
+    snoozedUntil: null, queued: true, addedAt: '2026-12-28T09:00:00+00:00',
+    note: 'the 40-pack',
+  }
+
+  let wrapper, ui, router
+  let list
+
+  const writes = (result) => async () => {
+    const value = await result
+    ui.dataChanged()
+    return value
+  }
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.resetAllMocks()
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    ui = useUI()
+    list = [BAGS, BATTERIES, FILTERS]
+    api.get.mockImplementation(async (url) => {
+      if (url === '/restock') return { items: list.map((r) => ({ ...r })) }
+      return null
+    })
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/restock', component: Restock },
+        { path: '/:rest(.*)*', component: { render: () => null } },
+      ],
+    })
+    router.push('/restock')
+    await router.isReady()
+    wrapper = mount(Restock, { global: { plugins: [pinia, router] }, attachTo: document.body })
+    await flushPromises()
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    ui.toasts.slice().forEach((t) => ui.dismiss(t.id))
+    vi.useRealTimers()
+  })
+
+  const button = (name) => wrapper.find(`button[aria-label$=": ${name}"]`)
+  const slots = () => wrapper.findAll('tr[data-slot]').map((tr) => tr.find('strong').text())
+  const sectionRow = () => wrapper.find('tr.section-row')
+  const badges = () => wrapper.findAll('.page-head .badge').map((b) => b.text())
+  const amount = (name) => wrapper.find(`input[aria-label="Amount bought of ${name}"]`)
+  // The header sits directly above the first queued row and no other.
+  const headerAbove = (name) => {
+    const all = wrapper.findAll('tbody tr')
+    const header = all.findIndex((tr) => tr.classes().includes('section-row'))
+    const row = all.findIndex((tr) => tr.find('strong').exists() && tr.find('strong').text() === name)
+    return header >= 0 && header === row - 1
+  }
+  async function tap(name) {
+    await button(name).trigger('click')
+    await flushPromises()
+  }
+
+  it('renders queued rows after the low rows, under one Queued header', () => {
+    expect(slots()).toEqual(['Bags', 'AA batteries', 'Water filters'])
+    expect(sectionRow().text()).toBe('Queued')
+    expect(headerAbove('Water filters')).toBe(true)
+    // The header is not a row: the row-under-the-pointer guarantee counts
+    // data rows only, so the slot numbering is unbroken.
+    expect(wrapper.findAll('tr[data-slot]')).toHaveLength(3)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+  })
+
+  it('badges the page head with the low and the queued count, separately', () => {
+    expect(badges()).toEqual(['2 low', '1 queued'])
+  })
+
+  it('defaults a policy-less queued row to 1, shows no threshold, and never prints null', () => {
+    expect(amount('Water filters').element.value).toBe('1')
+    expect(button('Water filters').text()).toBe('Bought 1')
+    const row = wrapper.findAll('tr[data-slot]').at(-1)
+    expect(row.findAll('td')[2].text()).toBe('—')
+    expect(row.text()).not.toContain('null')
+  })
+
+  it('buys a queued row through the restocked endpoint, and holds it under Queued with Undo', async () => {
+    // Buying clears the queue entry in the purchase's own commit, so the next
+    // list no longer carries the row — the held purchase keeps it on screen.
+    list = [BAGS, BATTERIES]
+    api.post.mockImplementation(writes({ ...FILTERS, queued: false, onHand: 1,
+      bought: 1, previousOnHand: 0, isLow: false }))
+    await tap('Water filters')
+    expect(api.post).toHaveBeenCalledWith('/restock/f/restocked', { quantity: 1 })
+    expect(button('Water filters').text()).toBe('Undo')
+    expect(slots()).toEqual(['Bags', 'AA batteries', 'Water filters'])
+    expect(headerAbove('Water filters')).toBe(true)
+    expect(badges()).toEqual(['2 low']) // the held queued row left the queued count
+  })
+
+  it('a queued-only list shows the rows under the header, not the empty state', async () => {
+    list = [FILTERS]
+    ui.dataChanged()
+    await flushPromises()
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
+    expect(slots()).toEqual(['Water filters'])
+    expect(sectionRow().text()).toBe('Queued')
+    expect(badges()).toEqual(['1 queued'])
+  })
+
+  it('an empty list points at the shopping list instead of claiming nothing needs buying', async () => {
+    list = []
+    ui.dataChanged()
+    await flushPromises()
+    const empty = wrapper.find('.empty-state')
+    expect(empty.exists()).toBe(true)
+    expect(empty.find('h3').text()).toBe('Nothing is running low')
+    expect(empty.text()).toContain('shopping list')
+    expect(empty.text()).toContain('Queued')
+  })
+
+  it('snoozes a queued row without touching its queue state: the controls are independent', async () => {
+    api.post.mockResolvedValue({ ...FILTERS, snoozedUntil: '2099-01-02T00:00:00+00:00' })
+    await wrapper.find('button[aria-label="Snooze Water filters"]').trigger('click')
+    await flushPromises()
+    const row = wrapper.findAll('tr[data-slot]').at(-1)
+    await row.findAll('button').find((b) => b.text() === '1 week').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/f/snooze', { until: addDays(localToday(), 7) })
+    const snoozed = wrapper.findAll('tr[data-slot]').at(-1)
+    expect(snoozed.classes()).toContain('snoozed')
+    expect(slots()).toEqual(['Bags', 'AA batteries', 'Water filters'])
+    expect(headerAbove('Water filters')).toBe(true)
+    expect(button('Water filters').text()).toBe('Bought 1') // no purchase happened
+  })
+
+  it('moves a low row that turned queued while a purchase is held under the Queued header', async () => {
+    list = [BAGS, BATTERIES, CUPS]
+    api.post.mockImplementation(writes(BAGS_BOUGHT))
+    await tap('Bags')
+    expect(slots()).toEqual(['Bags', 'AA batteries', 'Cups'])
+    // Someone queues AA batteries while the tap is still held.
+    list = [BAGS, { ...BATTERIES, queued: true }, CUPS]
+    ui.dataChanged()
+    await flushPromises()
+    expect(slots()).toEqual(['Bags', 'Cups', 'AA batteries'])
+    expect(headerAbove('AA batteries')).toBe(true)
+  })
+})

@@ -336,6 +336,10 @@ def item_out(i):
             # Per-placement quantities, largest first. quantity above is the total.
             "holdings": [holding_out(h) for h in
                          sorted(i.holdings, key=lambda h: -(h.quantity or 0))],
+            # The shopping-list queue is item state like any other: the Items
+            # list and the item page show it, so the serializer reports it. One
+            # lazy query per call — every caller here serializes a single item.
+            "queued": i.shopping_list_entry is not None,
         }
     )
     return data

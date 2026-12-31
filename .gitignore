@@ -14,6 +14,7 @@ data/
 # Node / frontend build
 node_modules/
 frontend/dist/
+frontend/.vitest/
 
 # Env
 .env

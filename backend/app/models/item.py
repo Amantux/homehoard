@@ -140,6 +140,18 @@ class Item(IDMixin, TimestampMixin, db.Model):
     checkout_entries = relationship(
         "CheckoutEntry", back_populates="item", cascade="all, delete-orphan"
     )
+    # The shopping-list queue entry for this item, if it has one: the queue row
+    # IS the queue state (unique per group+item, so at most one). item_out
+    # reports it as `queued`, and the items list eager-loads it (api/items.py)
+    # so the flag costs one query per page, not one per row. Lazy elsewhere:
+    # only the surfaces that show the flag ever load it.
+    # passive_deletes: the row dies with its item through the FK's ON DELETE
+    # CASCADE (trash snapshots it first and puts it back on restore; a merge
+    # takes it with the source, as ShoppingListItem documents). Without it the
+    # ORM would NULL item_id on item deletion instead — a NOT NULL column, so
+    # every delete of a queued item would fail.
+    shopping_list_entry = relationship("ShoppingListItem", uselist=False,
+                                       back_populates="item", passive_deletes=True)
 
 
 class ItemField(IDMixin, TimestampMixin, db.Model):

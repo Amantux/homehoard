@@ -162,9 +162,13 @@ def alert_digest(group_id, now=None):
     # request, and if that session happened to be vault-unlocked the default
     # visibility would put a hidden consumable's NAME on someone's phone. A
     # notification outlives the session; never-hidden, like everything above.
-    # Snoozed consumables drop out too (restock_suggestions' default).
+    # Snoozed consumables drop out too (restock_suggestions' default). Queued
+    # shopping-list rows ride the same feed for the app's list, but this
+    # section is "Running low": a queued item is not low-stock news, and a
+    # policy-less queued row has no suggestedQuantity to phrase.
     from .restock import restock_suggestions
-    low = restock_suggestions(group_id, include_hidden=False, now=now)
+    low = [r for r in restock_suggestions(group_id, include_hidden=False, now=now)
+           if not r["queued"]]
 
     # Tap-through links make the digest actionable — but only when the operator
     # told us the browser-facing URL (PUBLIC_URL): under ingress the server

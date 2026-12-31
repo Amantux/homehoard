@@ -8,8 +8,9 @@ Two endpoints keep HA polling cheap and power the richer entities:
 
 Flagged rows in the summary carry a structured ``reason`` built where the
 flag is computed (services/reasons.py): low-stock rows (passed through from
-restock_suggestions(), which only returns low items and explains every one),
-expiring-warranty rows, expired/expiring item rows (alerts.expiring_row),
+restock_suggestions(), which explains every low row; queued shopping-list rows
+ride the same feed with a null reason — the queue, not the threshold, put them
+there), expiring-warranty rows, expired/expiring item rows (alerts.expiring_row),
 overdue maintenance entries and overdue checkouts.
 Additive — row selection, counts and the existing row shapes are unchanged.
 """
@@ -178,10 +179,11 @@ def summary():
     return jsonify(
         {
             "health": True,
-            # Low consumables — the to-do/shopping feed for HA (same policy as
-            # GET /restock and the notifier digest). Only an unlocked session's
-            # /restock also lists hidden items, so the Dashboard's count, which comes
-            # from here, can be lower than that page's.
+            # Low consumables and the shopping-list queue — the to-do/shopping
+            # feed for HA (same policy as GET /restock and the notifier digest).
+            # Only an unlocked session's /restock also lists hidden items, so
+            # the Dashboard's count, which comes from here, can be lower than
+            # that page's.
             "restock": {
                 "count": len(restock),
                 # oneTap: POST /restock/<id>/restocked will take it, so a
@@ -190,13 +192,13 @@ def summary():
                            "onHand": r["onHand"],
                            "suggestedQuantity": r["suggestedQuantity"],
                            "oneTap": r["id"] not in several,
-                           # Every row here passed the low-stock filter, so
-                           # each explains itself exactly as its GET /restock
-                           # row does: restock_suggestions() returns only low
-                           # items and every low row carries below_minimum,
-                           # so the pass-through can never disagree with the
-                           # filter that selected the row.
-                           "reason": r["reason"]}
+                           # Every low row here explains itself exactly as its
+                           # GET /restock row does: restock_suggestions() gives
+                           # every low row a below_minimum, so the pass-through
+                           # can never disagree with the filter that selected
+                           # it. A queued row explains itself with the queue,
+                           # not a rule, so its reason is null.
+                           "reason": r.get("reason")}
                           for r in restock_shown],
             },
             "group": current_group().name,

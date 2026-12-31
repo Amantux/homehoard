@@ -9,11 +9,12 @@ from sqlalchemy.orm import selectinload
 
 from ..extensions import db, limiter
 from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
-                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine)
+                      Attachment, MaintenanceEntry, CheckoutEntry, QrTag, StocktakeLine,
+                      ShoppingListItem)
 from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body, snooze_until
-from ..schemas.serializers import item_out, item_summary, num
+from ..schemas.serializers import iso, item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
 from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
 from .lookup import item_where, item_word_match, location_path_str
@@ -427,7 +428,8 @@ def list_items():
         order = order.nulls_last()  # an item with no date sorts after every dated one
     q = q.order_by(order, Item.id.asc())
     # Eager-load everything item_summary touches, so the list is a constant number of
-    # queries instead of N+1 across attachments/holdings/labels/location/bin per row.
+    # queries instead of N+1 across attachments/holdings/labels/location/bin per row —
+    # plus the queue entry the `queued` flag rides on (one batched query per page).
     q = q.options(
         selectinload(Item.attachments),
         selectinload(Item.holdings),
@@ -435,13 +437,14 @@ def list_items():
         selectinload(Item.location),
         selectinload(Item.bin).selectinload(Bin.location),
         selectinload(Item.bin).selectinload(Bin.attachments),
+        selectinload(Item.shopping_list_entry),
     )
     if per_page > 0:
         q = q.offset((page - 1) * per_page).limit(per_page)
     items = q.all()
     return jsonify(
         {
-            "items": [item_summary(i) for i in items],
+            "items": [item_summary(i) | {"queued": i.shopping_list_entry is not None} for i in items],
             "page": page,
             "pageSize": per_page,
             "total": total,
@@ -685,13 +688,18 @@ def restock_restocked(item_id):
       placement got the stock; the row falls back to a link to the item page.
     - One holding: added to it. No holding: ensure_holding mirrors the current
       quantity into one first, then the purchase is added, so it counts once.
-    - No policy, not low, or archived (not on the list): 422.
+    - On the shopping list: the purchase stands whatever the policy says — no
+      min_quantity, not low — because the household queued it on purpose. Default
+      N is the suggestedQuantity when there is one, else 1. Buying clears the
+      queue entry in this same commit.
+    - Archived (not on the list, queued or not): 422. Not queued and (no policy
+      or not low): 422.
 
-    Returns the item's restock_state after the purchase, plus `bought` and
-    `previousOnHand`: the values the UI's Undo needs, exact rather than recomputed
-    from floats on the client.
+    Returns the item's restock_state after the purchase (the null-threshold base
+    fields when it has no policy), plus `bought` and `previousOnHand`: the values
+    the UI's Undo needs, exact rather than recomputed from floats on the client.
     """
-    from ..services.restock import restock_state
+    from ..services.restock import policyless_row, restock_state
     from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
 
     # One purchase at a time per item, each judged on what the last one left, so
@@ -709,19 +717,31 @@ def restock_restocked(item_id):
     if len(item.holdings) > 1:
         abort(409, description="This item is stocked in several places. To change the quantity, edit placements.")
 
+    entry = (db.session.query(ShoppingListItem)
+             .filter_by(group_id=current_group().id, item_id=item.id).first())
     state = restock_state(item)
-    if state is None:
-        abort(422, description="This item no longer has a Min quantity, so it is "
-                               "not on the restock list.")
-    if item.archived or not state["isLow"]:
-        abort(422, description="This item is no longer on the restock list. It "
-                               "is no longer low, or it was archived.")
+    if entry is not None:
+        # Queued: the household said they will buy it, so the purchase stands
+        # whatever the policy says. Archived still refuses — disposed stock is
+        # not restocked, queued or not.
+        if item.archived:
+            abort(422, description="This item is no longer on the restock list. It "
+                                   "is no longer low, or it was archived.")
+        default_qty = state["suggestedQuantity"] if state is not None else 1
+    else:
+        if state is None:
+            abort(422, description="This item no longer has a Min quantity, so it is "
+                                   "not on the restock list.")
+        if item.archived or not state["isLow"]:
+            abort(422, description="This item is no longer on the restock list. It "
+                                   "is no longer low, or it was archived.")
+        default_qty = state["suggestedQuantity"]
 
     # An explicit null means "not given", as in _validate_quantity. Unlike there,
     # 0 is refused: buying nothing is not a purchase. The suggestion goes through
     # to_quantity too, because restock_state hands it back as a JSON int/float.
     raw = json_body().get("quantity")
-    bought = to_quantity(state["suggestedQuantity"] if raw is None else raw)
+    bought = to_quantity(default_qty if raw is None else raw)
     if quantity_too_large(raw):
         abort_fields({"quantity": QTY_TOO_LARGE}, QTY_TOO_LARGE)
     if bought is None or bought <= 0:
@@ -730,10 +750,15 @@ def restock_restocked(item_id):
 
     ensure_holding(item)
     previous = _add_purchase(item, item.holdings[0], bought)
+    if entry is not None:
+        # The purchase fulfils the queue entry: deleted in the SAME commit as
+        # the quantity bump, so the two can never disagree.
+        db.session.delete(entry)
     db.session.commit()
 
-    return jsonify({**restock_state(item), "bought": num(bought),
-                    "previousOnHand": num(previous)})
+    after = restock_state(item)
+    return jsonify({**(after if after is not None else policyless_row(item)),
+                    "bought": num(bought), "previousOnHand": num(previous)})
 
 
 def _add_purchase(item, holding, bought):
@@ -795,7 +820,8 @@ def purchase_item(item_id):
 @bp.get("/restock")
 @login_required
 def restock():
-    """Consumables at/below their min threshold, with a suggested buy amount.
+    """Consumables at/below their min threshold, with a suggested buy amount,
+    then the household's shopping-list queue (queued: true, oldest first).
     The policy lives in services/restock.py, shared with the HA summary and the
     notifier digest so all three agree on what "running low" means.
 
@@ -804,6 +830,61 @@ def restock():
     from ..services.restock import restock_suggestions
     items = restock_suggestions(current_group().id, include_snoozed=True)
     return jsonify({"items": items, "total": len(items)})
+
+
+@bp.post("/items/<item_id>/shopping-list")
+@login_required
+def queue_item(item_id):
+    """Put this item on the household's shopping list. Body (optional):
+    {"note": "the 40-pack"}. Idempotent: queueing twice is the same row — the
+    second call is a no-op that answers the same 200 with the entry that stands,
+    never a duplicate. The (group_id, item_id) unique constraint IS the "once"
+    rule, enforced by the database rather than a check-then-insert race.
+
+    The queue needs no min_quantity: the household saying "I will buy this" IS
+    the suggestion. GET /restock carries the queued rows (queued: true) after
+    the low rows; buying one (POST /restock/<id>/restocked) clears the entry in
+    the purchase's own commit. Queue and snooze stay independent: queueing never
+    lifts a snooze, and a snoozed queued row follows the restock list's
+    include_snoozed filtering."""
+    item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    gid = current_group().id
+    note = json_body().get("note")
+    if note is not None and not isinstance(note, str):
+        abort_fields({"note": "must be a string"}, "note must be a string")
+    entry = (db.session.query(ShoppingListItem)
+             .filter_by(group_id=gid, item_id=item.id).first())
+    if entry is None:
+        entry = ShoppingListItem(group_id=gid, item_id=item.id,
+                                 added_by_id=current_user().id,
+                                 note=(note or "").strip()[:1000] or None)
+        db.session.add(entry)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            # Two queues at once: the unique constraint kept one row. The
+            # winner's entry is the queue's; answer with it, not a 500.
+            db.session.rollback()
+            entry = (db.session.query(ShoppingListItem)
+                     .filter_by(group_id=gid, item_id=item.id).one())
+    return jsonify({"queued": True, "itemId": item.id,
+                    "note": entry.note, "addedAt": iso(entry.added_at)})
+
+
+@bp.delete("/items/<item_id>/shopping-list")
+@login_required
+def unqueue_item(item_id):
+    """Take the item off the shopping list. Idempotent like the snooze clear: an
+    item that was never queued answers the same 200 with queued false. Buying
+    the item from the restock list does this too, in the purchase's own commit.
+    """
+    item = _get(item_id)  # group-scoped + vault-guarded: hidden reads as absent
+    entry = (db.session.query(ShoppingListItem)
+             .filter_by(group_id=current_group().id, item_id=item.id).first())
+    if entry is not None:
+        db.session.delete(entry)
+    db.session.commit()
+    return jsonify({"queued": False, "itemId": item.id})
 
 
 @bp.post("/items/<item_id>/snooze")

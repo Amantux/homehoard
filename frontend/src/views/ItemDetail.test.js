@@ -412,3 +412,40 @@ describe('Maintenance page', () => {
     expect(w.findAll('button').filter((b) => b.text() === 'Mark done')).toHaveLength(3)
   })
 })
+
+// ---- The shopping-list toggle in the page head ---------------------------------
+
+describe('ItemDetail shopping-list toggle', () => {
+  const queueButton = () => w.find('button[aria-label$="shopping list"]')
+
+  it('queueing from the item page POSTs, and the head shows Queued with Undo', async () => {
+    api.post.mockResolvedValue({ queued: true, itemId: 'i1' })
+    await item()
+    expect(queueButton().text()).toBe('＋ Queue')
+    await queueButton().trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/i1/shopping-list', {})
+    expect(queueButton().text()).toBe('🛒 Queued')
+    expect(queueButton().classes()).toContain('queue-on')
+    expect(queueButton().attributes('aria-label')).toBe('Remove Paracetamol from the shopping list')
+    const ui = useUI()
+    expect(ui.toasts.at(-1).message).toBe('"Paracetamol" is on your shopping list')
+    expect(ui.toasts.at(-1).action.label).toBe('Undo')
+  })
+
+  it('taking a queued item off DELETEs and clears the mark', async () => {
+    api.del.mockResolvedValue({ queued: false, itemId: 'i1' })
+    await item({ queued: true })
+    expect(queueButton().text()).toBe('🛒 Queued')
+    await queueButton().trigger('click')
+    await flushPromises()
+    expect(api.del).toHaveBeenCalledWith('/items/i1/shopping-list')
+    expect(queueButton().text()).toBe('＋ Queue')
+    expect(useUI().toasts.at(-1).message).toBe('"Paracetamol" is off your shopping list')
+  })
+
+  it('an archived item gets no toggle: the feed drops it, so the queue would not show it', async () => {
+    await item({ archived: true })
+    expect(queueButton().exists()).toBe(false)
+  })
+})

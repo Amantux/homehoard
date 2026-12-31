@@ -9,6 +9,7 @@ import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
 import { useHidePassphrase } from '../composables/useHidePassphrase'
 import { useTrash } from '../composables/useTrash'
+import { useQueue } from '../composables/useQueue'
 import { useVault } from '../stores/vault'
 import ItemCard from '../components/ItemCard.vue'
 import BulkBar from '../components/BulkBar.vue'
@@ -30,6 +31,15 @@ const total = ref(0)
 const locations = ref([])
 const bins = ref([])
 const labels = ref([])
+
+// The shopping-list queue toggle on the row: the server's answer lands on the
+// row itself, and the write's own data-changed signal refreshes the list.
+const { queueing, queue, unqueue } = useQueue({
+  apply: (item, queued) => {
+    const row = items.value.find((x) => x.id === item.id)
+    if (row) row.queued = queued
+  },
+})
 
 // The search, filters, sort, page and view all live in the URL query, so Back,
 // a reload and a shared link show the same list. readQuery() is the one reader
@@ -545,6 +555,19 @@ watch(expiring, (on) => {
         </label>
         <ItemCard :item="i">
           <span v-if="expiry(i)" class="badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
+          <!-- An archived item never rides the queue (the feed drops it), so the
+               toggle does not offer it. On a phone card this button keeps its
+               shape as the glyph alone (see the styles below). -->
+          <button v-if="!i.archived" class="secondary sm queue-toggle" :class="{ queued: i.queued }"
+                  :disabled="!!queueing[i.id]"
+                  :aria-label="i.queued ? `Remove ${i.name} from the shopping list` : `Add ${i.name} to the shopping list`"
+                  :title="i.queued ? 'On your shopping list — click to take it off' : 'Put on your shopping list'"
+                  @click.stop="i.queued ? unqueue(i) : queue(i)">
+            <span v-if="queueing[i.id]">…</span>
+            <template v-else>
+              <span>{{ i.queued ? '🛒' : '＋' }}</span><span class="queue-label">{{ i.queued ? 'Queued' : 'Queue' }}</span>
+            </template>
+          </button>
         </ItemCard>
       </div>
     </div>
@@ -574,6 +597,16 @@ watch(expiring, (on) => {
               <span v-if="i.archived" class="badge warn row-badge">Archived</span>
               <span v-if="i.hidden" class="badge row-badge">🔒 Hidden</span>
               <span v-if="expiry(i)" class="badge row-badge" :class="expiry(i).tone">{{ expiry(i).text }}</span>
+              <button v-if="!i.archived" class="secondary sm queue-toggle" :class="{ queued: i.queued }"
+                      :disabled="!!queueing[i.id]"
+                      :aria-label="i.queued ? `Remove ${i.name} from the shopping list` : `Add ${i.name} to the shopping list`"
+                      :title="i.queued ? 'On your shopping list — click to take it off' : 'Put on your shopping list'"
+                      @click.stop="i.queued ? unqueue(i) : queue(i)">
+                <span v-if="queueing[i.id]">…</span>
+                <template v-else>
+                  <span>{{ i.queued ? '🛒' : '＋' }}</span><span class="queue-label">{{ i.queued ? 'Queued' : 'Queue' }}</span>
+                </template>
+              </button>
               <div class="muted" style="font-size:0.8rem">{{ i.description }}</div>
             </td>
             <!-- @click.stop like the checkbox cell: the ROW navigates to the
