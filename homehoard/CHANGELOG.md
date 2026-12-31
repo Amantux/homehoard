@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.76
 
 - **A saved AI key goes only to the server that you entered it for.** If you change the
   address on the Tools page, for chat or for background tasks, HomeHoard keeps the key but
