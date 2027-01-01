@@ -2,7 +2,7 @@
 
 README.md advertised "13" inventory tools while the server registered 25.
 tools/gen_mcp_docs.py now renders docs/mcp-tools.md and the tool lists in
-README.md and homehoard/DOCS.md from the registry; these fail when they differ.
+docs/wiki and homehoard/DOCS.md from the registry; these fail when they differ.
 """
 import importlib.util
 import os
@@ -62,4 +62,4 @@ def test_no_doc_states_a_stale_tool_count():
             for count in pattern.findall(fh.read()):
                 seen += 1
                 assert int(count) == real, (path, count)
-    assert seen >= 3  # README (twice) and the reference at least
+    assert seen >= 4  # README, the wiki page, DOCS.md and the reference

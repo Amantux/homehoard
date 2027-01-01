@@ -7,9 +7,15 @@ so that Assist can answer *"where is my drill?"*.
 
 ![HomeHoard + Home Assistant MCP](https://raw.githubusercontent.com/Amantux/homehoard/main/docs/screenshots/mcp.png)
 
+**Help:** [guide](https://github.com/Amantux/homehoard/blob/main/docs/wiki/Home.md) ·
+[troubleshooting](https://github.com/Amantux/homehoard/blob/main/docs/wiki/Troubleshooting.md) ·
+[ask a question or report a bug](https://github.com/Amantux/homehoard/blob/main/.github/SUPPORT.md)
+
 ## Installation
 
-1. Add this repository to the add-on store.
+Home Assistant 2026.2 and newer call add-ons **apps**. It is the same thing.
+
+1. Add this repository to the app store (**Settings → Apps → Install app → ⋮ → Repositories**).
 2. Install **HomeHoard**, then select **Start**.
 3. Open HomeHoard from the sidebar (Ingress). You do not need a separate sign-in.
 
@@ -254,7 +260,8 @@ automation:
 
 ## Home Assistant integration
 
-Install the **HomeHoard** HACS integration to get one **HomeHoard** device with:
+Install the **HomeHoard** integration
+([steps](https://github.com/Amantux/homehoard/blob/main/docs/wiki/Installation.md#2-install-the-integration-recommended)) to get one **HomeHoard** device with:
 
 - **Sensors** — total items, total value, insured value, locations, bins, labels, warranties expiring (30d),
   maintenance overdue, **checked out** and **restock needed** (with the low items as an attribute).
@@ -268,7 +275,7 @@ Install the **HomeHoard** HACS integration to get one **HomeHoard** device with:
 - **Voice and chat** — ask *"where is my drill?"* or say *"check out the drill"*. With an LLM Assist pipeline, use the
   **MCP server** below: you copy no files. Without an LLM, use the sentence files for **English, German, Spanish,
   French and Dutch**:
-  1. Find `custom_components/homehoard/custom_sentences/<lang>/homehoard.yaml` in your Home Assistant config. HACS put
+  1. Find `custom_components/homehoard/custom_sentences/<lang>/homehoard.yaml` in your Home Assistant config. The integration put
      it there. `<lang>` is `en`, `de`, `es`, `fr` or `nl`.
   2. Copy it to `<your HA config>/custom_sentences/<lang>/homehoard.yaml`.
   3. Restart Home Assistant. Then say *"where is my …"*, *"check out the …"* or *"what's in the …"*, or the equivalent

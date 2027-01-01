@@ -7,6 +7,14 @@
   work on all pages, also in the printed report.
 - The report now waits for its photos before it prints, so no photo is missing on paper.
 - With sign-in on, uploaded videos now play and download. Before, they gave an error.
+- **New guide.** Installation, daily use, backups and troubleshooting, by subject. The link is at the top of
+  the add-on's Documentation tab.
+- **Install steps for current Home Assistant.** They now use the names Apps and Marketplace (2026.11 and newer),
+  and also give the steps for older versions with HACS.
+- **Corrected restore steps (Docker).** Before a restore, also keep `homehoard.db-wal` and `homehoard.db-shm`.
+  The old steps told you to delete them, but they can contain most of your data. The Database page shows the new steps.
+- **The backup check (`scripts/restore_verify.py`) no longer fails for a good backup.** It counted the items of
+  one household only, so with sign-in on it reported 0 items.
 
 ## 1.1.76
 

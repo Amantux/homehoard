@@ -7,7 +7,7 @@ the MCP server actually registers (``mcp_server.mcp`` + ``TOOL_CATALOG``), and
 ``backend/tests/test_mcp_catalog.py`` re-runs it and fails on any difference.
 
 Writes ``docs/mcp-tools.md`` (whole file) and the block between the
-``<!-- mcp-tools:start -->`` / ``<!-- mcp-tools:end -->`` markers in README.md
+``<!-- mcp-tools:start -->`` / ``<!-- mcp-tools:end -->`` markers in the wiki page
 and homehoard/DOCS.md.
 
     python3 tools/gen_mcp_docs.py           # write
@@ -27,7 +27,7 @@ import mcp_server  # noqa: E402
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REFERENCE = "docs/mcp-tools.md"
 REFERENCE_URL = "https://github.com/Amantux/homehoard/blob/main/docs/mcp-tools.md"
-EMBEDDED_IN = ("README.md", "homehoard/DOCS.md")
+EMBEDDED_IN = ("docs/wiki/Voice-and-Assist.md", "homehoard/DOCS.md")
 START, END = "<!-- mcp-tools:start -->", "<!-- mcp-tools:end -->"
 
 _COUNT_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six",
@@ -64,7 +64,7 @@ def _by_group(tools) -> dict:
 
 
 def render_summary() -> str:
-    """The short list embedded in README.md and DOCS.md."""
+    """The short list embedded in the wiki page and DOCS.md."""
     tools = domain_tools()
     groups = _by_group(tools)
     families = _COUNT_WORDS.get(len(groups), str(len(groups)))

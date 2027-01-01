@@ -5,7 +5,8 @@ not do work that cannot be merged.
 
 ## Set up
 
-You need Python 3.12 or newer and Node.js 22 or newer. CI uses the versions in the [Dockerfile](../Dockerfile).
+You need Python 3.12 or newer and Node.js 22.13 or newer. CI tests the backend and the web app with the versions in the
+[Dockerfile](../Dockerfile).
 
 ```bash
 git clone https://github.com/Amantux/homehoard.git
@@ -13,20 +14,22 @@ cd homehoard
 
 # API on http://localhost:7745, with demo data and without sign-in
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r backend/requirements.txt pytest ruff
+pip install -r backend/requirements.txt
+pip install pytest ruff
 export HBOX_DISABLE_AUTH=true HBOX_DATA_DIR="$PWD/data"
 cd backend && python seed.py && python run.py
 ```
 
-In a second terminal:
+In a second terminal, in the folder of the repository:
 
 ```bash
-cd homehoard/frontend
+cd frontend
 npm ci
 npm run dev        # http://localhost:5173, sends /api to port 7745
 ```
 
-To test sign-in too, leave out `HBOX_DISABLE_AUTH`. The setup code for the first account is in `data/.setup_code`.
+To test sign-in too, leave out `HBOX_DISABLE_AUTH`. Try to register once with any text as the setup code. HomeHoard then
+writes the correct code to the log and to `data/.setup_code`.
 
 ## Where things are
 

@@ -12,7 +12,7 @@ Also update to the [latest version](https://github.com/Amantux/homehoard/release
 
 | You have | Do this |
 |---|---|
-| A bug | In HomeHoard, select 🐞 in the top bar. It fills in the version and the technical details for you. If HomeHoard does not open, use the [bug form](https://github.com/Amantux/homehoard/issues/new?template=bug_report.yml). |
+| A bug | In HomeHoard, select 🐞 in the top bar, or **Report a bug** in the menu on a phone. It fills in the version and the technical details for you. If HomeHoard does not open, use the [bug form](https://github.com/Amantux/homehoard/issues/new?template=bug_report.yml). |
 | A question | Use the [question form](https://github.com/Amantux/homehoard/issues/new?template=question.yml). |
 | An idea | Use the [idea form](https://github.com/Amantux/homehoard/issues/new?template=feature_request.yml). |
 | A security problem | **Do not open an issue.** [Report it privately](SECURITY.md). |
@@ -29,4 +29,4 @@ Logs help most. Add-on: the **Log** tab. Docker: `docker compose logs --tail 100
 One person maintains HomeHoard in spare time, so there is no fixed answer time. A report with the version, the steps
 and the log gets an answer faster.
 
-For problems with Home Assistant itself, HACS or homebox, ask those projects.
+For problems with Home Assistant itself or homebox, ask those projects.
