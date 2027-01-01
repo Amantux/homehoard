@@ -4,7 +4,8 @@ HomeHoard keeps its data in files. This page describes `scripts/backup.py` and
 `scripts/restore_verify.py` for a **standalone** install with SQLite. For the Home Assistant
 add-on, see "Backup and restore" in the add-on's Documentation tab. For Postgres, use `pg_dump`.
 
-The image does not contain the scripts. Run them from a clone of the repository.
+The image does not contain the scripts. Run them from a clone of the repository. With a Docker volume,
+use the commands in [the guide](wiki/Backup-and-Restore.md#docker).
 
 ## Backup inventory
 

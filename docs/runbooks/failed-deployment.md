@@ -39,7 +39,7 @@ docker rm -f homehoard
 docker run --rm -v homehoard-data:/data ghcr.io/amantux/homehoard:${PREV} ls -lt /data/backups
 # Keep the current database, then put the copy in its place:
 docker run --rm -v homehoard-data:/data ghcr.io/amantux/homehoard:${PREV} sh -c '
-  cd /data && mv homehoard.db homehoard.db.after-upgrade && rm -f homehoard.db-wal homehoard.db-shm &&
+  cd /data && mkdir -p after-upgrade && mv homehoard.db* after-upgrade/ &&
   cp backups/pre-upgrade-<revision>-<time>.db homehoard.db'
 ```
 
