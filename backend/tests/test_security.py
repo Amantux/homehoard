@@ -102,6 +102,13 @@ def test_security_headers_present(client):
     assert r.headers.get("X-Frame-Options") == "SAMEORIGIN"
 
 
+def test_an_uploaded_video_can_play_from_a_blob(client):
+    # With sign-in on, the page plays a fetched blob. Without media-src the browser
+    # falls back to default-src and refuses it.
+    csp = client.get("/api/v1/status").headers["Content-Security-Policy"]
+    assert "media-src 'self' blob:;" in csp
+
+
 def test_frame_headers_omitted_from_the_ingress_peer(client):
     """HA frames the panel legitimately; asserting anti-clickjacking blanks it.
     Keyed on the PEER, not auth mode — must hold with auth enabled too."""

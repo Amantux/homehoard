@@ -6,7 +6,7 @@
   for Docker, item and bin photos did not show and file downloads gave an error. They now
   work on all pages, also in the printed report.
 - The report now waits for its photos before it prints, so no photo is missing on paper.
-- With sign-in on, you can now download an uploaded video. Before, the video gave an error.
+- With sign-in on, uploaded videos now play and download. Before, they gave an error.
 
 ## 1.1.76
 
