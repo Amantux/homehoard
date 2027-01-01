@@ -1,0 +1,28 @@
+name: Question
+description: You cannot find how to do something
+title: "[Question] "
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maybe the [guide](https://github.com/Amantux/homehoard/blob/main/docs/wiki/Home.md) already has the answer.
+        This question is public. Remove private information.
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to do?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What did you try, and where did you look?
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run HomeHoard?
+      options:
+        - Home Assistant add-on
+        - Docker
+        - From source
