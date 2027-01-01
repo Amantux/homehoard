@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.78
 
 - **Photos and downloads now work when sign-in is on.** With sign-in on, which is the default
   for Docker, item and bin photos did not show and file downloads gave an error. They now
