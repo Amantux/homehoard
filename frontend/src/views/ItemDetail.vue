@@ -28,6 +28,8 @@ import { useCodeCheck } from '../composables/useCodeCheck'
 import { useCheckIn } from '../composables/useCheckIn'
 import { binLabel, locationOptions } from '../locationTree'
 import { repeatError } from '../utils/repeat'
+import { dateTime } from '../utils/stocktake'
+import { severityLabel } from '../utils/severityLabels'
 
 const route = useRoute()
 const router = useRouter()
@@ -458,6 +460,75 @@ async function addMaint() {
   maint.value = await api.get(`/items/${id}/maintenance`)
   ui.toast('Maintenance added')
 }
+
+// ── History: the item's event log ───────────────────────────────────────────
+// The log can hold 200 entries and most visits never open it, so it is fetched
+// when the tab opens rather than with the page. The API sends it newest-first.
+const events = ref([])
+const eventsError = ref('')
+const eventsLoading = ref(false)
+let eventsReq = 0
+async function loadEvents() {
+  const req = ++eventsReq // a slower older fetch must not overwrite a newer one
+  eventsLoading.value = true
+  eventsError.value = ''
+  try {
+    const list = await api.get(`/items/${id}/events`)
+    if (req === eventsReq) events.value = list
+  } catch (e) {
+    if (req === eventsReq) eventsError.value = e.message || 'Cannot load the history.'
+  } finally {
+    if (req === eventsReq) eventsLoading.value = false
+  }
+}
+watch(tab, (t) => { if (t === 'history') loadEvents() })
+
+// The fields as the edit form on this page names them, so the log reads like
+// the form. The backend logs the field key; a kind from the future falls back
+// to its plain-language token.
+const EVENT_FIELDS = {
+  name: 'Name', description: 'Description', notes: 'Notes',
+  serialNumber: 'Serial #', modelNumber: 'Model #', manufacturer: 'Manufacturer',
+  barcode: 'Barcode', purchaseFrom: 'Purchased from', soldTo: 'Sold to',
+  soldNotes: 'Sold notes', warrantyDetails: 'Warranty details',
+  quantity: 'Quantity', purchasePrice: 'Price', soldPrice: 'Sold price',
+  minQuantity: 'Restock at', targetQuantity: 'Restock to',
+  insured: 'Insured', archived: 'Archived', hidden: 'Hidden',
+  syncChildLocations: 'Child locations', lifetimeWarranty: 'Lifetime warranty',
+  purchaseDate: 'Purchase date', soldDate: 'Sold date',
+  warrantyExpires: 'Warranty ends', expiresOn: 'Expiry',
+  locationId: 'Location', binId: 'Bin', parentId: 'Parent', labelIds: 'Labels',
+}
+const EVENT_ICONS = {
+  edit: '✏️', purchase: '🛒', restock: '📦', checkout: '📤',
+  checkin: '📥', stocktake: '🧾', merge: '🔀',
+}
+// The log holds values as the write recorded them: flags as 'True'/'False',
+// dates as YYYY-MM-DD, quantities as numbers. A flag reads Yes/No here.
+const eventValue = (v) => (v == null || v === '' ? null : v === 'True' ? 'Yes' : v === 'False' ? 'No' : v)
+
+function eventText(e) {
+  if (e.kind === 'checkout') {
+    if (e.oldValue && e.newValue) return `Checked out from ${e.oldValue} to ${e.newValue}`
+    if (e.newValue) return `Checked out to ${e.newValue}`
+    if (e.oldValue) return 'Holder cleared'
+    return 'Checked out'
+  }
+  if (e.kind === 'checkin') return e.oldValue ? `Checked in from ${e.oldValue}` : 'Checked in'
+  if (e.kind === 'merge') return e.newValue ? `Merged in “${e.newValue}”` : 'Merged'
+  const field = EVENT_FIELDS[e.field] || e.field || severityLabel(e.kind) || 'Item'
+  const old = eventValue(e.oldValue)
+  const now = eventValue(e.newValue)
+  let text
+  if (old != null && now != null) text = `${field} ${old} -> ${now}`
+  else if (now != null) text = `${field} set to ${now}`
+  else if (old != null) text = `${field} cleared`
+  else text = `${field} changed`
+  const why = { purchase: 'bought', restock: 'restocked', stocktake: 'stocktake' }[e.kind]
+  return why ? `${text} (${why})` : text
+}
+const eventBy = (e) =>
+  [e.actor && 'by ' + e.actor, dateTime(e.createdAt)].filter(Boolean).join(' · ')
 </script>
 
 <template>
@@ -531,6 +602,7 @@ async function addMaint() {
         Maintenance <span class="badge" style="margin-left:4px">{{ maint.entries.length }}</span></button>
       <button class="tab" :class="tab==='videos'&&'active'" @click="tab='videos'">
         Videos <span class="badge" style="margin-left:4px">{{ itemVideos.length }}</span></button>
+      <button class="tab" :class="tab==='history'&&'active'" @click="tab='history'">History</button>
       <button class="tab" :class="tab==='qr'&&'active'" @click="tab='qr'">QR codes</button>
     </TabBar>
 
@@ -786,6 +858,26 @@ async function addMaint() {
       <p v-if="videoError" class="err" style="margin:8px 0 0">{{ videoError }}</p>
     </div>
 
+    <!-- HISTORY -->
+    <div v-show="tab==='history'" class="card">
+      <p class="muted" style="margin:0 0 12px;font-size:0.85rem">
+        What has happened to this item, newest first. HomeHoard keeps the newest 200 entries.
+      </p>
+      <p v-if="eventsError" class="err" role="alert" style="margin:0">{{ eventsError }}</p>
+      <p v-else-if="eventsLoading" class="muted" style="margin:0">Loading…</p>
+      <ul v-else-if="events.length" class="event-list">
+        <li v-for="e in events" :key="e.id">
+          <span aria-hidden="true">{{ EVENT_ICONS[e.kind] || '•' }}</span>
+          <span class="what"><strong>{{ eventText(e) }}</strong></span>
+          <span class="muted txt-sm">{{ eventBy(e) }}</span>
+        </li>
+      </ul>
+      <p v-else class="muted" style="margin:0">
+        Nothing has happened to this item yet. Edits, purchases, checkouts and
+        check-ins, stocktakes and merges will show up here.
+      </p>
+    </div>
+
     <!-- QR -->
     <!-- v-if so the panel's scan field can autofocus on open (see BinDetail). -->
     <div v-if="tab==='qr'">
@@ -812,6 +904,12 @@ async function addMaint() {
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px;
   margin-bottom: 16px; border-color: var(--warning); }
 .notice p { flex: 1 1 220px; margin: 0; }
+/* The history log: one line per event, like the checkout history card. */
+.event-list { list-style: none; margin: 0; padding: 0; }
+.event-list li { display: flex; gap: 10px; align-items: baseline; padding: 8px 0;
+  border-bottom: 1px solid var(--border); }
+.event-list li:last-child { border-bottom: 0; }
+.event-list .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .file-kind { width: auto; max-width: 100%; margin: 2px 0; }
 @media (pointer: coarse) { .file-kind { min-height: 44px; } }
 button.linklike { display: inline; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; }

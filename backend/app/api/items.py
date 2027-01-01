@@ -13,8 +13,9 @@ from ..models import (Item, ItemField, ItemHolding, Label, Location, Bin,
 from ..auth import login_required, current_group, current_user
 from ._scoping import get_owned_or_404
 from ._validation import abort_fields, json_body, snooze_until
-from ..schemas.serializers import item_out, item_summary, num
+from ..schemas.serializers import event_out, item_out, item_summary, num
 from ..services.completeness import missing_clause, normalize_gap
+from ..services.history import log_event
 from ..services.holdings import ensure_holding, lock_item, resync_item, primary_holding
 from .lookup import item_where, item_word_match, location_path_str
 from .trash import trashed
@@ -52,6 +53,81 @@ def _get(item_id) -> Item:
     if not vault.readable(item):
         abort(404)
     return item
+
+
+# The item's editable fields, as the history diffs them: payload key -> the item
+# attribute holding it. The four calendar dates read as YYYY-MM-DD days (a date has
+# no time of day, and the log shows what the form shows); the placements and labels
+# read as the names they have, looked up by id so the diff sees what the write just
+# set in this same transaction, not a relationship left holding the old row.
+_EDIT_FIELDS = {
+    "name": "name",
+    "description": "description",
+    "notes": "notes",
+    "serialNumber": "serial_number",
+    "modelNumber": "model_number",
+    "manufacturer": "manufacturer",
+    "barcode": "barcode",
+    "purchaseFrom": "purchase_from",
+    "soldTo": "sold_to",
+    "soldNotes": "sold_notes",
+    "warrantyDetails": "warranty_details",
+    "quantity": "quantity",
+    "purchasePrice": "purchase_price",
+    "soldPrice": "sold_price",
+    "minQuantity": "min_quantity",
+    "targetQuantity": "target_quantity",
+    "insured": "insured",
+    "archived": "archived",
+    "hidden": "hidden",
+    "syncChildLocations": "sync_child_locations",
+    "lifetimeWarranty": "lifetime_warranty",
+    "purchaseDate": "purchase_date",
+    "soldDate": "sold_date",
+    "warrantyExpires": "warranty_expires",
+    "expiresOn": "expires_on",
+}
+_EDIT_DATES = frozenset({"purchaseDate", "soldDate", "warrantyExpires", "expiresOn"})
+_EDIT_PLACES = ("locationId", "binId", "parentId", "labelIds")
+
+
+def _edit_value(item, key):
+    """One editable field's current value, as the history logs it."""
+    if key in _EDIT_DATES:
+        return _day(getattr(item, _EDIT_FIELDS[key]))
+    if key in _EDIT_FIELDS:
+        return getattr(item, _EDIT_FIELDS[key])
+    if key == "locationId":
+        place = db.session.get(Location, item.location_id) if item.location_id else None
+        return place.name if place else None
+    if key == "binId":
+        place = db.session.get(Bin, item.bin_id) if item.bin_id else None
+        return place.name if place else None
+    if key == "parentId":
+        parent = db.session.get(Item, item.parent_id) if item.parent_id else None
+        return parent.name if parent else None
+    if key == "labelIds":
+        names = sorted(label.name for label in item.labels)
+        return ", ".join(names) if names else None
+    return None
+
+
+def _edit_before(item, data):
+    """What the fields this request touches hold right now, read the way the history
+    reads them — taken before _apply writes, so the diff afterwards knows what each
+    field was."""
+    return {key: _edit_value(item, key)
+            for key in (*_EDIT_FIELDS, *_EDIT_PLACES) if key in data}
+
+
+def _log_field_changes(item, before):
+    """One 'edit' event per field the write actually changed — through the one writer,
+    in the write's own transaction. A write that changed nothing logs nothing: a PUT
+    that resends the item as it is adds no entry to the log."""
+    for key, old in before.items():
+        new = _edit_value(item, key)
+        if new != old:
+            log_event(db.session, item, "edit", field=key, old=old, new=new)
 
 
 def _parse_dt(value):
@@ -579,6 +655,9 @@ def merge_items(item_id):
     db.session.flush()
     db.session.delete(source)
     resync_item(keep)                          # quantity + primary from holdings
+    # Two became one, recorded on the survivor: the log names what was folded in.
+    # The source's own log leaves with its row, as everything else about it does.
+    log_event(db.session, keep, "merge", new=undo["source"]["name"])
     db.session.commit()
     payload = item_out(keep)
     payload["undo"] = undo
@@ -729,16 +808,17 @@ def restock_restocked(item_id):
                                "3 decimal places")
 
     ensure_holding(item)
-    previous = _add_purchase(item, item.holdings[0], bought)
+    previous = _add_purchase(item, item.holdings[0], bought, "restock")
     db.session.commit()
 
     return jsonify({**restock_state(item), "bought": num(bought),
                     "previousOnHand": num(previous)})
 
 
-def _add_purchase(item, holding, bought):
-    """Add what was bought to one placement; returns what it held before. The caller
-    holds the item's lock and commits."""
+def _add_purchase(item, holding, bought, kind):
+    """Add what was bought to one placement and log it as a ``kind`` event
+    ("purchase" or "restock") — the item's total, old -> new. Returns what the
+    placement held before. The caller holds the item's lock and commits."""
     from ..utils_validation import to_quantity
 
     previous = holding.quantity
@@ -746,11 +826,14 @@ def _add_purchase(item, holding, bought):
     if total is None:
         abort(422, description="This quantity is too large for HomeHoard. Enter "
                                "a smaller quantity.")
+    before_total = item.quantity
     holding.quantity = total
     resync_item(item)
     # Bought: the snooze ends with the purchase, in the same commit — a stale
     # snooze must never mask the NEXT low-stock round.
     item.snoozed_until = None
+    log_event(db.session, item, kind, field="quantity",
+              old=before_total, new=item.quantity)
     return previous
 
 
@@ -786,7 +869,7 @@ def purchase_item(item_id):
                         "places": places}), 409
     else:
         holding = item.holdings[0]
-    _add_purchase(item, holding, bought)
+    _add_purchase(item, holding, bought, "purchase")
     db.session.commit()
     return jsonify({"id": item.id, "name": item.name, "bought": num(bought),
                     "quantity": num(item.quantity), "where": item_where(holding)})
@@ -877,13 +960,32 @@ def get_item(item_id):
     return jsonify(item_out(_get(item_id)))
 
 
+@bp.get("/items/<item_id>/events")
+@login_required
+def item_events(item_id):
+    """The item's history, newest first: what changed, from what to what, by whom.
+
+    The item-detail answer for the log, scoping and all: _get means an unknown id,
+    another group's item, a trashed item and a hidden item while the vault is
+    locked are all the 404 the item itself answers with — the history is no more
+    readable than the item it belongs to. A read-only key reads it like any other
+    GET, since read-only is enforced centrally for safe methods (auth.py).
+    """
+    item = _get(item_id)
+    return jsonify([event_out(e) for e in
+                    sorted(item.events, key=lambda e: (e.created_at, e.id),
+                           reverse=True)])
+
+
 @bp.put("/items/<item_id>")
 @login_required
 def update_item(item_id):
     item = _get(item_id)
     data = json_body()
+    before = _edit_before(item, data)
     _apply(item, data)
     _sync_holdings_from_item_form(item, data)
+    _log_field_changes(item, before)
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -893,8 +995,10 @@ def update_item(item_id):
 def patch_item(item_id):
     item = _get(item_id)
     data = json_body()
+    before = _edit_before(item, data)
     _apply(item, data)
     _sync_holdings_from_item_form(item, data)
+    _log_field_changes(item, before)
     db.session.commit()
     return jsonify(item_out(item))
 

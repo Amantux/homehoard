@@ -10,6 +10,7 @@ from ..schemas.serializers import checkout_flags, item_out, item_summary, checko
 from ..services.report_dates import DUE_HELP, parse_due, today_local
 from ..timeutil import to_local, utcnow
 from ..services import vault
+from ..services.history import log_event
 from ..services.holdings import lock_item
 
 bp = Blueprint("checkout", __name__)
@@ -54,6 +55,10 @@ def check_out(item_id):
             notes=data.get("notes", ""), due=item.checkout_due, item_id=item.id,
         )
     )
+    # The lend itself, in the same transaction: the item went out to this holder.
+    # A checkout does not change the quantity — the item is still on hand, counted
+    # as it is — so the log records the holder: nobody -> the person.
+    log_event(db.session, item, "checkout", new=item.checked_out_to or None)
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -71,6 +76,7 @@ def update_checkout(item_id):
     if not item.checked_out:
         return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
+    holder_before = item.checked_out_to or None
 
     if "person" in data:
         item.checked_out_to = (data.get("person") or "").strip()
@@ -96,6 +102,11 @@ def update_checkout(item_id):
         if "notes" in data:
             out_entry.notes = data.get("notes") or ""
 
+    # The holder changing hands is the change worth a line — a due-date or notes
+    # tweak is not one. Same transaction as the edit it describes.
+    if (item.checked_out_to or None) != holder_before:
+        log_event(db.session, item, "checkout",
+                  old=holder_before, new=item.checked_out_to or None)
     db.session.commit()
     return jsonify(item_out(item))
 
@@ -108,6 +119,7 @@ def check_in(item_id):
     if not item.checked_out:
         return jsonify({"error": "This item is not checked out."}), 409
     data = request.get_json(silent=True) or {}
+    holder_before = item.checked_out_to or None
     db.session.add(
         CheckoutEntry(
             action="in", person=item.checked_out_to,
@@ -121,6 +133,8 @@ def check_in(item_id):
     # Back home: the checkout snooze ends with the checkout, in the same commit
     # — a stale snooze must never mask the next round. Low stock keeps its own.
     item.checkout_snoozed_until = None
+    # In the same transaction: whoever had it, now nobody.
+    log_event(db.session, item, "checkin", old=holder_before)
     db.session.commit()
     return jsonify(item_out(item))
 

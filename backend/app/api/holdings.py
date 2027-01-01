@@ -11,6 +11,7 @@ from ..auth import login_required, current_group
 from ._scoping import get_owned_or_404
 from ._validation import json_body
 from ..schemas.serializers import holding_out, item_out
+from ..services.history import log_event
 from ..services.holdings import lock_item, resync_item
 from ..services import vault
 from ..utils_validation import QTY_TOO_LARGE, quantity_too_large, to_quantity
@@ -84,6 +85,7 @@ def add_holding(item_id):
     qty, err = _positive_qty(data.get("quantity", 1))
     if err:
         return err
+    before = it.quantity
     # Combine with an existing placement in the same spot rather than creating a
     # second holding row for it (same match as move_holding's destination merge).
     existing = next((h for h in it.holdings
@@ -95,6 +97,11 @@ def add_holding(item_id):
             location_id=location_id, bin_id=bin_id, quantity=qty,
             notes=(data.get("notes") or ""), group_id=it.group_id))
     resync_item(it)
+    if it.quantity != before:
+        # Stock came in through a placement: the item's total, old -> new, in this
+        # transaction — a move between placements conserves the total and logs none.
+        log_event(db.session, it, "restock", field="quantity",
+                  old=before, new=it.quantity)
     db.session.commit()
     return jsonify(item_out(it)), 201
 
@@ -105,6 +112,7 @@ def update_holding(holding_id):
     h = _holding(holding_id)
     lock_item(h.item)
     data = json_body()
+    before = h.item.quantity
     if "binId" in data or "locationId" in data:
         h.location_id, h.bin_id = _placement(data)
     if "quantity" in data:
@@ -115,6 +123,11 @@ def update_holding(holding_id):
     if "notes" in data:
         h.notes = data["notes"] or ""
     resync_item(h.item)
+    if h.item.quantity != before:
+        # The placement edit moved the item's total: old -> new, this transaction.
+        # A notes- or placement-only edit changes no quantity and logs nothing.
+        log_event(db.session, h.item, "restock", field="quantity",
+                  old=before, new=h.item.quantity)
     db.session.commit()
     return jsonify(item_out(h.item))
 
@@ -127,9 +140,15 @@ def delete_holding(holding_id):
     item = h.item
     if len(item.holdings) <= 1:
         return jsonify({"error": "An item must have at least one placement."}), 422
+    before = item.quantity
     db.session.delete(h)
     item.holdings.remove(h)
     resync_item(item)
+    if item.quantity != before:
+        # A placement left with stock takes its quantity out of the total: the
+        # item's, old -> new, in this transaction.
+        log_event(db.session, item, "restock", field="quantity",
+                  old=before, new=item.quantity)
     db.session.commit()
     return jsonify(item_out(item))
 

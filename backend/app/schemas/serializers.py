@@ -253,6 +253,21 @@ def checkout_out(e):
     }
 
 
+def event_out(e):
+    """One line of an item's history, as the timeline reads it: what changed, from
+    what to what, by whom, when. A null stays null — no old value is not the text
+    "None" — and the values are the strings log_event recorded, not re-derived."""
+    return {
+        "id": e.id,
+        "kind": e.kind,
+        "field": e.field,
+        "oldValue": e.old_value,
+        "newValue": e.new_value,
+        "actor": e.actor,
+        "createdAt": iso(e.created_at),
+    }
+
+
 def item_summary(i):
     primary = next((a for a in i.attachments if a.primary), None)
     return {

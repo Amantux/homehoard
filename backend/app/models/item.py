@@ -140,6 +140,9 @@ class Item(IDMixin, TimestampMixin, db.Model):
     checkout_entries = relationship(
         "CheckoutEntry", back_populates="item", cascade="all, delete-orphan"
     )
+    events = relationship(
+        "ItemEvent", back_populates="item", cascade="all, delete-orphan"
+    )
 
 
 class ItemField(IDMixin, TimestampMixin, db.Model):

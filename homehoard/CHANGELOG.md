@@ -33,6 +33,23 @@
 - If you empty the base URL and save, HomeHoard now uses the default server. Before, it kept
   the old address.
 
+## Unreleased
+
+- **Every item keeps a history.** The newest 200 things that happened to it — edits,
+  purchases, restocks, checkouts and check-ins, stocktake adjustments and merges — with
+  who did them and when. Every write records: a placement that adds stock logs a
+  restock, and a save that changes no field adds no entry. The log travels with the
+  item: it goes to the Trash with the item and comes back when you restore it.
+- **An item's history can be read.** `GET /api/v1/items/<id>/events` returns the item's
+  events newest first: what changed, from what to what, by whom, and when. It carries
+  the item's own access: another household's item, an unknown id, a trashed item and a
+  hidden item while the vault is locked all answer 404, and a read-only API key can
+  read it.
+- **The item page has a History tab.** It reads that log in plain language — “Quantity
+  3 -> 5 (bought)”, “Expiry set to 2027-03-01”, “Checked out to Sam” — with who did it
+  and when, newest first. The log loads when you open the tab, and an item with no
+  events yet says so.
+
 ## 1.1.75
 
 - **OpenAI shuts down `gpt-4o-mini` on 14 January 2027, so HomeHoard now uses

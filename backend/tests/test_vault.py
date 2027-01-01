@@ -30,7 +30,7 @@ from app.models import (
     AiSuggestion, Attachment, ChatMessage, ChatSession, Document, Group, Item, Job, QrTag,
     Stocktake, StocktakeLine, User, VaultUnlock,
 )
-from app.services import trash, vault
+from app.services import history, trash, vault
 from app.services.ai.base import ChatResult, ProviderError, ToolCall
 
 
@@ -593,6 +593,7 @@ _SHOWN_WHEN_UNLOCKED = {
     "/api/v1/items/<item_id>",
     "/api/v1/items/<item_id>/attachments/<attachment_id>",
     "/api/v1/items/<item_id>/checkout",
+    "/api/v1/items/<item_id>/events",
     "/api/v1/items/<item_id>/holdings",
     "/api/v1/items/<item_id>/maintenance",
     "/api/v1/items/<item_id>/path",
@@ -746,6 +747,14 @@ def _vault_world(c, app):
         # No route sets these directly, and a marker can't show up from a column left empty.
         row = db.session.get(Item, sid)
         row.sold_to, row.sold_notes, row.search_text, row.import_ref = MARK, MARK, MARK, MARK
+        db.session.commit()
+        # The event log is a table with a path to items like any other: the hidden
+        # item's event, written the way every path writes it — log_event, the only
+        # writer — with the signed-in user as the actor. The marker rides in the new
+        # value, so a route that ever exposes events fails the sweep while locked.
+        g.current_user = db.session.query(User).first()
+        history.log_event(db.session, row, "edit", field="name",
+                          old="Plain Telescope", new=row.name)
         db.session.commit()
         # And two that are in the Trash: a hidden item can be deleted while the vault is open.
         trashed = []
