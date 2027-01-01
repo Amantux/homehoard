@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Photos and downloads now work when sign-in is on.** With sign-in on, which is the default
+  for Docker, item and bin photos did not show and file downloads gave an error. They now
+  work on all pages, also in the printed report.
+- The report now waits for its photos before it prints, so no photo is missing on paper.
+- With sign-in on, you can now download an uploaded video. Before, the video gave an error.
+
 ## 1.1.76
 
 - **A saved AI key goes only to the server that you entered it for.** If you change the

@@ -150,6 +150,9 @@ async function mountReport(path = '/reports/inventory') {
   return { wrapper, router }
 }
 
+// The photos of a report load at once; no test may ask a real server for them.
+beforeEach(() => { vi.stubGlobal('fetch', async () => new Response('', { status: 404 })) })
+
 describe('Report (registry-driven)', () => {
   let wrapper
 
@@ -331,6 +334,31 @@ describe('Report (registry-driven)', () => {
     await csv.trigger('click')
     await flushPromises()
     expect(errorSpy).toHaveBeenCalledWith('Cannot download the CSV file.')
+  })
+})
+
+describe('Report photos', () => {
+  it('fetches every photo with the token and prints only when all are on the page', async () => {
+    vi.resetAllMocks()
+    setActivePinia(createPinia())
+    api.getReport.mockResolvedValue(makeGapReport())
+    const fetchMock = vi.fn(async () => new Response('x', { headers: { 'Content-Type': 'image/png' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = await mountReport('/reports/inventory')
+    await flushPromises()
+    expect(fetchMock.mock.calls).toEqual(['d1', 'd2', 'd3'].map((id) =>
+      ['/api/v1/documents/' + id, expect.objectContaining({ headers: { Authorization: 'tok' } })]))
+
+    const print = wrapper.findAll('button').find((b) => b.text() === 'Loading photos…')
+    expect(print.attributes('disabled')).toBeDefined()
+    const [first, second, third] = wrapper.findAll('.photos img')
+    await first.trigger('load')
+    await second.trigger('load')
+    expect(print.attributes('disabled')).toBeDefined()
+    await third.trigger('error') // a broken photo must not block the print
+    expect(print.attributes('disabled')).toBeUndefined()
+    expect(print.text()).toContain('Print')
+    wrapper.unmount()
   })
 })
 

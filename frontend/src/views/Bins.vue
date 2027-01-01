@@ -1,8 +1,9 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, apiUrl } from '../api'
+import { api } from '../api'
 import { useUI } from '../stores/ui'
+import FileImage from '../components/FileImage.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ErrorState from '../components/ErrorState.vue'
 import { useLoader } from '../components/useLoader'
@@ -76,8 +77,7 @@ async function create() {
   <div v-else-if="bins.length" class="card-grid">
     <div v-for="b in bins" :key="b.id" class="item-card">
       <div class="thumb">
-        <img v-if="b.imageId" :src="apiUrl('/documents/' + b.imageId + '?thumb=1')" alt=""
-             @error="$event.target.style.display='none'" />
+        <FileImage v-if="b.imageId" :path="`/documents/${b.imageId}?thumb=1`" alt=""><span>🗃️</span></FileImage>
         <span v-else>🗃️</span>
       </div>
       <div class="body">

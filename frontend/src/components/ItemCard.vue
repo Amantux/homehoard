@@ -1,21 +1,16 @@
 <script setup>
-import { apiUrl } from '../api'
+import FileImage from './FileImage.vue'
 
-const props = defineProps({ item: { type: Object, required: true } })
-
-function thumb() {
-  if (!props.item.imageId) return null
-  // ?thumb=1 serves the 400px JPEG; the server falls back to the original
-  // for photos that predate the thumbnail pipeline.
-  return apiUrl(`/documents/${props.item.imageId}?thumb=1`)
-}
+defineProps({ item: { type: Object, required: true } })
 </script>
 
 <template>
   <!-- A picture card on a wide screen, a compact row on a phone (the style below). -->
   <div class="item-card item-row" :class="{ split: item.quantityHere !== undefined && item.placementCount > 1 }">
     <div class="thumb" :class="{ 'no-photo': !item.imageId }">
-      <img v-if="item.imageId" :src="thumb()" alt="" @error="$event.target.style.display='none'" />
+      <!-- ?thumb=1 serves the 400px JPEG; the server falls back to the original
+           for photos that predate the thumbnail pipeline. -->
+      <FileImage v-if="item.imageId" :path="`/documents/${item.imageId}?thumb=1`" alt=""><span aria-hidden="true">📦</span></FileImage>
       <span v-else aria-hidden="true">📦</span>
     </div>
     <span v-if="item.checkedOut" class="badge danger out">📤 Out</span>
