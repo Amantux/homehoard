@@ -1,4 +1,6 @@
-# Changelog
+# Changelog (until version 1.0)
+
+> For current releases, see [homehoard/CHANGELOG.md](homehoard/CHANGELOG.md).
 
 All notable changes to HomeHoard are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/);

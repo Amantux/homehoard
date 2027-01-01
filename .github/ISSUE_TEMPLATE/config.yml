@@ -1,0 +1,10 @@
+# Keep blank issues on: the "Report a bug" button in the app opens a filled-in blank
+# issue (frontend/src/utils/bugReport.js). With false, GitHub drops its text.
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/Amantux/homehoard/blob/main/docs/wiki/Troubleshooting.md
+    about: Common problems and how to fix them. Look here first.
+  - name: Report a security problem
+    url: https://github.com/Amantux/homehoard/security/advisories/new
+    about: Private. Do not open a public issue for this.

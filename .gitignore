@@ -21,3 +21,4 @@ frontend/dist/
 
 # Local UI screenshot output (scripts/screenshots.py)
 screenshots/
+!docs/screenshots/

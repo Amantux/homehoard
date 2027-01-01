@@ -1,0 +1,62 @@
+name: Documentation
+
+# Checks the links in the documentation, and copies docs/wiki to the GitHub wiki.
+# Separate from CI/CD on purpose: it never blocks or starts a release.
+
+on:
+  push:
+    branches: [main]
+    paths: ["**.md", "docs/**", "tools/wiki.py", ".github/workflows/wiki.yml"]
+  pull_request:
+    paths: ["**.md", "docs/**", "tools/wiki.py", ".github/workflows/wiki.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: Documentation links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 tools/wiki.py check
+
+  publish:
+    name: Publish the wiki
+    needs: links
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the wiki is a git repository that belongs to this one
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Copy docs/wiki to the GitHub wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIKI: https://github.com/${{ github.repository }}.wiki.git
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          # GitHub makes the wiki repository only when a person saves the first page.
+          if ! git ls-remote "$WIKI" >/dev/null 2>&1; then
+            echo "::warning::The wiki has no first page yet. Save one at https://github.com/${GITHUB_REPOSITORY}/wiki/_new, then run this workflow again."
+            exit 0
+          fi
+          git clone --quiet --depth 1 "$WIKI" wiki
+          # docs/wiki is the source: a page that is not there any more goes away here too.
+          git -C wiki rm --quiet --ignore-unmatch -- '*.md'
+          python3 tools/wiki.py build wiki
+          cd wiki
+          git add -A
+          if git diff --cached --quiet; then echo "The wiki is up to date."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "docs: update from ${GITHUB_SHA::7}"
+          git push --quiet

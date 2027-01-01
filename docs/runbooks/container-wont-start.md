@@ -43,5 +43,6 @@ Go back to the last image that worked (`docs/runbooks/failed-deployment.md`). Op
 and attach the `docker logs` output and the `/ready` body.
 
 **Stop** if the database is damaged and you have no recent backup. Do not delete
-`/data/homehoard.db`. Copy it first
-(`cp /data/homehoard.db /data/homehoard.db.corrupt-$(date +%s)`), then ask for help.
+`/data/homehoard.db`, `-wal` or `-shm`. Stop the container and copy all three first
+(`mkdir -p /data/before-restore && cp /data/homehoard.db* /data/before-restore/`), then
+[ask for help](../../.github/SUPPORT.md).

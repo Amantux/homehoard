@@ -252,7 +252,8 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
           <ol>
             <li>To make a backup, open <strong>Settings → System → Backups</strong> in Home Assistant and make a
               backup that includes the HomeHoard add-on. Do this before you need it.</li>
-            <li>To restore, open <strong>Settings → Add-ons → HomeHoard</strong> and stop the add-on.</li>
+            <li>To restore, open <strong>Settings → Apps → HomeHoard</strong> (<strong>Add-ons</strong> in
+              older versions) and stop HomeHoard.</li>
             <li>Open <strong>Settings → System → Backups</strong> and select the backup.</li>
             <li>Select only the HomeHoard add-on, then restore it.</li>
             <li>Start the add-on and check your items.</li>
@@ -267,10 +268,9 @@ const DOCS = 'https://github.com/Amantux/homehoard/blob/main/'
             contains the file <code>homehoard.db</code>.</p>
           <ol>
             <li>Stop HomeHoard, for example with <code>docker stop homehoard</code>.</li>
-            <li>In the data folder, copy <code>homehoard.db</code> to a safe place.</li>
-            <li>In the data folder, delete <code>homehoard.db-wal</code> and <code>homehoard.db-shm</code> if they
-              are there.</li>
-            <li>Extract the ZIP file into the data folder. Replace <code>homehoard.db</code> and the
+            <li>In the data folder, move <code>homehoard.db</code> to a safe place. If <code>homehoard.db-wal</code>
+              and <code>homehoard.db-shm</code> are there, move them too: they can contain most of your data.</li>
+            <li>Extract the ZIP file into the data folder. If it asks, replace the
               <code>attachments</code> folder.</li>
             <li>Start HomeHoard, for example with <code>docker start homehoard</code>, and check your items.</li>
           </ol>

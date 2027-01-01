@@ -309,6 +309,9 @@ def _register_security_headers(app):
             # instead of being framed, so no other origin is ever embedded.
             "frame-src https://www.youtube-nocookie.com https://player.vimeo.com; "
             "img-src 'self' data: blob:; "
+            # With sign-in on, the page fetches an uploaded video with the token and
+            # plays the blob (frontend/src/utils/files.js).
+            "media-src 'self' blob:; "
             "style-src 'self' 'unsafe-inline'; "
             "script-src 'self'; "
             "connect-src 'self'; "

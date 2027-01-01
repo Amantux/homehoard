@@ -1,13 +1,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, apiUrl } from '../api'
+import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { shortDate } from '../format'
 import { COMPLETENESS_LABELS } from '../completeness'
 import { loadReport, downloadReportCsv, reportEnvelope } from '../utils/report'
 import { severityLabel } from '../utils/severityLabels'
 import { indexById, pathString } from '../locationTree'
+import FileImage from '../components/FileImage.vue'
 import EmptyState from '../components/EmptyState.vue'
 import RowReason from '../components/RowReason.vue'
 
@@ -214,6 +215,9 @@ async function setInsured(it, insured, box = null) {
   }
 }
 
+// A photo that is not on the page yet would be missing on paper.
+const photos = ref([])
+const photosLoading = computed(() => photos.value.some((p) => !p.settled))
 function printPage() { window.print() }
 async function downloadCsv() {
   try { await downloadReportCsv(reportId.value, query.value) }
@@ -227,7 +231,7 @@ async function downloadCsv() {
     <div class="grow"></div>
     <div class="no-print" style="display:flex;flex-wrap:wrap;gap:8px">
       <button class="secondary" @click="downloadCsv">⬇️ CSV</button>
-      <button @click="printPage">🖨️ Print / Save as PDF</button>
+      <button :disabled="photosLoading" @click="printPage">{{ photosLoading ? 'Loading photos…' : '🖨️ Print / Save as PDF' }}</button>
     </div>
   </div>
 
@@ -426,8 +430,7 @@ async function downloadCsv() {
       <h2>Photos ({{ photoItems.length }})</h2>
       <div class="photos">
         <figure v-for="it in photoItems" :key="it.id">
-          <img :src="apiUrl('/documents/' + it.imageId)" alt="" loading="lazy"
-            @error="$event.target.style.display='none'" />
+          <FileImage ref="photos" :path="'/documents/' + it.imageId" alt="" eager />
           <figcaption>{{ it.name }} <span v-if="it.hidden" class="badge no-print">🔒 Hidden</span> · {{ money(it.lineValue) }}</figcaption>
         </figure>
       </div>

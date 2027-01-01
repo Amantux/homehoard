@@ -76,6 +76,15 @@ export function setUnauthorizedHook(fn) {
   unauthorizedHook = fn
 }
 
+// Call this on a 401, with the token that the request sent.
+// A 401 for a token that has since been replaced (e.g. a poll in flight
+// across a password change) is stale: reject it, but keep the fresh session.
+export function endSession(token) {
+  if (getToken() !== token) return
+  setToken(null)
+  if (unauthorizedHook) unauthorizedHook()
+}
+
 async function request(method, path, body, isForm = false) {
   const action = `${method} ${path}`
   try {
@@ -105,12 +114,7 @@ async function send(method, path, body, isForm) {
   } catch (e) {
     throw new ApiError({ status: 0, message: NETWORK_ERROR_MESSAGE })
   }
-  // A 401 for a token that has since been replaced (e.g. a poll in flight
-  // across a password change) is stale: reject it, but keep the fresh session.
-  if (res.status === 401 && getToken() === token) {
-    setToken(null)
-    if (unauthorizedHook) unauthorizedHook()
-  }
+  if (res.status === 401) endSession(token)
   const ct = res.headers.get('content-type') || ''
   const data = ct.includes('application/json') ? await res.json() : await res.text()
   if (!res.ok) throw errorFromResponse(res.status, data)
@@ -150,12 +154,7 @@ export async function streamPost(path, body, onEvent) {
   } catch (e) {
     throw new ApiError({ status: 0, message: NETWORK_ERROR_MESSAGE })
   }
-  // A 401 for a token that has since been replaced (e.g. a poll in flight
-  // across a password change) is stale: reject it, but keep the fresh session.
-  if (res.status === 401 && getToken() === token) {
-    setToken(null)
-    if (unauthorizedHook) unauthorizedHook()
-  }
+  if (res.status === 401) endSession(token)
   if (!res.ok || !res.body) {
     let data = null
     try { data = await res.json() } catch (e) { /* non-JSON: curated message */ }

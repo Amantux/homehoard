@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, apiUrl } from '../api'
+import { api, apiUrl, getToken } from '../api'
 import { money, shortDate, loadCurrency, assetIdText, expiryBadge } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -11,6 +11,9 @@ import { useHidePassphrase } from '../composables/useHidePassphrase'
 import { useVault } from '../stores/vault'
 import QrPanel from '../components/QrPanel.vue'
 import PhotoCapture from '../components/PhotoCapture.vue'
+import FileImage from '../components/FileImage.vue'
+import FileLink from '../components/FileLink.vue'
+import FileVideo from '../components/FileVideo.vue'
 import ErrorState from '../components/ErrorState.vue'
 import TabBar from '../components/TabBar.vue'
 import HeadMenu from '../components/HeadMenu.vue'
@@ -67,7 +70,7 @@ function onBinChange() {
 }
 const primaryImg = computed(() => {
   const a = item.value?.attachments?.find((x) => x.primary)
-  return a ? apiUrl('/documents/' + a.document.id) : null
+  return a ? '/documents/' + a.document.id : null
 })
 
 async function loadAll({ live = false } = {}) {
@@ -380,6 +383,15 @@ async function uploadVideo(ev, entryId = null) {
   }
 }
 
+const streamPath = (v) => v.streamUrl.replace('/api/v1', '')
+// With sign-in on, a new tab cannot load an uploaded video: play it below the task.
+const playing = ref(null)
+function playHere(event, v) {
+  if (v.url || !getToken()) return
+  event.preventDefault()
+  playing.value = playing.value === v.id ? null : v.id
+}
+
 async function removeVideo(v) {
   if (!(await confirm({ title: `Remove “${v.title || 'this video'}”?`, body: 'The item and its history do not change.', confirmLabel: 'Remove video', danger: true }))) return
   try {
@@ -636,7 +648,7 @@ async function addMaint() {
 
         <div v-if="primaryImg || item.attachments.length" class="card item-photo">
           <div class="thumb" style="border-radius:10px;aspect-ratio:1;background:var(--surface-2);display:grid;place-items:center;overflow:hidden">
-            <img v-if="primaryImg" :src="primaryImg" :alt="item.name" style="width:100%;height:100%;object-fit:cover" />
+            <FileImage v-if="primaryImg" :path="primaryImg" :alt="item.name" style="width:100%;height:100%;object-fit:cover"><span style="font-size:48px">📦</span></FileImage>
             <span v-else style="font-size:48px">📦</span>
           </div>
         </div>
@@ -649,7 +661,7 @@ async function addMaint() {
       <div v-if="itemFiles.length" class="card-grid">
         <div v-for="a in itemFiles" :key="a.id" class="item-card" style="cursor:default">
           <div class="thumb">
-            <img v-if="isImage(a)" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
+            <FileImage v-if="isImage(a)" :path="'/documents/'+a.document.id" :alt="a.document.title || 'Attachment photo'"><span>📄</span></FileImage>
             <span v-else>📄</span>
           </div>
           <div class="body">
@@ -661,7 +673,7 @@ async function addMaint() {
                 <option v-for="[kind, name] in kindsFor(a)" :key="kind" :value="kind">{{ name }}</option>
               </select>
               <span v-if="a.primary" class="badge ok">Main photo</span></div>
-            <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
+            <FileLink :path="'/documents/'+a.document.id" :name="a.document.title" class="sub" />
             <button v-if="a.type === 'photo' && !a.primary" type="button" class="secondary sm"
                     @click="makeMain(a)">Make main photo</button>
           </div>
@@ -692,8 +704,11 @@ async function addMaint() {
             <div class="muted" style="font-size:0.8rem">{{ m.description }}</div>
             <div v-if="m.videos && m.videos.length" class="task-videos">
               <a v-for="v in m.videos" :key="v.id"
-                 :href="v.url || apiUrl(v.streamUrl.replace('/api/v1',''))"
+                 :href="v.url || apiUrl(streamPath(v))" @click="playHere($event, v)"
                  target="_blank" rel="noopener noreferrer" class="badge">▶ {{ v.title }}</a>
+              <template v-for="v in m.videos" :key="v.id">
+                <FileVideo v-if="playing === v.id" :path="streamPath(v)" :name="v.document.title" autoplay />
+              </template>
             </div>
             <div class="row" style="gap:8px">
             <button v-if="!m.completedDate && !jobsClosed" class="secondary sm mt-6" :aria-label="`Mark ${m.name} done`"
@@ -740,8 +755,7 @@ async function addMaint() {
 
       <div v-if="itemVideos.length" class="video-list">
         <div v-for="v in itemVideos" :key="v.id" class="video">
-          <video v-if="v.streamUrl" :src="apiUrl(v.streamUrl.replace('/api/v1',''))"
-                 controls preload="metadata"></video>
+          <FileVideo v-if="v.streamUrl" :path="streamPath(v)" :name="v.document.title" />
           <iframe v-else-if="v.embedUrl" :src="v.embedUrl" loading="lazy"
                   allowfullscreen referrerpolicy="no-referrer" title="How-to video"></iframe>
           <a v-else :href="v.url" target="_blank" rel="noopener noreferrer" class="video-link">

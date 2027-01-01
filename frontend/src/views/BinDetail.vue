@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, apiUrl } from '../api'
+import { api } from '../api'
 import { money, loadCurrency } from '../format'
 import { useUI } from '../stores/ui'
 import { useConfirm } from '../composables/useConfirm'
@@ -10,6 +10,8 @@ import { startStocktake } from '../composables/useStocktake'
 import QrPanel from '../components/QrPanel.vue'
 import { findDuplicates } from '../composables/useDuplicateCheck'
 import PhotoCapture from '../components/PhotoCapture.vue'
+import FileImage from '../components/FileImage.vue'
+import FileLink from '../components/FileLink.vue'
 import ErrorState from '../components/ErrorState.vue'
 import TabBar from '../components/TabBar.vue'
 import HeadMenu from '../components/HeadMenu.vue'
@@ -75,7 +77,7 @@ const editing = ref(false)
 
 const primaryImg = computed(() => {
   const a = bin.value?.attachments?.find((x) => x.primary)
-  return a ? apiUrl('/documents/' + a.document.id) : null
+  return a ? '/documents/' + a.document.id : null
 })
 
 async function load() { bin.value = await api.get('/bins/' + id) }
@@ -307,7 +309,7 @@ async function remove() {
     </div>
 
     <div class="page-head detail-head">
-      <img v-if="primaryImg" :src="primaryImg" alt=""
+      <FileImage v-if="primaryImg" :path="primaryImg" alt=""
            style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border)" />
       <h1>🗃️ {{ bin.name }}</h1>
       <span class="badge">{{ money(bin.totalPrice) }}</span>
@@ -405,14 +407,14 @@ async function remove() {
       <div v-if="bin.attachments.length" class="card-grid">
         <div v-for="a in bin.attachments" :key="a.id" class="item-card" style="cursor:default">
           <div class="thumb">
-            <img v-if="a.type==='photo'" :src="apiUrl('/documents/'+a.document.id)" :alt="a.document.title || 'Attachment photo'" />
+            <FileImage v-if="a.type==='photo'" :path="'/documents/'+a.document.id" :alt="a.document.title || 'Attachment photo'"><span>📄</span></FileImage>
             <span v-else>📄</span>
           </div>
           <div class="body">
             <div class="title" style="font-size:0.9rem">{{ a.document.title }}</div>
             <div class="sub">Photo <span v-if="a.primary" class="badge ok">Main photo</span></div>
             <div class="labels">
-              <a :href="apiUrl('/documents/'+a.document.id)" target="_blank" class="sub">Download ↓</a>
+              <FileLink :path="'/documents/'+a.document.id" :name="a.document.title" class="sub" />
               <button class="secondary sm" @click="removeAttachment(a)">Remove</button>
             </div>
           </div>

@@ -5,9 +5,13 @@ move to a new host. These steps are for a standalone install with SQLite.
 
 ## 0. Keep the current database
 ```bash
-# Make a copy before you change anything.
-cp /data/homehoard.db /data/homehoard.db.bad-$(date +%s) 2>/dev/null || true
+# Stop the app, then copy before you change anything. The -wal file can contain most of the data.
+docker stop homehoard
+mkdir -p /data/before-restore && cp /data/homehoard.db* /data/before-restore/
 ```
+
+These steps use `/data` for the data folder on the host. With a Docker volume, use
+[the steps in the guide](../wiki/Backup-and-Restore.md#restore): they run in a container.
 
 ## 1. Select a backup and check it
 ```bash
@@ -21,7 +25,6 @@ If the check fails, try the next older backup. Do not restore a backup that fail
 
 ## 2. Stop the app and restore
 ```bash
-docker stop homehoard                       # HomeHoard is not available now
 # Restore the database and attachments from the backup:
 cp /backups/homehoard-<ts>/homehoard.db /data/homehoard.db
 rm -f /data/homehoard.db-wal /data/homehoard.db-shm   # old WAL from the damaged database

@@ -1,0 +1,20 @@
+name: Idea
+description: Suggest something new or better
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      description: Describe the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How can it work?
+  - type: textarea
+    id: now
+    attributes:
+      label: What do you do now?
