@@ -57,6 +57,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   SQLite databases are brought up to the baseline and adopted automatically on
   first start — no manual migration. Connection pooling uses `pool_pre_ping` so a
   dropped remote-Postgres connection is recycled transparently.
+- `POST /restock/<item_id>/restocked` — the restock list's "Bought" button and the
+  Home Assistant one-tap — takes an optional `expiresOn`: a fresh expiry date for
+  the stock just bought, parsed like the item form's (date-only, a full ISO
+  datetime or a `Z` suffix) and stored in the same commit as the quantity add and
+  the snooze clear, so the response's `expiresOn`/`isExpiringSoon` already reflect
+  it. Absent, `null` or empty keeps the stored date — unlike the item write path,
+  where an explicit null clears — and a value that is not a date answers 422
+  before anything is written, after the existing refusals have fired.
 
 ---
 

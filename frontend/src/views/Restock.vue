@@ -11,7 +11,7 @@ import SnoozeControl from '../components/SnoozeControl.vue'
 import { headerFor } from '../utils/reason'
 import { useLoader } from '../components/useLoader'
 import { useSnooze } from '../components/useSnooze'
-import { isSnoozed } from '../utils/snooze'
+import { isSnoozed, localToday } from '../utils/snooze'
 
 // One tap writes stock with no confirmation, so the row under the pointer must be
 // the row the user aimed at. A list that moved on every tap put the NEXT item under
@@ -30,6 +30,7 @@ const rows = ref([])
 const busy = ref({})        // item id -> the label its button shows while a write is pending
 const bought = ref({})      // item id -> { res, before }: POST response + row as it was, while held
 const amounts = ref({})     // item id -> the amount the user entered, as text, until it is bought
+const freshDates = ref({})  // item id -> the new expiry date the user picked or cleared, as text, until it is bought
 const multiPlaced = ref({}) // item id -> true once the server refused a tap (several placements)
 const lastClick = {}        // item id -> when its button was last clicked
 let lastTap = 0             // when a tap or Undo last started
@@ -69,6 +70,11 @@ const buttonLabel = (r) => busy.value[r.id] || (bought.value[r.id] ? 'Undo' : `B
 // Every row here is low; the server flags the ones also expiring soon (same
 // window as the digest), so the badge and the row flag share that one answer.
 const expiry = (r) => (r.isExpiringSoon ? expiryBadge(r.expiresOn) : null)
+// The expiry date this row's tap stores: what its date input shows — today's
+// local date until the user picks another day, empty when they clear it (and
+// then the server keeps the stored date). Rows without an expiry have no
+// input, and store no date.
+const freshDate = (r) => (r.expiresOn ? freshDates.value[r.id] ?? localToday() : null)
 
 // The server's list, fitted to the slots on screen: numbers update, newly low items
 // join at the end, and a row only leaves if something else took it off the list. A
@@ -132,9 +138,18 @@ async function markBought(r) {
   try {
     // The number on the button, not "whatever you suggest by now": the tap says
     // "I bought this many", and another client may have moved the suggestion.
-    const res = await api.post(`/restock/${r.id}/restocked`, { quantity: amountOf(r) })
+    // An expiry row also carries the date its input shows; a cleared input
+    // names no date, and the server keeps the one it has.
+    const expiresOn = freshDate(r)
+    const res = await api.post(`/restock/${r.id}/restocked`, {
+      quantity: amountOf(r),
+      ...(expiresOn ? { expiresOn } : {}),
+    })
     writesDone++
     delete amounts.value[r.id]
+    // The next purchase of this row defaults to a fresh today, not the date
+    // just used: a still-low row is bought again, and its stock is new again.
+    delete freshDates.value[r.id]
     refresh()
     // The response IS the row's new state, and no refresh can move it. So the
     // confirmation doesn't depend on that refresh ever coming back.
@@ -238,10 +253,22 @@ async function undoBought(r) {
           <td class="buy" @click.stop>
             <span v-if="bought[r.id]" class="badge ok">Added {{ bought[r.id].res.bought }}</span>
             <span v-else-if="multiPlaced[r.id]" class="badge warn">＋{{ r.suggestedQuantity }}</span>
-            <input v-else :id="'amount-' + r.id" type="number" inputmode="decimal" min="0" step="any"
-                   :value="amountText(r)" :readonly="!!busy[r.id]" :aria-label="`Amount bought of ${r.name}`"
-                   @input="amounts[r.id] = $event.target.value" @focus="$event.target.select()"
-                   @keydown.enter.prevent="enterAmount(r, $event)" />
+            <template v-else>
+              <input :id="'amount-' + r.id" type="number" inputmode="decimal" min="0" step="any"
+                     :value="amountText(r)" :readonly="!!busy[r.id]" :aria-label="`Amount bought of ${r.name}`"
+                     @input="amounts[r.id] = $event.target.value" @focus="$event.target.select()"
+                     @keydown.enter.prevent="enterAmount(r, $event)" />
+              <!-- Expiry rows only — the server flags exactly the rows that carry
+                   a date. Beside the amount, in this cell and not the button's:
+                   that cell hands keyboard focus to one element per row, and
+                   counts on it. The stops keep a touch on the date from being
+                   read as a gesture on the row. -->
+              <input v-if="r.expiresOn" :id="'fresh-' + r.id" type="date"
+                     :value="freshDate(r)" :readonly="!!busy[r.id]"
+                     :aria-label="`New expiry date for ${r.name}`"
+                     @click.stop @pointerdown.stop
+                     @input="freshDates[r.id] = $event.target.value" />
+            </template>
           </td>
           <!-- @click.stop like every action inside a clickable row: without it,
                recording a purchase would ALSO navigate to the item. -->
@@ -271,6 +298,9 @@ async function undoBought(r) {
 .counts-header { margin: -14px 0 14px; }
 .restock-table .badge { white-space: nowrap; }
 .buy input { width: 84px; min-height: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+/* The date field needs its natural width: a squeezed date input clips its own
+   value, which is the one thing it exists to show. */
+.buy input[type="date"] { width: 10.5em; text-align: left; }
 .act { text-align: right; }
 .old-stock { display: block; font-size: 0.82rem; }
 .restock-table tr.done td { color: var(--muted); }
@@ -292,6 +322,9 @@ async function undoBought(r) {
   .what { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .buy, .act { padding-top: 10px; align-self: center; }
   .buy { grid-column: 1; }
+  /* Two fields on one line (amount and, on expiry rows, the new date) would
+     push the Bought button off a narrow card: let them wrap instead. */
+  .buy { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
   .act { grid-column: 2 / -1; }
   .buy input { min-height: 44px; }
   .act button { width: 100%; min-height: 44px; }
