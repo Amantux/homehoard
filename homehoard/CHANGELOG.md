@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A notifier that stops answering can no longer hang HomeHoard.** Every notification send —
+  the alert digest and the notifiers Test button — now runs under a hard 10-second deadline. An
+  endpoint that does not answer in time is recorded as a timeout (dispatch) or answered with an
+  error (Test button), and the remaining notifiers are still sent to.
+
 ## 1.1.78
 
 - **Photos and downloads now work when sign-in is on.** With sign-in on, which is the default
