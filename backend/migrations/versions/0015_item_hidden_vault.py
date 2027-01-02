@@ -92,7 +92,8 @@ def downgrade() -> None:
     if is_sqlite:
         with op.get_context().autocommit_block():
             for table in ("items", "groups"):
-                op.execute(f'DROP TABLE IF EXISTS "_alembic_tmp_{table}"')
+                op.execute("DROP TABLE IF EXISTS " + bind.dialect.identifier_preparer
+                           .quote_identifier(f"_alembic_tmp_{table}"))
             op.execute("PRAGMA foreign_keys=OFF")
     try:
         if "ix_items_hidden" in _indexes("items"):

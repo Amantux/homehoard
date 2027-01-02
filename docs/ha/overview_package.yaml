@@ -1,17 +1,16 @@
 # HomeHoard — Overview helpers & scripts
 # =======================================
-# Powers the "quick actions" on the HomeHoard Overview dashboard: a query box
-# that runs locate / contents, and an item box that checks things out / in.
-# The HomeHoard *services* already exist (from the HACS integration); these are
-# just input helpers + thin scripts that call them and show the spoken answer.
+# Input helpers and scripts for the HomeHoard Overview dashboard: one box finds an
+# item or shows what is inside a bin or location, one box checks items out or in.
+# The scripts call the services of the HACS integration and show the answer.
 #
-# Install (packages — recommended):
-#   1. In configuration.yaml, make sure you have:
+# Install as a package (recommended):
+#   1. In configuration.yaml, add:
 #        homeassistant:
 #          packages: !include_dir_named packages
 #   2. Copy this file to  <config>/packages/homehoard_overview.yaml
 #   3. Restart Home Assistant.
-# (Or paste the input_text: and script: blocks into your existing config.)
+# Or paste the input_text: and script: blocks into your configuration.
 
 input_text:
   homehoard_query:

@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useUI } from '../stores/ui'
 import { useJobRunner } from '../composables/useJobRunner'
 import ErrorState from '../components/ErrorState.vue'
+import ModelNotice, { sameServer } from '../components/ModelNotice.vue'
 
 const ui = useUI()
 
@@ -23,6 +24,9 @@ const aiModels = ref([])
 const aiSaving = ref(false)
 const aiLoadingModels = ref(false)
 const canEditAi = ref(false)
+// Only an owner can start a background task, so only an owner sees the buttons.
+const isOwner = ref(false)
+onMounted(async () => { try { isOwner.value = !!(await api.get('/me')).isOwner } catch { /* the buttons stay hidden */ } })
 const aiLoadError = ref('')
 
 // Ollama + OpenAI point at a server (base URL); Claude + Ollama Cloud are hosted
@@ -30,6 +34,45 @@ const aiLoadError = ref('')
 const needsBaseUrl = computed(() => ['ollama', 'openai'].includes(aiForm.value.provider))
 // Providers whose models we can enumerate from the server, incl. Ollama Cloud.
 const canListModels = computed(() => ['ollama', 'ollama_cloud', 'openai'].includes(aiForm.value.provider))
+
+// What the form shows at first for the selected provider: what is in use, also when that
+// comes from the add-on options. Untouched, it is not sent, so it keeps following those.
+const aiShown = computed(() => (aiForm.value.provider === ai.value.provider
+  ? ai.value : ai.value.connections?.[aiForm.value.provider]) || {})
+// A typed key always goes with the address in the box. An emptied box means the default server.
+const aiAddress = () => (needsBaseUrl.value
+  && (aiForm.value.apiKey || aiForm.value.baseUrl !== (aiShown.value.baseUrl || ''))
+  ? { baseUrl: aiForm.value.baseUrl } : {})
+// A key goes only to the server it was entered for. The page says so before Save, for the
+// address in the box; `at` is where a blank one leads.
+function originOf(url) {
+  try { const u = new URL(url.trim()); return u.protocol.startsWith('http') ? u.origin : '' } catch { return '' }
+}
+function keyNote(typed, baseUrl, at, keyServers) {
+  const server = baseUrl ? originOf(baseUrl) : at
+  if (typed || !server || !keyServers?.length || keyServers.includes(server)) return ''
+  return `The API key is for ${keyServers[0]}. HomeHoard does not send it to ${server}. If this server needs a key, enter it here. It replaces a saved key.`
+}
+const aiKeyNote = computed(() => {
+  const conn = ai.value.connections?.[aiForm.value.provider]
+  return keyNote(aiForm.value.apiKey, aiForm.value.baseUrl,
+    conn?.defaultServer, conn?.keyServers)
+})
+// A task uses its own key, or chat's for the same provider, whichever is for its server.
+function jobKeyNote(area) {
+  const v = jobAi.value[area]
+  if (!v.provider) return ''        // same as chat, which has its own note
+  const chat = ai.value.connections?.[v.provider]
+  const own = v.clearApiKey ? [] : v.keyServers || []
+  // Claude has no address of its own: one left in the box does nothing.
+  return keyNote(v.apiKey, v.provider === 'claude' ? '' : v.baseUrl, chat?.server, [...own, ...(chat?.keyServers || [])])
+}
+
+// Where a blank address of a task leads: the saved server of its provider.
+function jobUrlHint(area) {
+  const at = ai.value.connections?.[jobAi.value[area].provider]?.server
+  return at ? `server URL (blank = ${at})` : 'server URL (optional)'
+}
 
 async function loadAi() {
   aiLoadError.value = ''
@@ -42,7 +85,7 @@ async function loadAi() {
     canEditAi.value = false
     // 403 = not the instance admin: hide the card. Anything else is a real
     // failure the admin needs to see, not a silently missing card.
-    if (e.status !== 403) aiLoadError.value = e.message || 'Could not load the AI settings.'
+    if (e.status !== 403) aiLoadError.value = e.message || 'Cannot load the AI settings.'
   }
 }
 
@@ -57,15 +100,15 @@ async function loadChatDefault() {
   chatLoadError.value = ''
   try { chatStreamDefault.value = !!(await api.get('/settings/chat')).stream } catch (e) {
     // 403 = not allowed to read it: keep the default (the card is hidden anyway).
-    if (e.status !== 403) chatLoadError.value = 'Couldn’t load the chat default. ' + (e.message || 'Check your connection and try again.')
+    if (e.status !== 403) chatLoadError.value = 'Cannot load the chat setting. ' + (e.message || 'Check your connection, then try again.')
   }
 }
 async function saveChatDefault(on) {
   chatSaving.value = true
   try {
     chatStreamDefault.value = !!(await api.put('/settings/chat', { stream: on })).stream
-    ui.toast('Saved chat default')
-  } catch (e) { ui.error(e.message || 'Could not save') } finally { chatSaving.value = false }
+    ui.toast('Chat setting saved')
+  } catch (e) { ui.error(e.message || 'Cannot save the settings.') } finally { chatSaving.value = false }
 }
 onMounted(loadChatDefault)
 
@@ -76,14 +119,19 @@ const jobAi = ref({ enrich: blankJobArea(), organize: blankJobArea() })
 const jobAiSaving = ref(false)
 const jobAiLoadError = ref('')   // non-403 load failure: Save stays disabled (see chatLoadError)
 const JOB_AREAS = [
-  { k: 'enrich', l: 'Enrichment (descriptions)' },
-  { k: 'organize', l: 'Background (auto-categorize + groupings)' },
+  { k: 'enrich', l: 'AI descriptions' },
+  { k: 'organize', l: 'AI organize (labels and groupings)' },
 ]
+const jobSaved = ref({})         // the last answer, to tell what was edited
+function setJobAi(v) {
+  jobAi.value = v
+  jobSaved.value = structuredClone(v)
+}
 async function loadJobAi() {
   jobAiLoadError.value = ''
-  try { jobAi.value = await api.get('/settings/ai/jobs') } catch (e) {
+  try { setJobAi(await api.get('/settings/ai/jobs')) } catch (e) {
     // 403 = admin-only: keep the defaults (the card is hidden anyway).
-    if (e.status !== 403) jobAiLoadError.value = 'Couldn’t load the background-task AI settings. ' + (e.message || 'Check your connection and try again.')
+    if (e.status !== 403) jobAiLoadError.value = 'Cannot load the AI settings for background tasks. ' + (e.message || 'Check your connection, then try again.')
   }
 }
 async function saveJobAi() {
@@ -96,11 +144,11 @@ async function saveJobAi() {
       const v = jobAi.value[a]
       body[a] = { provider: v.provider, model: v.model, baseUrl: v.baseUrl }
       if (v.apiKey) body[a].apiKey = v.apiKey
-      if (v.clearApiKey) body[a].clearApiKey = true
+      else if (v.clearApiKey) body[a].clearApiKey = true
     }
-    jobAi.value = await api.put('/settings/ai/jobs', body)
-    ui.toast('Saved background-task AI')
-  } catch (e) { ui.error(e.message || 'Could not save') } finally { jobAiSaving.value = false }
+    setJobAi(await api.put('/settings/ai/jobs', body))
+    ui.toast('AI settings for background tasks saved')
+  } catch (e) { ui.error(e.message || 'Cannot save the settings.') } finally { jobAiSaving.value = false }
 }
 
 function clearJobKey(area) {
@@ -120,40 +168,33 @@ async function listJobModels(area) {
   try {
     const r = await api.post('/settings/ai/models', { provider: jobAi.value[area].provider })
     jobModels.value[area] = r.models || []
-    if (!jobModels.value[area].length) ui.toast('No models reported — type the model name.')
-  } catch (e) { ui.error(e.message || 'Could not list models') } finally { jobModelsLoading.value[area] = false }
+    if (!jobModels.value[area].length) ui.toast('The server gave no models. Enter the model name.')
+  } catch (e) { ui.error(e.message || 'Cannot list the models.') } finally { jobModelsLoading.value[area] = false }
 }
 async function loadAiModels() {
   aiLoadingModels.value = true
   try {
     const r = await api.post('/settings/ai/models', {
-      provider: aiForm.value.provider, baseUrl: aiForm.value.baseUrl, apiKey: aiForm.value.apiKey })
+      provider: aiForm.value.provider, ...aiAddress(), apiKey: aiForm.value.apiKey })
     aiModels.value = r.models || []
-    if (!aiModels.value.length) ui.toast('No models returned — check the URL/key, or type the model name.')
-  } catch (e) { ui.error(e.message || 'Could not list models') } finally { aiLoadingModels.value = false }
+    if (!aiModels.value.length) ui.toast('The server gave no models. Check the URL and the API key, or enter the model name.')
+  } catch (e) { ui.error(e.message || 'Cannot list the models.') } finally { aiLoadingModels.value = false }
 }
-// Switching provider: drop the previous provider's URL/model/key from the form so
-// they can't be saved under the new provider's namespace. (Save also omits blanks.)
+// Switching provider: show the new one's saved URL and model, so the previous provider's
+// can't be saved under its namespace.
 watch(() => aiForm.value.provider, (next, prev) => {
   if (prev === undefined || next === prev) return
-  // Returning to the currently-saved provider restores its loaded values.
-  if (next === ai.value.provider) {
-    aiForm.value.baseUrl = ai.value.baseUrl
-    aiForm.value.model = ai.value.model
-  } else {
-    aiForm.value.baseUrl = ''
-    aiForm.value.model = ''
-  }
+  aiForm.value.baseUrl = aiShown.value.baseUrl || ''
+  aiForm.value.model = aiShown.value.model || ''
   aiForm.value.apiKey = ''
 })
 
 function _aiPayload(extra = {}) {
-  // Always send the provider; send URL/model/keys only when non-blank, so an
-  // untouched field never overwrites or cross-pollutes a saved value.
+  // Always send the provider; send the model only when changed and keys only when non-blank,
+  // so an untouched field never overwrites a saved value. The URL: see aiAddress.
   const f = aiForm.value
-  const p = { provider: f.provider, ...extra }
-  if (f.baseUrl) p.baseUrl = f.baseUrl
-  if (f.model) p.model = f.model
+  const p = { provider: f.provider, ...aiAddress(), ...extra }
+  if (f.model && f.model !== aiShown.value.model) p.model = f.model
   if (f.apiKey) p.apiKey = f.apiKey
   if (f.ollamaSearchKey) p.ollamaSearchKey = f.ollamaSearchKey
   return p
@@ -162,17 +203,19 @@ async function saveAi() {
   aiSaving.value = true
   try {
     ai.value = await api.put('/settings/ai', _aiPayload())
+    aiForm.value.baseUrl = ai.value.baseUrl
     aiForm.value.apiKey = ''
     aiForm.value.ollamaSearchKey = ''
     ui.toast('AI provider saved')
-  } catch (e) { ui.error(e.message || 'Save failed') } finally { aiSaving.value = false }
+  } catch (e) { ui.error(e.message || 'Cannot save the AI provider.') } finally { aiSaving.value = false }
 }
 async function clearAiKey() {
   try {
     ai.value = await api.put('/settings/ai', _aiPayload({ clearApiKey: true }))
+    aiForm.value.baseUrl = ai.value.baseUrl
     aiForm.value.apiKey = ''
-    ui.toast('Saved API key cleared')
-  } catch (e) { ui.error(e.message || 'Could not clear key') }
+    ui.toast('API key deleted')
+  } catch (e) { ui.error(e.message || 'Cannot delete the API key.') }
 }
 
 // ── Cross-app sync: copy this app's AI config to Edibl / myMeal as a code string.
@@ -206,25 +249,28 @@ function copyAiSettings() {
     btoa(unescape(encodeURIComponent(JSON.stringify(cfg))))
   navigator.clipboard.writeText(str).then(
     () => { syncKeyInput.value = ''
-      ui.toast(withKey ? 'Copied with API key — treat it like a password'
-        : 'Copied — paste into your other apps’ Settings') },
-    () => ui.error('Could not copy to clipboard'))
+      ui.toast(withKey ? 'Copied with the API key. Keep this code secret, like a password.'
+        : 'Copied. Paste the code into your other apps.') },
+    () => ui.error('Cannot copy to the clipboard.'))
 }
 async function applyAiSettings() {
   const raw = (syncPasteInput.value || '').trim()
   const prefix = ['AICFG1:', 'AICFG2:'].find((p) => raw.startsWith(p))
-  if (!prefix) { ui.error('That doesn’t look like an AI-settings code.'); return }
+  if (!prefix) { ui.error('This is not an AI settings code. It must start with AICFG1: or AICFG2:.'); return }
   let cfg
   try { cfg = JSON.parse(decodeURIComponent(escape(atob(raw.slice(prefix.length))))) }
-  catch { ui.error('Couldn’t read that code — copy it again.'); return }
-  if (!cfg || !cfg.provider) { ui.error('That code has no provider.'); return }
+  catch { ui.error('Cannot read this code. Copy it again.'); return }
+  if (!cfg || !cfg.provider) { ui.error('This code has no AI provider.'); return }
   syncApplying.value = true
   try {
     // Provider / URL / model — blanks omitted (match saveAi). The key is only
     // sent when the code carried one (AICFG2); blank leaves the stored key as-is.
     const hasKey = typeof cfg.apiKey === 'string' && !!cfg.apiKey.trim()
     const p = { provider: cfg.provider }
+    // A key in a code without an address is for the provider's own server, not for the
+    // address in use here.
     if (cfg.baseUrl) p.baseUrl = cfg.baseUrl
+    else if (hasKey) p.baseUrl = cfg.provider === 'openai' ? 'https://api.openai.com/v1' : ''
     if (cfg.model) p.model = cfg.model
     if (hasKey) p.apiKey = cfg.apiKey.trim()
     await api.put('/settings/ai', p)
@@ -242,8 +288,8 @@ async function applyAiSettings() {
     await loadJobAi()
     syncPasteInput.value = ''
     ui.toast(hasKey ? 'AI settings and API key applied.'
-      : 'AI settings applied — add this app’s API key if the provider needs one.')
-  } catch (e) { ui.error(e.message || 'Could not apply settings.') } finally { syncApplying.value = false }
+      : 'AI settings applied. If the provider needs an API key, enter it here.')
+  } catch (e) { ui.error(e.message || 'Cannot apply the settings.') } finally { syncApplying.value = false }
 }
 onMounted(loadAi)
 
@@ -271,7 +317,7 @@ async function startEnrich() {
   try {
     enrichJob.value = await api.post('/jobs/enrich', body)
     pollEnrich()
-  } catch (e) { ui.error(e.message || 'Could not start enrichment.') }
+  } catch (e) { ui.error(e.message || 'Cannot start AI descriptions.') }
   finally { enrichStarting.value = false }
 }
 let enrichPollFails = 0
@@ -283,12 +329,12 @@ async function pollEnrich() {
     enrichPollFails = 0
     if (enrichJob.value.status === 'done') {
       const r = enrichJob.value.result || {}
-      ui.toast(`Described ${r.described ?? 0} item(s).` +
-        (r.remaining ? ` ${r.remaining} still missing — run again to continue.` : ''))
+      ui.toast(`Items described: ${r.described ?? 0}.` +
+        (r.remaining ? ` Items without a description: ${r.remaining}. Start again to continue.` : ''))
       return
     }
     if (enrichJob.value.status === 'error') {
-      ui.error(enrichJob.value.error || 'Enrichment failed.')
+      ui.error(enrichJob.value.error || 'AI descriptions stopped with an error.')
       return
     }
   } catch (e) {
@@ -296,7 +342,7 @@ async function pollEnrich() {
     // than spinning forever.
     if (++enrichPollFails >= 5) {
       enrichJob.value = null
-      ui.error('Lost track of the enrichment job.')
+      ui.error('Cannot read the status of AI descriptions. The job can still be in progress.')
       return
     }
   }
@@ -312,7 +358,7 @@ async function resumeEnrich() {
     const active = (r.items || []).find(j => ['pending', 'running'].includes(j.status))
     if (active) { enrichJob.value = active; pollEnrich() }
   } catch (e) {
-    if (e.status !== 403) enrichResumeError.value = 'Couldn’t check for a running enrichment job. ' + (e.message || 'Check your connection and try again.')
+    if (e.status !== 403) enrichResumeError.value = 'Cannot check if AI descriptions are in progress. ' + (e.message || 'Check your connection, then try again.')
   }
 }
 onMounted(resumeEnrich)
@@ -324,16 +370,16 @@ const {
   start: startCategorize, resume: resumeCategorize, stop: stopCategorize,
 } = useJobRunner('categorize', {
   onDone: (j) => j.status === 'error'
-    ? ui.error(j.error || 'Categorize failed.')
-    : ui.toast(`Categorize: ${j.result?.applied ?? 0} applied, ${j.result?.queued ?? 0} to review.`),
+    ? ui.error(j.error || 'Auto-categorize stopped with an error.')
+    : ui.toast(`Labels added: ${j.result?.applied ?? 0}. Labels to review: ${j.result?.queued ?? 0}.`),
 })
 const {
   starting: cluStarting, active: cluActive,
   start: startCluster, resume: resumeCluster, stop: stopCluster,
 } = useJobRunner('cluster', {
   onDone: (j) => j.status === 'error'
-    ? ui.error(j.error || 'Clustering failed.')
-    : ui.toast(`Found ${j.result?.proposed ?? 0} grouping(s) to review.`),
+    ? ui.error(j.error || 'Propose groupings stopped with an error.')
+    : ui.toast(`Groupings to review: ${j.result?.proposed ?? 0}.`),
 })
 const organizeForm = ref({ note: '', model: '' })
 function organizeBody() {
@@ -346,10 +392,10 @@ onMounted(() => { resumeCategorize(); resumeCluster() })
 onUnmounted(() => { stopCategorize(); stopCluster() })
 
 const actions = [
-  { p: 'ensure-asset-ids', l: 'Ensure asset IDs', d: 'Assign missing asset IDs' },
-  { p: 'ensure-import-refs', l: 'Ensure import refs', d: 'Backfill import references' },
-  { p: 'zero-item-time-fields', l: 'Zero time fields', d: 'Strip time from date fields' },
-  { p: 'set-primary-photos', l: 'Set primary photos', d: 'Pick a primary photo per item' },
+  { p: 'ensure-asset-ids', l: 'Ensure asset IDs', d: 'Give an asset ID to each item that has none.' },
+  { p: 'ensure-import-refs', l: 'Ensure import refs', d: 'Give an import reference to each item that has none.' },
+  { p: 'zero-item-time-fields', l: 'Zero time fields', d: 'Remove the time from the dates of each item.' },
+  { p: 'set-primary-photos', l: 'Set primary photos', d: 'If an item has photos but no primary photo, use its first photo.' },
 ]
 </script>
 
@@ -363,14 +409,13 @@ const actions = [
 
   <div v-else-if="canEditAi" class="card">
     <h2>AI provider</h2>
-    <p class="muted">The LLM or local SLM used for chat and tooling (AI descriptions,
-      barcode identify). Set it here (overrides the add-on options) or in the add-on
-      configuration. Pick <strong>OpenAI-compatible</strong> and a base URL to use a local
-      model server (LM Studio, vLLM, llama.cpp, Ollama's <code>/v1</code>).</p>
+    <p class="muted">HomeHoard uses this AI model for chat, AI descriptions and barcode names. The settings here
+      replace the add-on options. To use a local model server (LM Studio, vLLM, llama.cpp or the
+      Ollama <code>/v1</code> address), select <strong>OpenAI-compatible</strong> and enter its base URL.</p>
     <label class="field-narrow">
       <span class="muted txt-sm">Provider</span>
       <select v-model="aiForm.provider" class="input-block">
-        <option value="">Disabled</option>
+        <option value="">Off</option>
         <option v-for="p in ai.validProviders" :key="p" :value="p">{{ PROVIDER_LABELS[p] || p }}</option>
       </select>
     </label>
@@ -381,8 +426,8 @@ const actions = [
         class="input-block" />
     </label>
     <p v-if="aiForm.provider === 'ollama_cloud'" class="muted" style="font-size:0.8rem;max-width:520px;margin:-2px 0 10px">
-      Ollama's hosted cloud — pinned to <code>ollama.com</code>. Paste your ollama.com API key below,
-      then <em>List models</em> to pick one.
+      Ollama Cloud always uses <code>ollama.com</code>. Enter your ollama.com API key below. Then select
+      <em>List models</em> to see the models.
     </p>
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">Model</span>
@@ -392,23 +437,25 @@ const actions = [
         :disabled="aiLoadingModels" @click="loadAiModels">
         {{ aiLoadingModels ? 'Listing…' : 'List models' }}</button>
     </label>
+    <ModelNotice v-if="sameServer(aiForm, ai)" v-model="aiForm.model" :notice="ai.modelNotice"
+      :saved="ai.model" class="field-narrow" />
     <label v-if="aiForm.provider" class="field-narrow">
       <span class="muted txt-sm">API key</span>
       <input v-model="aiForm.apiKey" type="password"
         :placeholder="aiForm.provider === 'ollama' ? 'optional for a local server'
           : (aiForm.provider === 'ollama_cloud' ? 'ollama.com API key (required)' : 'provider API key')"
         class="input-block" />
-      <span v-if="ai.apiKeySet" class="muted" style="font-size:0.78rem">A key is saved — leave blank to keep it.
-        <a href="#" style="color:var(--danger)" @click.prevent="clearAiKey">Clear saved key</a></span>
+      <span v-if="ai.apiKeySet" class="muted" style="font-size:0.78rem">A key is saved. Leave this blank to keep it.
+        <a href="#" style="color:var(--danger-text)" @click.prevent="clearAiKey">Delete saved key</a></span>
+      <span v-if="aiKeyNote" class="key-note txt-sm" style="display:block;color:var(--danger-text)">{{ aiKeyNote }}</span>
     </label>
     <label class="field-narrow">
-      <span class="muted txt-sm">Ollama web-search key (for enrichment)</span>
+      <span class="muted txt-sm">Ollama web search key (for AI descriptions)</span>
       <input v-model="aiForm.ollamaSearchKey" type="password" placeholder="ollama.com API key"
         class="input-block" />
-      <span v-if="ai.hasSearchKey" class="muted" style="font-size:0.78rem">A key is saved — leave blank to keep it.</span>
+      <span v-if="ai.hasSearchKey" class="muted" style="font-size:0.78rem">A key is saved. Leave this blank to keep it.</span>
     </label>
-    <p class="muted" style="font-size:0.8rem;max-width:520px">Enrichment's <em>web search</em> uses
-      Ollama's hosted search (ollama.com) regardless of the provider above; the provider only
+    <p class="muted" style="font-size:0.8rem;max-width:520px">AI descriptions always use the Ollama web search (ollama.com). The provider above only
       writes the description.</p>
     <div class="row" style="justify-content:flex-end;max-width:520px">
       <button :disabled="aiSaving" @click="saveAi">{{ aiSaving ? 'Saving…' : 'Save' }}</button>
@@ -416,20 +463,20 @@ const actions = [
   </div>
 
   <div v-if="canEditAi" class="card">
-    <h2>Sync to your other apps</h2>
-    <p class="muted w-narrow">Deploying Edibl, HomeHoard, and myMeal together? Copy this
-      app's AI settings — provider, URL, model, streaming default, and background-task models — and paste
-      the code into the other apps so you configure the LLM once. By default <strong>the API key is
-      not included</strong>; add each app's key separately, or opt in below to embed it.</p>
+    <h2>Copy AI settings to your other apps</h2>
+    <p class="muted w-narrow">If you also use Edibl or myMeal, you can use the same AI settings there. Copy the code
+      here, then paste it into the other app. The code contains the provider, URL, model, chat setting
+      and background task models. <strong>It does not contain the API key</strong> unless you select
+      that below.</p>
     <label style="display:flex;gap:8px;align-items:center;max-width:520px">
       <input type="checkbox" class="w-auto" v-model="syncIncludeKey" />
-      <span>Also include my API key in the code</span>
+      <span>Include my API key in the code</span>
     </label>
     <div v-if="syncIncludeKey" class="w-narrow mt-8">
-      <input aria-label="API key to embed" type="password" v-model="syncKeyInput" placeholder="Paste the API key to embed"
+      <input aria-label="API key to include" type="password" v-model="syncKeyInput" placeholder="Paste the API key"
         autocomplete="off" style="width:100%" />
-      <p class="muted" style="font-size:0.85rem;margin-top:4px">Your API key will be embedded in the
-        copied text — treat it like a password and only paste it into your own apps.</p>
+      <p class="muted" style="font-size:0.85rem;margin-top:4px">The copied code contains your API key. Keep it secret, like a password. Paste it only
+        into your own apps.</p>
     </div>
     <div class="row w-narrow mt-8">
       <button class="secondary" @click="copyAiSettings">📋 Copy AI settings</button>
@@ -446,25 +493,23 @@ const actions = [
 
   <div v-if="canEditAi" class="card">
     <h2>Chat</h2>
-    <p class="muted">Household default for how chat replies arrive. <strong>Stream</strong>
-      shows the answer as it's written; <strong>classic</strong> shows it all at once.</p>
+    <p class="muted">This setting is for everyone who uses this HomeHoard. If it is on, you see each reply
+      while the AI writes it. If it is off, you see the full reply at the end.</p>
     <ErrorState v-if="chatLoadError" :message="chatLoadError" @retry="loadChatDefault" />
     <label style="display:flex;gap:8px;align-items:center;max-width:520px">
       <input type="checkbox" class="w-auto" :checked="chatStreamDefault" :disabled="chatSaving || !!chatLoadError"
         @change="saveChatDefault($event.target.checked)" />
-      <span>Stream chat responses by default</span>
+      <span>Show chat replies while the AI writes them</span>
     </label>
   </div>
 
   <div v-if="canEditAi" class="card">
     <h2>AI for background tasks</h2>
     <ErrorState v-if="jobAiLoadError" :message="jobAiLoadError" @retry="loadJobAi" />
-    <p class="muted">Run background jobs on a different model — and a different
-      <strong>server</strong> — from chat. The usual setup is a fast hosted model for chat
-      and a small local model on your own machine for the slow bulk work, which can take as
-      long as it likes because nobody is waiting on it.
-      <strong>Same as chat</strong> uses the provider above.
-      A per-run choice (on <em>AI descriptions</em> / <em>AI organize</em>) still wins.</p>
+    <p class="muted">Background tasks can use a different model and a different <strong>server</strong> from
+      chat. For example, use a fast hosted model for chat and a small local model for slow tasks.
+      <strong>Same as chat</strong> uses the provider above. If you select a model in
+      <em>AI descriptions</em> or <em>AI organize</em>, that task uses it instead.</p>
     <div v-for="area in JOB_AREAS" :key="area.k" style="max-width:520px;margin-bottom:14px">
       <div class="muted" style="font-size:0.85rem;font-weight:600;margin-bottom:4px">{{ area.l }}</div>
       <div class="row" style="gap:8px">
@@ -482,37 +527,41 @@ const actions = [
         <button type="button" class="secondary sm" :disabled="jobModelsLoading[area.k]"
                 @click="listJobModels(area.k)">{{ jobModelsLoading[area.k] ? '…' : 'List' }}</button>
       </div>
+      <ModelNotice v-if="sameServer(jobAi[area.k], jobSaved[area.k])" v-model="jobAi[area.k].model"
+        :notice="jobSaved[area.k].modelNotice" :saved="jobSaved[area.k].model" />
       <!-- Its own server + key. Blank = the same one chat uses. -->
       <div v-if="jobAi[area.k].provider" class="row job-row" style="gap:8px;margin-top:6px">
-        <input :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
-               placeholder="server, e.g. http://192.168.1.50:11434 (blank = same as chat)" />
+        <input v-if="jobAi[area.k].provider !== 'claude'" :aria-label="area.l + ' server URL'" v-model="jobAi[area.k].baseUrl" style="flex:2"
+               :placeholder="jobUrlHint(area.k)" />
         <input :aria-label="area.l + ' API key'" v-model="jobAi[area.k].apiKey" type="password" class="fill"
                :placeholder="jobAi[area.k].apiKeySet
-                 ? '•••• (saved — leave blank to keep)' : 'API key (optional)'" />
+                 ? '•••• (saved, blank = keep)' : 'API key (optional)'" />
         <button v-if="jobAi[area.k].apiKeySet" type="button" class="secondary sm"
                 @click="clearJobKey(area.k)">Clear</button>
       </div>
+      <p v-if="jobKeyNote(area.k)" class="key-note txt-sm" style="color:var(--danger-text)">{{ jobKeyNote(area.k) }}</p>
     </div>
     <div class="row" style="justify-content:flex-end;max-width:520px">
       <button :disabled="jobAiSaving || !!jobAiLoadError" @click="saveJobAi">{{ jobAiSaving ? 'Saving…' : 'Save' }}</button>
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI descriptions</h2>
-    <p class="muted">Look items up online (Ollama web search) and store a short searchable description,
-      so search finds them by what they actually are. Needs an Ollama search key set in the add-on options
-      (or <code>HBOX_OLLAMA_SEARCH_KEY</code>). Runs in the background — you can leave this page.
-      Per-item, use ✨ Describe on the item page.</p>
+    <p class="muted">HomeHoard looks online (Ollama web search) for each item that has no description and saves a
+      short description. Search
+      then uses this description too. This needs an “Ollama web search key”. Enter it in AI provider on
+      this page. You can leave this page while the task
+      runs. For one item, use ✨ Describe on the item page.</p>
     <div v-if="!enrichActive">
       <label style="display:block;max-width:520px;margin-bottom:8px">
-        <span class="muted txt-sm">Note (optional guidance for the AI)</span>
+        <span class="muted txt-sm">Note for the AI (optional)</span>
         <textarea v-model="enrichForm.note" rows="2"
-          placeholder="e.g. these are camping items — note brand and model" class="input-block"></textarea>
+          placeholder="e.g. These are camping items. Include brand and model." class="input-block"></textarea>
       </label>
       <div style="display:flex;gap:8px;max-width:520px;margin-bottom:10px">
         <label class="fill">
-          <span class="muted txt-sm">Model to use</span>
+          <span class="muted txt-sm">Provider</span>
           <select v-model="enrichForm.provider" class="input-block">
             <option value="">Default provider</option>
             <option value="ollama">Ollama</option>
@@ -522,12 +571,12 @@ const actions = [
         </label>
         <label class="fill">
           <span class="muted txt-sm">Model name (optional)</span>
-          <input v-model="enrichForm.model" placeholder="override model" class="input-block" />
+          <input v-model="enrichForm.model" placeholder="model name" class="input-block" />
         </label>
       </div>
       <ErrorState v-if="enrichResumeError" :message="enrichResumeError" @retry="resumeEnrich" />
       <button class="secondary" :disabled="enrichStarting || !!enrichResumeError" @click="startEnrich">
-        {{ enrichStarting ? 'Starting…' : '✨ Describe items missing a description' }}</button>
+        {{ enrichStarting ? 'Starting…' : '✨ Describe items' }}</button>
     </div>
     <div v-else class="w-narrow">
       <div class="muted" style="font-size:0.85rem;margin-bottom:6px">
@@ -536,19 +585,19 @@ const actions = [
     </div>
   </div>
 
-  <div class="card">
+  <div v-if="isOwner" class="card">
     <h2>AI organize</h2>
-    <p class="muted">Use your AI provider to auto-label items and propose groupings.
-      Confident labels are applied automatically; the rest wait for your review, and
-      your accept/reject choices teach later runs.</p>
+    <p class="muted">The AI finds labels for items that have none, and proposes groupings. If the AI is
+      confident and the label exists, HomeHoard adds the label itself. You review all the others. The
+      AI uses your answers the next time.</p>
     <div style="display:flex;gap:8px;max-width:520px;margin-bottom:10px">
       <label style="flex:2">
-        <span class="muted txt-sm">Note (optional guidance)</span>
+        <span class="muted txt-sm">Note for the AI (optional)</span>
         <input v-model="organizeForm.note" placeholder="e.g. group by room" class="input-block" />
       </label>
       <label class="fill">
         <span class="muted txt-sm">Model (optional)</span>
-        <input v-model="organizeForm.model" placeholder="override model" class="input-block" />
+        <input v-model="organizeForm.model" placeholder="model name" class="input-block" />
       </label>
     </div>
     <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
@@ -564,16 +613,16 @@ const actions = [
 
   <div class="card">
     <h2>Inventory report</h2>
-    <p class="muted">A valuation &amp; insurance summary of everything you own — totals by location and label,
-      warranty status, and a photo appendix. Print to PDF or export CSV for your insurer.</p>
+    <p class="muted">This report shows the value of what you own, for insurance. It has totals by location and
+      label, the warranty status and photos. Print it, save it as a PDF or export a CSV file.</p>
     <router-link to="/report"><button class="secondary">📄 Open inventory report</button></router-link>
   </div>
 
   <div class="card">
-    <h2>QR label sheet</h2>
-    <p class="muted">Pick any of your generated QR codes — across items, bins, and locations — and print
-      them as a tidy grid in your choice of three label sizes (address 3-up, small 4-up, large 2-up).</p>
-    <router-link to="/labels/print"><button class="secondary">🖨️ Print sheet…</button></router-link>
+    <h2>QR stickers</h2>
+    <p class="muted">Print the HomeHoard QR codes of your items, bins and locations on one sheet. There are
+      three label sizes: standard (3 in a row), small (4 in a row) and large (2 in a row).</p>
+    <router-link to="/labels/print"><button class="secondary">🖨️ Print QR stickers</button></router-link>
   </div>
 
   <div class="card">

@@ -13,6 +13,8 @@ import { useRoute } from 'vue-router'
 //                       has been opened (the user landed on /report, which loads it)
 const props = defineProps({
   householdReady: { type: Boolean, default: true },
+  joined: { type: Boolean, default: false }, // into a household that someone else made
+  householdName: { type: String, default: '' },
   itemCount: { type: Number, default: 0 },
 })
 
@@ -25,20 +27,21 @@ watch(() => route.fullPath, (path) => {
 })
 
 const steps = computed(() => [
-  {
+  // Not a step for a member who joined: somebody else did it.
+  ...(props.joined ? [] : [{
     key: 'household',
     icon: '🏠',
     title: 'Create your household',
-    hint: 'The household your inventory will live in.',
+    hint: 'The household holds your inventory.',
     to: '/login',
     cta: 'Create household',
     done: !!props.householdReady,
-  },
+  }]),
   {
     key: 'item',
     icon: '📦',
     title: 'Add your first item',
-    hint: 'Add the first thing you own so tracking can start.',
+    hint: 'An item is a thing that you own.',
     to: '/items',
     cta: 'Add your first item',
     done: props.itemCount > 0,
@@ -47,7 +50,7 @@ const steps = computed(() => [
     key: 'report',
     icon: '📄',
     title: 'Open your inventory report',
-    hint: 'A snapshot of what you own — for your records and your insurer.',
+    hint: 'The report lists what you own, for your records and your insurer.',
     to: '/report',
     cta: 'Open inventory report',
     done: reportOpened.value,
@@ -65,6 +68,8 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
       <div class="grow">
         <h2 style="margin:0 0 2px">Getting started</h2>
         <div class="muted txt-sm">{{ doneCount }} of {{ steps.length }} steps done</div>
+        <p v-if="joined" class="gs-joined">You joined {{ householdName ? `the household “${householdName}”` : 'a household' }}.
+          You and the other members share one inventory.</p>
       </div>
     </div>
 
@@ -82,6 +87,7 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
 </template>
 
 <style scoped>
+.gs-joined { margin: 6px 0 0; overflow-wrap: anywhere; }
 .gs-checklist {
   margin-bottom: 16px;
 }
@@ -130,5 +136,11 @@ const doneCount = computed(() => steps.value.filter((s) => s.done).length)
 }
 .gs-step-link {
   flex: none;
+}
+@media (max-width: 480px) {
+  /* The link goes below the text, so the text keeps the full width. */
+  .gs-step { flex-wrap: wrap; }
+  .gs-step-body { flex: 1 1 calc(100% - 46px); }
+  .gs-step-link { flex: 1 1 100%; padding-left: 46px; min-height: 44px; display: flex; align-items: center; }
 }
 </style>

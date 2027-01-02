@@ -18,15 +18,19 @@ The DOWNGRADE needs the FK dance: dropping a column on SQLite REBUILDS the
 table, and groups is FK-referenced by most of the schema while this app
 enforces foreign keys — same hazard 0015/0016/0018/0020 guard against.
 
-Revision ID: 0021_group_heartbeat
-Revises: 0020_auth_lifecycle
+Revision ID: 0028_group_heartbeat
+Revises: 0027_password_reset
 Create Date: 2026-12-17
+
+Numbered 0028, not 0021: the PR this came from was written when 0021 was next
+in chain; the base grew 0021_chat_session_user..0027_password_reset meanwhile,
+so the merge places this delta at the new head instead of forking the graph.
 """
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0021_group_heartbeat"
-down_revision = "0020_auth_lifecycle"
+revision = "0028_group_heartbeat"
+down_revision = "0027_password_reset"
 branch_labels = None
 depends_on = None
 

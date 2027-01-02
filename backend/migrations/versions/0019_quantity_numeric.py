@@ -60,7 +60,8 @@ def _convert(to_numeric: bool) -> None:
             continue
         if is_sqlite:
             with op.get_context().autocommit_block():
-                op.execute(f'DROP TABLE IF EXISTS "_alembic_tmp_{table}"')
+                op.execute("DROP TABLE IF EXISTS " + op.get_bind().dialect
+                           .identifier_preparer.quote_identifier(f"_alembic_tmp_{table}"))
                 op.execute("PRAGMA foreign_keys=OFF")
         try:
             with op.batch_alter_table(table) as batch:
@@ -74,9 +75,9 @@ def _convert(to_numeric: bool) -> None:
         if is_sqlite and to_numeric:
             # Identifiers come from the _COLUMNS literal above, never from input.
             for col, _nullable in todo:
-                op.execute(
-                    f'UPDATE "{table}" SET "{col}" = ROUND("{col}", 3) '
-                    f'WHERE "{col}" IS NOT NULL')
+                quote = op.get_bind().dialect.identifier_preparer.quote_identifier
+                op.execute(f"UPDATE {quote(table)} SET {quote(col)} = ROUND({quote(col)}, 3) "
+                           f"WHERE {quote(col)} IS NOT NULL")
 
 
 def upgrade() -> None:

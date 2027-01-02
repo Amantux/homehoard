@@ -9,7 +9,8 @@
 // This module is the frontend's single home for that plumbing, so a report view
 // loads and exports through the registry instead of hardcoding a report id, an
 // envelope read or an export path per report.
-import { api, apiUrl, getToken } from '../api'
+import { api } from '../api'
+import { fetchFile, saveBlob } from './files'
 
 // Fallback currency for envelopes a builder did not stamp (the builders always
 // set it from the group; kept defensive so readers never crash on a bare payload).
@@ -24,24 +25,22 @@ export function reportEnvelope(report) {
 
 // Load one registered report by id through the backend registry
 // (GET /api/v1/reports/<id>). The response carries the shared envelope.
-export async function loadReport(id) {
-  return api.getReport(id)
+// ``query`` ('?location=…&label=…') narrows a filterable report.
+export async function loadReport(id, query = '') {
+  return query ? api.getReport(id, query) : api.getReport(id)
 }
 
-// Export a registered report's CSV (GET /api/v1/reports/<id>.csv -> text/csv) by
-// turning the response into a browser download. The filename comes from the
-// response's Content-Disposition, falling back to one derived from the id.
-export async function downloadReportCsv(id) {
-  const res = await fetch(apiUrl('/reports/' + encodeURIComponent(id) + '.csv'), {
-    headers: getToken() ? { Authorization: getToken() } : {},
-  })
-  if (!res.ok) throw new Error('failed')
-  const cd = res.headers.get('Content-Disposition') || ''
+// Download a file the API builds (a report, an export, the sample CSV) as a browser
+// download. The filename comes from the response's Content-Disposition, falling back
+// to ``fallbackName``.
+export async function downloadFile(path, fallbackName) {
+  const { blob, headers } = await fetchFile(path)
+  const cd = headers.get('Content-Disposition') || ''
   const m = cd.match(/filename="?([^";]+)"?/)
-  const url = URL.createObjectURL(await res.blob())
-  const a = document.createElement('a')
-  a.href = url
-  a.download = m ? m[1] : 'homehoard-' + id + '-report.csv'
-  a.click()
-  URL.revokeObjectURL(url)
+  saveBlob(blob, m ? m[1] : fallbackName)
+}
+
+// Export a registered report's CSV (GET /api/v1/reports/<id>.csv).
+export async function downloadReportCsv(id, query = '') {
+  await downloadFile('/reports/' + encodeURIComponent(id) + '.csv' + query, 'homehoard-' + id + '-report.csv')
 }

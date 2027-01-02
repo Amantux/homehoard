@@ -9,10 +9,13 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, send_fi
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from ..auth import current_group, login_required, owner_required
+from ..auth import DEFAULT_EMAIL, current_group, login_required, no_api_key, owner_required
 from ..extensions import db, limiter
-from ..models import Group, Item
-from ..services.csv_io import export_items, import_items
+from ..models import Group, Item, User
+from ..logsafe import scrub
+from ..services import thumbnails, trash, vault
+from ..services.csv_io import (CsvImportError, export_items, import_items, preview_items,
+                               sample_csv)
 from ._validation import json_body
 
 bp = Blueprint("misc", __name__)
@@ -45,12 +48,16 @@ def change_cursor():
     so it is safe alongside the vault (a hidden item's edit moves the cursor,
     but a timestamp is not contents).
     """
-    from ..models import Bin, Item, ItemHolding, Label, Location, MaintenanceEntry
+    from ..models import (Bin, Item, ItemHolding, Label, Location, MaintenanceEntry, Stocktake,
+                          TrashEntry)
     gid = current_group().id
     parts = []
-    for model in (Item, Bin, Location, Label, ItemHolding):
+    for model in (Item, Bin, Location, Label, ItemHolding, Stocktake):
         parts.append(db.session.query(db.func.max(model.updated_at))
                      .filter(model.group_id == gid).scalar())
+    # A delete leaves no row of its own to move the cursor.
+    parts.append(db.session.query(db.func.max(TrashEntry.deleted_at))
+                 .filter(TrashEntry.group_id == gid).scalar())
     # maintenance has no group_id — join through the item
     parts.append(db.session.query(db.func.max(MaintenanceEntry.updated_at))
                  .join(Item, Item.id == MaintenanceEntry.item_id)
@@ -78,11 +85,14 @@ def status():
 @bp.get("/db/target")
 @owner_required
 def db_target():
-    """Owner-only: the DB coordinates this instance runs on, so the operator can
-    point the sibling add-ons (Edibl, myMeal) at the SAME PostgreSQL when they are
+    """Instance-admin only: the DB coordinates this instance runs on, so the operator
+    can point the sibling add-ons (Edibl, myMeal) at the SAME PostgreSQL when they are
     deployed together. Username and password are STRIPPED — this never returns the
     full URL or any credential, only host/port/database (or just the backend for
     the built-in SQLite, which cannot be shared across apps)."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
     from sqlalchemy.engine import make_url
 
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
@@ -162,26 +172,58 @@ def diagnostics():
     becomes a PUBLIC GitHub issue."""
     uri = current_app.config["SQLALCHEMY_DATABASE_URI"]
     try:
-        from ..services.ai import provider_config
+        from ..services.ai import provider_config, registry
         provider = provider_config.effective().AI_PROVIDER or "none"
+        key_elsewhere = registry.key_is_elsewhere()
     except Exception:  # noqa: BLE001 - diagnostics must never 500
-        provider = "unknown"
+        provider, key_elsewhere = "unknown", False
     return jsonify(
         {
             "app": "HomeHoard",
             "dbBackend": "sqlite" if uri.startswith("sqlite") else "postgresql",
             "aiProvider": provider,
+            # The chat panel then says so, not that nothing is set up. Never which server.
+            "aiKeyElsewhere": key_elsewhere,
             "mcpEnabled": bool(current_app.config["MCP_ENABLED"]),
             "authDisabled": bool(current_app.config.get("DISABLE_AUTH")),
         }
     )
 
 
+@bp.get("/mcp/status")
+@owner_required
+def mcp_status():
+    """Whether the MCP sidecar is serving and, when it is not, WHY: the code the
+    sidecar recorded when it refused to start, mapped to curated wording here
+    (nothing from the sidecar's own text or any exception is returned)."""
+    from .. import mcp_state
+    settings = current_app.config["SETTINGS"]
+    addon = bool(current_app.config["UNDER_SUPERVISOR"])
+    out = {"enabled": bool(settings.MCP_ENABLED), "running": False, "addon": addon,
+           # What the sidecar's guard enforces: a key on every request when
+           # exposed externally or required, and a token whenever one is set.
+           "keyRequired": bool(settings.mcp_key_required
+                               or settings.MCP_EXPOSE_EXTERNAL
+                               or settings.MCP_SERVER_TOKEN),
+           "exposeExternal": bool(settings.MCP_EXPOSE_EXTERNAL), "refusal": None}
+    if not out["enabled"]:
+        return jsonify(out)
+    try:
+        with socket.create_connection(("127.0.0.1", settings.MCP_PORT), timeout=0.5):
+            out["running"] = True
+    except OSError:
+        code = mcp_state.read_refusal(current_app.config["DATA_DIR"])
+        if code is not None:
+            out["refusal"] = mcp_state.describe(code, settings.MCP_PORT, addon=addon)
+    return jsonify(out)
+
+
 @bp.get("/settings/chat")
 @login_required
 def get_chat_settings():
-    """The household default for streaming chat responses. Any member can read it
-    (the client also honours a per-browser override); only the owner sets it."""
+    """The default for streaming chat responses. Any member can read it (the client
+    also honours a per-browser override); only the instance admin sets it, as it is
+    one value for every household."""
     from ..services.settings_store import get_overrides
     val = (get_overrides().get("chat_streaming") or "").strip().lower()
     return jsonify({"stream": val == "true"})
@@ -190,6 +232,9 @@ def get_chat_settings():
 @bp.put("/settings/chat")
 @owner_required
 def put_chat_settings():
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
     from ..services.settings_store import set_values
     data = json_body()
     stream = bool(data.get("stream"))
@@ -200,10 +245,26 @@ def put_chat_settings():
 def _job_ai_view(o) -> dict:
     """UI view of the async-job AI settings. Never includes the API key value —
     only whether one is stored."""
+    from ..services.ai.openai_models import shutdown_notice
+    from ..services.ai.provider_config import effective_for, job_key_servers, openai_model
+
+    def notice(area):
+        """About the model the job ends up with, also when the area leaves it blank. An
+        area that is the same as chat has chat's own warning."""
+        own = {f: o.get(f"{area}_{f}") for f in ("provider", "model", "base_url")}
+        # "Same as chat" is chat's server too, whatever address is left from before.
+        eff = effective_for(own["provider"], own["model"],
+                            base_url=own["base_url"] if own["provider"] else None)
+        if eff.AI_PROVIDER != "openai" or not any(own.values()):
+            return None
+        return shutdown_notice(openai_model(eff), eff.OPENAI_BASE_URL)
+
     return {area: {"provider": o.get(f"{area}_provider", ""),
                    "model": o.get(f"{area}_model", ""),
+                   "modelNotice": notice(area),
                    "baseUrl": o.get(f"{area}_base_url", ""),
-                   "apiKeySet": bool(o.get(f"{area}_api_key", ""))}
+                   "apiKeySet": bool(o.get(f"{area}_api_key", "")),
+                   "keyServers": job_key_servers(o, area)}
             for area in ("enrich", "organize")}
 
 
@@ -258,10 +319,10 @@ def put_ai_job_settings():
             pairs[f"{area}_base_url"] = url
         # Blank means "leave the stored key alone" — the form never receives it
         # back, so treating blank as a clear would wipe it on every save.
-        if blk.get("clearApiKey"):
-            pairs[f"{area}_api_key"] = ""
-        elif blk.get("apiKey"):
-            pairs[f"{area}_api_key"] = str(blk["apiKey"])
+        if blk.get("clearApiKey") or blk.get("apiKey"):
+            pairs.update(provider_config.job_key_pairs(
+                current_app.config, {**get_overrides(), **pairs}, area,
+                "" if blk.get("clearApiKey") else str(blk["apiKey"])))
     if pairs:
         set_values(pairs)
     return jsonify(_job_ai_view(get_overrides()))
@@ -277,16 +338,23 @@ def _instance_admin_or_403():
     add-on options and drives outbound calls (Ollama URL, hosted-search key) shared by
     every household. `owner_required` only proves ownership of the caller's OWN group,
     so it would let any self-registered household's owner repoint that shared backend
-    (SSRF / cross-tenant leakage). Restrict to the founding household's owner — the
-    lowest-id group, which in the normal single-household add-on is simply the owner.
+    (SSRF / cross-tenant leakage). Restrict to the founding household's owner, which
+    in the normal single-household add-on is simply the owner.
     Returns a 403 response tuple when the caller isn't that admin, else None."""
     # Group ids are random UUIDs, so "founding" is the earliest-created group
-    # (id as a stable tiebreaker), not the lexicographically-smallest id.
-    founding = (
+    # (id as a stable tiebreaker), not the lexicographically-smallest id. Only a group
+    # with an owner someone can be counts: with auth on nobody can sign in as the shared
+    # local user, and the entrypoint's integration token creates that user's group at
+    # first boot, before anyone can register. Counting it, a default Docker install has
+    # no admin at all.
+    owned = (
         db.session.query(Group.id)
-        .order_by(Group.created_at.asc(), Group.id.asc())
-        .first()
+        .join(User, User.group_id == Group.id)
+        .filter(User.is_owner.is_(True))
     )
+    if not current_app.config["DISABLE_AUTH"]:
+        owned = owned.filter(User.email != DEFAULT_EMAIL)
+    founding = owned.order_by(Group.created_at.asc(), Group.id.asc()).first()
     if founding is None or g.current_user.group_id != founding[0]:
         return jsonify({"error": "instance admin privileges required"}), 403
     return None
@@ -369,7 +437,8 @@ def probe_ai_models():
         if not ok:
             return jsonify({"error": err}), 422
     eff = provider_config.probe_config(
-        provider=data.get("provider"), base_url=base_url, api_key=data.get("apiKey"))
+        provider=data.get("provider"),
+        base_url=str(base_url) if base_url is not None else None, api_key=data.get("apiKey"))
     return jsonify({"models": provider_config.list_models(eff)})
 
 
@@ -380,7 +449,7 @@ def qrcode_gen():
 
     data = request.args.get("data", "")
     if len(data) > 1024:  # bound CPU/image size (QR practical limit is ~3KB)
-        return jsonify({"error": "data too long"}), 422
+        return jsonify({"error": "The data is too long. Use 1024 characters or fewer."}), 422
     img = qrcode.make(data)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -400,19 +469,83 @@ def export():
     )
 
 
+@bp.get("/items/import/sample")
+@login_required
+def import_sample():
+    """A small file that shows the columns and imports as it is."""
+    return Response(
+        sample_csv(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=homehoard-sample.csv"},
+    )
+
+
+def _with_uploaded_csv(handle, status=200):
+    """Run ``handle(group_id, text)`` on the uploaded CSV; every refusal is a 422."""
+    file = request.files.get("csv") or request.files.get("file")
+    if file:
+        try:
+            text = file.read().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return jsonify({"error": "The file is not UTF-8 text. Save it as UTF-8 CSV, then try again."}), 422
+    else:
+        body = request.get_json(silent=True)
+        text = body.get("data", "") if isinstance(body, dict) else ""
+        if not isinstance(text, str):
+            return jsonify({"error": "data must be a string"}), 422
+    if not text:
+        return jsonify({"error": "There is no CSV data to import."}), 422
+    try:
+        return jsonify(handle(current_group().id, text)), status
+    except CsvImportError as exc:
+        # CsvImportError messages are curated validation strings (see csv_io.py), safe
+        # to return. They can quote the file's headers, hence scrub() for the log.
+        current_app.logger.warning("CSV import validation failed: %s", scrub(exc))
+        return jsonify({"error": str(exc), **exc.report}), 422
+
+
+@bp.post("/items/import/preview")
+@login_required
+@limiter.limit("20 per minute")
+def preview_import():
+    """What POST /items/import would do with this file. Changes nothing."""
+    return _with_uploaded_csv(preview_items)
+
+
 @bp.post("/items/import")
 @login_required
 @limiter.limit("6 per minute")
 def do_import():
-    file = request.files.get("csv") or request.files.get("file")
-    if file:
-        text = file.read().decode("utf-8-sig")
-    else:
-        text = (request.get_json(silent=True) or {}).get("data", "")
-    if not text:
-        return jsonify({"error": "no csv data"}), 422
-    count = import_items(current_group().id, text)
-    return jsonify({"imported": count}), 201
+    return _with_uploaded_csv(import_items, 201)
+
+
+_UNDO_BATCH = 100
+
+
+@bp.post("/items/import/undo")
+@login_required
+@limiter.limit("60 per minute")
+def undo_import():
+    """Move items of an import to the Trash: ``{"itemIds": [...]}``, as the import returned
+    them, some at a time, so that a big one does not hold the database for long. One that
+    is gone, or that this session may not see, is left out of ``moved`` without a word, as a
+    DELETE of it would be a 404."""
+    ids = json_body().get("itemIds")
+    if (not isinstance(ids, list) or not 0 < len(ids) <= _UNDO_BATCH
+            or not all(isinstance(i, str) for i in ids)):
+        return jsonify({"error": f"Send itemIds with 1 to {_UNDO_BATCH} item IDs."}), 422
+    moved, paths = 0, []
+    for item_id in dict.fromkeys(ids):
+        item = db.session.get(Item, item_id)
+        if item is None or item.group_id != current_group().id or not vault.readable(item):
+            continue
+        done = trash.trash_item(item, g.current_user, make_room=False)
+        if done:
+            moved += 1
+            paths += done[1]
+    db.session.commit()
+    thumbnails.unlink_files(paths)
+    return jsonify({"moved": moved})
 
 
 # --- Reporting -----------------------------------------------------------
@@ -431,15 +564,17 @@ def bill_of_materials():
 @bp.post("/actions/ensure-asset-ids")
 @login_required
 def ensure_asset_ids():
+    gid = current_group().id
     items = (
-        db.session.query(Item)
-        .filter_by(group_id=current_group().id)
+        vault.visible(db.session.query(Item))
+        .filter_by(group_id=gid)
         .order_by(Item.created_at.asc())
         .all()
     )
     next_id = 1
     completed = 0
-    used = {i.asset_id for i in items if i.asset_id}
+    # From every row: an id a hidden item holds can't be given out again.
+    used = {a for (a,) in db.session.query(Item.asset_id).filter_by(group_id=gid) if a}
     for i in items:
         if not i.asset_id:
             while next_id in used:
@@ -453,7 +588,7 @@ def ensure_asset_ids():
         # A concurrent create grabbed one of these ids first (the partial unique
         # index caught it). Roll back and report a retryable conflict rather than 500.
         db.session.rollback()
-        return jsonify({"error": "asset ids changed concurrently, please retry"}), 409
+        return jsonify({"error": "The asset IDs changed at the same time. Try again."}), 409
     return jsonify({"completed": completed})
 
 
@@ -462,7 +597,7 @@ def ensure_asset_ids():
 def ensure_import_refs():
     import uuid
 
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
         if not i.import_ref:
@@ -475,10 +610,11 @@ def ensure_import_refs():
 @bp.post("/actions/zero-item-time-fields")
 @login_required
 def zero_time_fields():
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
-        for attr in ("purchase_date", "sold_date", "warranty_expires"):
+        for attr in ("purchase_date", "sold_date", "warranty_expires",
+                     "expires_on"):
             val = getattr(i, attr)
             if val and (val.hour or val.minute or val.second):
                 setattr(i, attr, val.replace(hour=0, minute=0, second=0, microsecond=0))
@@ -490,7 +626,7 @@ def zero_time_fields():
 @bp.post("/actions/set-primary-photos")
 @login_required
 def set_primary_photos():
-    items = db.session.query(Item).filter_by(group_id=current_group().id).all()
+    items = vault.visible(db.session.query(Item)).filter_by(group_id=current_group().id).all()
     completed = 0
     for i in items:
         photos = [a for a in i.attachments if a.type == "photo"]
@@ -514,6 +650,22 @@ def generate_thumbnails():
     return jsonify(thumbnails.backfill(current_group().id))
 
 
+@bp.post("/actions/sweep-orphan-files")
+@owner_required
+@no_api_key
+def sweep_orphan_files():
+    """Remove uploaded files no Document row points at (left behind by item/bin
+    deletes before those removed their files). Instance admin only: the attachments
+    folder is shared by every household. Idempotent; a file that has a row is never
+    touched."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
+    from ..services import thumbnails
+
+    return jsonify(thumbnails.sweep_orphans(current_app.config["attachments_dir"]()))
+
+
 # --- Assets --------------------------------------------------------------
 @bp.get("/assets/<asset_id>")
 @login_required
@@ -528,9 +680,11 @@ def get_by_asset(asset_id):
         else:
             num = int(asset_id)
     except ValueError:
-        return jsonify({"error": "invalid asset id"}), 422
+        return jsonify({"error": "This asset ID is not valid."}), 422
+    # Through the vault: asset ids are sequential, so an unfiltered lookup
+    # would enumerate hidden items one id at a time while locked.
     items = (
-        db.session.query(Item)
+        vault.visible(db.session.query(Item))
         .filter_by(group_id=current_group().id, asset_id=num)
         .all()
     )
@@ -539,12 +693,43 @@ def get_by_asset(asset_id):
     )
 
 
+def _whole_database_denied():
+    """For the routes that hand over the whole database: every household's rows are in
+    it, so `owner_required` isn't enough, and so are hidden rows, and a locked vault
+    returns nothing. Returns a 403 response tuple unless the caller is the instance
+    admin and this session is unlocked. A vault with a passphrase refuses while it is
+    locked with or without something in it, as the difference would tell. Only
+    their own vault counts: if another household's could stop this, anyone could turn
+    off the operator's backup by registering."""
+    denied = _instance_admin_or_403()
+    if denied:
+        return denied
+    group = current_group()
+    if vault.is_unlocked(group):
+        return None
+    if vault.configured(group):
+        why = ("The vault is locked, and this copy would include any hidden items. Unlock the vault "
+               "on the Items page, then try again. If you forgot the passphrase, Items > Reset vault "
+               "deletes every hidden item and the passphrase.")
+    elif vault.hidden_count(group.id):  # hidden before a passphrase was necessary
+        why = ("This copy includes hidden items, so the vault must be unlocked. Set a vault "
+               "passphrase on the Items page, unlock the vault, then try again.")
+    else:
+        return None
+    return jsonify({"error": f"{why} A Home Assistant or scripts/backup.py backup still includes "
+                             "everything."}), 403
+
+
 @bp.post("/migrate/postgres")
 @owner_required
+@no_api_key
 def migrate_postgres():
     """Copy the whole SQLite database into an EMPTY PostgreSQL target, then the
-    operator sets HBOX_DATABASE_URL + restarts to run on it. Owner-only; never
-    touches the SQLite source."""
+    operator sets HBOX_DATABASE_URL + restarts to run on it. Instance-admin only, and
+    refused while the vault is locked (see GET /backup); never touches the SQLite source."""
+    denied = _whole_database_denied()
+    if denied:
+        return denied
     from ..services.db_copy import (
         DbCopyError,
         TargetNotEmpty,
@@ -553,21 +738,26 @@ def migrate_postgres():
 
     source = current_app.config["SQLALCHEMY_DATABASE_URI"]
     if not source.startswith("sqlite"):
-        return jsonify({"error": "HomeHoard is already running on an external database."}), 400
+        return jsonify({"error": "HomeHoard already uses an external database."}), 400
     target = ((request.get_json(silent=True) or {}).get("targetUrl") or "").strip()
     if not target:
-        return jsonify({"error": "targetUrl is required"}), 400
+        return jsonify({"error": "Enter the URL of the target database."}), 400
     try:
         report = migrate_sqlite_to_postgres(source, target)
     except TargetNotEmpty as e:
         return jsonify({"error": str(e)}), 409
     except DbCopyError as e:
         return jsonify({"error": str(e)}), 400
-    except Exception as e:  # noqa: BLE001 — surface connection/other failures to the user
-        # Sanitize: a psycopg connection error echoes the DSN back, which carries
-        # the target Postgres PASSWORD. Redact before it reaches the response.
+    except Exception as e:  # noqa: BLE001 — never hand driver text to the client
+        # A connection error names the host and port it tried (an internal port probe
+        # for anyone who can call this) and echoes the DSN. Log it redacted, answer fixed.
+        from ..logging_setup import request_id_var
         from ..services.ai.base import safe_upstream_detail
-        return jsonify({"error": f"Migration failed: {safe_upstream_detail(e)}"}), 400
-    report["next"] = ("Data copied. Set HBOX_DATABASE_URL to this Postgres URL and "
-                      "restart HomeHoard to run on it.")
+        current_app.logger.warning("migrate/postgres failed: %s", safe_upstream_detail(e))
+        return jsonify({"error": "The migration failed. HomeHoard could not connect to the "
+                                 "target database or write to it. Check the URL and the "
+                                 "credentials. Details are in the HomeHoard log.",
+                        "requestId": request_id_var.get()}), 400
+    report["next"] = ("The data was copied, without what is in the Trash. To use the new database, set "
+                      "HBOX_DATABASE_URL to this Postgres URL and restart HomeHoard.")
     return jsonify(report)

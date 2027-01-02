@@ -1,5 +1,8 @@
 # HomeHoard — Operability Build Plan
 
+> **Old document.** It describes an early version: AI providers, background jobs and MCP keys came later.
+> For the current state, see [docs/architecture.md](docs/architecture.md).
+
 > This plan was created during a production-operability hardening pass. A generic
 > operability brief assumed a Neo4j + Redis + Celery + LLM-fleet architecture;
 > **HomeHoard is none of those.** Every assumption below is verified against the

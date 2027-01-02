@@ -17,7 +17,7 @@ async function load() {
     clusters.value = (await api.get('/suggestions?kind=cluster')).items || []
   } catch (e) {
     failed.value = true
-    ui.error(e.message || 'Could not load suggestions.')
+    ui.error(e.message || 'Cannot load the suggestions.')
   } finally { loading.value = false }
 }
 const acting = ref([])
@@ -26,15 +26,15 @@ function drop(s, list) { list.value = list.value.filter(x => x.id !== s.id) }
 async function accept(s, list) {
   if (isActing(s.id)) return
   acting.value = [...acting.value, s.id]
-  try { const r = await api.post(`/suggestions/${s.id}/accept`); drop(s, list); ui.toast(`Applied “${r.label}”.`) }
-  catch (e) { ui.error(e.message || 'Could not apply.') }
+  try { const r = await api.post(`/suggestions/${s.id}/accept`); drop(s, list); ui.toast(`Added label “${r.label}”`) }
+  catch (e) { ui.error(e.message || 'Cannot apply the suggestion.') }
   finally { acting.value = acting.value.filter(x => x !== s.id) }
 }
 async function reject(s, list) {
   if (isActing(s.id)) return
   acting.value = [...acting.value, s.id]
   try { await api.post(`/suggestions/${s.id}/reject`); drop(s, list) }
-  catch (e) { ui.error(e.message || 'Could not reject.') }
+  catch (e) { ui.error(e.message || 'Cannot reject the suggestion.') }
   finally { acting.value = acting.value.filter(x => x !== s.id) }
 }
 const pct = (c) => Math.round((c || 0) * 100)
@@ -46,20 +46,20 @@ onMounted(load)
 
   <div v-if="loading" class="card"><p class="muted">Loading…</p></div>
   <div v-else-if="failed" class="card">
-    <p class="muted">Couldn’t load suggestions. <a href="#" @click.prevent="load">Try again</a>.</p>
+    <p class="muted">Cannot load the suggestions. <a href="#" @click.prevent="load">Try again</a>.</p>
   </div>
   <div v-else-if="!categorize.length && !clusters.length" class="card empty">
     <div class="empty-ico">🗂️</div>
-    <p>Nothing to review right now. Run <router-link to="/tools">Auto-categorize items</router-link> or
-      <router-link to="/tools">Propose groupings</router-link> in Tools — confident labels apply
-      automatically, and anything less certain shows up here.</p>
+    <p>There is nothing to review. Run <router-link to="/tools">Auto-categorize items</router-link> or
+      <router-link to="/tools">Propose groupings</router-link> in Tools.
+      If the AI is confident and a label exists, HomeHoard adds the label itself. All other suggestions show here.</p>
   </div>
   <template v-else>
     <div v-if="categorize.length" class="card">
       <h2>Item labels ({{ categorize.length }})</h2>
       <div v-for="s in categorize" :key="s.id" class="review-row">
         <div class="rr-main">
-          <strong>{{ s.item?.name || '—' }}</strong>
+          <strong>{{ s.item?.name || '—' }}</strong> <span v-if="s.item?.hidden" class="badge">🔒 Hidden</span>
           <span style="opacity:.6"> → </span><span class="pill">{{ s.label }}</span>
           <span class="muted rr-meta"> · {{ pct(s.confidence) }}%<span v-if="s.rationale"> · {{ s.rationale }}</span></span>
         </div>
@@ -80,7 +80,7 @@ onMounted(load)
             <button class="ghost sm" :disabled="isActing(s.id)" @click="reject(s, clusters)">Reject</button>
           </div>
         </div>
-        <div class="muted rr-members">{{ (s.members || []).map(m => m.name).join(', ') }}</div>
+        <div class="muted rr-members"><template v-for="(m, n) in s.members || []" :key="m.id">{{ n ? ', ' : '' }}{{ m.name }}{{ m.hidden ? ' ' : '' }}<span v-if="m.hidden" class="badge">🔒 Hidden</span></template></div>
       </div>
     </div>
   </template>

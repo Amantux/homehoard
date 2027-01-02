@@ -39,7 +39,7 @@ def create_notifier():
     data = json_body()
     url = data.get("url", "")
     if url and not _url_is_safe(url):
-        return jsonify({"error": "notifier URL is not allowed"}), 422
+        return jsonify({"error": "This notifier URL is not allowed. Enter a different URL."}), 422
     n = Notifier(
         name=data.get("name", ""),
         url=url,
@@ -61,7 +61,7 @@ def update_notifier(notifier_id):
         n.name = data["name"]
     if "url" in data:
         if data["url"] and not _url_is_safe(data["url"]):
-            return jsonify({"error": "notifier URL is not allowed"}), 422
+            return jsonify({"error": "This notifier URL is not allowed. Enter a different URL."}), 422
         n.url = data["url"]
     if "isActive" in data:
         n.is_active = data["isActive"]
@@ -107,7 +107,7 @@ def dispatch_alerts():
     # code changes on any path.
     if force and not current_user().is_owner:
         ping_heartbeat(current_group())
-        return jsonify({"error": "force requires owner privileges"}), 403
+        return jsonify({"error": "Only an owner can use force."}), 403
     if digest["isEmpty"] and not force:
         ping_heartbeat(current_group())
         return jsonify({"sent": 0, "skipped": "no alerts", "digest": digest})
@@ -205,13 +205,13 @@ def report_heartbeat():
 @bp.post("/notifiers/test")
 @login_required
 def test_notifier():
-    """Best-effort test using Apprise if available, else validate the URL."""
+    """Send a test notification through Apprise; 501 when Apprise is not installed."""
     data = json_body()
     url = data.get("url", "")
     if not url:
-        return jsonify({"error": "url required"}), 422
+        return jsonify({"error": "Enter a notifier URL."}), 422
     if not _url_is_safe(url):
-        return jsonify({"error": "notifier URL is not allowed"}), 422
+        return jsonify({"error": "This notifier URL is not allowed. Enter a different URL."}), 422
     try:
         import apprise  # optional dependency
 
@@ -219,9 +219,9 @@ def test_notifier():
         ok = ap.add(url) and ap.notify(
             body="HomeHoard test notification", title="HomeHoard"
         )
-        return ("", 204) if ok else (jsonify({"error": "notify failed"}), 400)
+        return ("", 204) if ok else (jsonify({"error": "HomeHoard could not send the test notification. Check the notifier URL."}), 400)
     except ImportError:
-        # Apprise not installed; accept syntactically plausible URLs.
-        if "://" in url:
-            return "", 204
-        return jsonify({"error": "invalid url"}), 400
+        # Nothing here can send a notification, so a "test passed" would be a lie.
+        return jsonify({"error": "No notification sender is installed on this "
+                                 "server, so HomeHoard cannot test or use this "
+                                 "notifier."}), 501

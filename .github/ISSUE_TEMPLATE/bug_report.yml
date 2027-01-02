@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in HomeHoard does not work
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If HomeHoard opens, select 🐞 in its top bar instead: it fills in the technical details for you.
+        This report is public. Remove passwords, API keys, addresses and private item names.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see the problem
+      placeholder: |
+        1. Open …
+        2. Select …
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run HomeHoard?
+      options:
+        - Home Assistant add-on
+        - Docker
+        - From source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: HomeHoard version
+      description: "Add-on: on its info page. Docker: select 🐞 in HomeHoard. If it does not open, write the image tag."
+      placeholder: 1.1.77
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, and the Home Assistant version if you use it
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: "Add-on: the Log tab. Docker: docker compose logs --tail 100 homehoard"
+      render: text

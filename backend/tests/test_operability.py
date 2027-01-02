@@ -159,6 +159,42 @@ def test_backup_and_restore_verification_roundtrip(tmp_path):
     assert "restored=3" in detail
 
 
+def test_restore_verification_counts_every_household(tmp_path):
+    """The verifier reads as the local user. On an install with sign-in, the items are
+    in another household (and can be hidden), and a good backup was reported as FAIL."""
+    from app.models import Group, Item
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+
+    class SeedConfig(Config):
+        DATA_DIR = str(data_dir)
+        DATABASE_URL = None
+        DISABLE_AUTH = True
+        RATELIMIT_ENABLED = False
+
+    seed_app = create_app(SeedConfig)
+    assert seed_app.test_client().get("/api/v1/items").status_code == 200  # makes the local user
+    with seed_app.app_context():
+        other = Group(name="Registered household")
+        db.session.add(other)
+        db.session.flush()
+        db.session.add_all([Item(name="Drill", group_id=other.id),
+                            Item(name="Present", group_id=other.id, hidden=True)])
+        db.session.commit()
+
+    backup_dir, report = tmp_path / "backup", tmp_path / "report.json"
+    env = {**os.environ, "PYTHONPATH": os.path.join(_REPO, "backend")}
+    for script, *args in (
+            ["backup.py", "--data-dir", str(data_dir), "--out", str(backup_dir)],
+            ["restore_verify.py", "--backup", str(backup_dir), "--report", str(report)]):
+        r = subprocess.run([sys.executable, os.path.join(_REPO, "scripts", script), *args],
+                           capture_output=True, text=True, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+    detail = {c["name"]: c["detail"] for c in json.loads(report.read_text())["checks"]}
+    assert detail["item_count_matches_backup"] == "restored=2 manifest=2"
+
+
 def _free_port():
     import socket
     with socket.socket() as s:
@@ -274,7 +310,7 @@ def test_dispatch_pings_heartbeat_once_on_the_force_403(auth_client, app, gid,
     calls = _spy_httpx_get(monkeypatch)
     r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
     assert r.status_code == 403
-    assert r.get_json()["error"] == "force requires owner privileges"
+    assert r.get_json()["error"] == "Only an owner can use force."
     assert len(calls) == 1
 
 

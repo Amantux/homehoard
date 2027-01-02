@@ -9,6 +9,7 @@ vi.mock('../api', () => ({
 }))
 
 const { api } = await import('../api')
+const { addDays, localToday } = await import('../utils/snooze')
 const Checkouts = (await import('./Checkouts.vue')).default
 
 // One checkout row as GET /api/v1/checkouts returns it: the server computes
@@ -86,4 +87,54 @@ describe('Checkouts due badges', () => {
     expect(due.find('.badge.danger').exists()).toBe(false)
     expect(due.text()).toBe('—')
   })
+})
+describe('Checkouts on a phone', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('labels each value, because the cards have no header row, and names each button', async () => {
+    wrapper = await mountCheckouts([row()])
+    expect(wrapper.findAll('td').map((td) => td.attributes('data-label')))
+      .toEqual([undefined, 'Who', 'Since', 'Due', undefined])
+    expect(wrapper.find('.act button').attributes('aria-label')).toBe('Check in Drill')
+    expect(wrapper.findAll('.act button')[1].attributes('aria-label')).toBe('Change due date: Drill')
+  })
+})
+describe('Checkouts snooze', () => {
+  let wrapper
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => wrapper?.unmount())
+
+  it('offers a snooze on an overdue lend only, and posts a calendar day for it', async () => {
+    wrapper = await mountCheckouts([row({ id: 'late', name: 'Ladder', overdue: true }), row()])
+    expect(wrapper.find('button[aria-label="Snooze Drill"]').exists()).toBe(false)
+    // The answer is the item: its low-stock snooze (snoozedUntil) is not this
+    // list's, so the row must dim from checkoutSnoozedUntil alone.
+    api.post.mockResolvedValueOnce({ snoozedUntil: null, checkoutSnoozedUntil: '2099-01-02T00:00:00+00:00' })
+    await wrapper.find('button[aria-label="Snooze Ladder"]').trigger('click')
+    const day = addDays(localToday(), 30)
+    await wrapper.find('input[type="date"]').setValue(day)
+    await wrapper.findAll('button').find((b) => b.text() === 'Set').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith('/items/late/checkout/snooze', { until: day })
+    expect(wrapper.find('tbody tr').classes()).toContain('snoozed')
+  })
+})
+
+it('changes the due date in the list, and warns about a past one', async () => {
+  setActivePinia(createPinia())
+  const w = await mountCheckouts([row({ checkoutDue: '2026-01-02T00:00:00+00:00' })])
+  await w.find('button[aria-label="Change due date: Drill"]').trigger('click')
+  const field = w.find('[role="dialog"] input')
+  expect(field.element.value).toBe('2026-01-02')
+  expect(w.find('[role="dialog"]').text()).toContain('in the past')
+  await field.setValue('2099-05-01')
+  expect(w.find('[role="dialog"]').text()).not.toContain('in the past')
+  api.patch = vi.fn(async () => ({}))
+  await w.find('[role="dialog"] form').trigger('submit')
+  await flushPromises()
+  expect(api.patch).toHaveBeenCalledWith('/items/i1/checkout', { due: '2099-05-01' })
+  expect(w.find('[role="dialog"]').exists()).toBe(false)
+  w.unmount()
 })

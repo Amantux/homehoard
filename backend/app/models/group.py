@@ -45,11 +45,15 @@ class Group(IDMixin, TimestampMixin, db.Model):
     jobs = relationship("Job", back_populates="group", cascade="all, delete-orphan")
     ai_suggestions = relationship(
         "AiSuggestion", back_populates="group", cascade="all, delete-orphan")
+    trash_entries = relationship(
+        "TrashEntry", back_populates="group", cascade="all, delete-orphan")
 
 
 class GroupInvitation(IDMixin, TimestampMixin, db.Model):
     __tablename__ = "group_invitations"
 
+    # sha256 hex of the invitation token (models.hash_token), never the token itself;
+    # the raw value is shown once, when the invitation is created.
     token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     expires_at: Mapped[str] = mapped_column(String(64))
     uses: Mapped[int] = mapped_column(default=1)

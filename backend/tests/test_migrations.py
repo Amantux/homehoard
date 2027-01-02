@@ -60,8 +60,8 @@ def test_pre_alembic_db_is_adopted_and_data_survives(app):
 
 def test_heartbeat_url_added_on_fresh_and_legacy_adoption(app):
     """groups.heartbeat_url (digest dead-man's-switch storage): a fresh DB gets
-    the column from the baseline's live-metadata create_all (0021's guard then
-    skips it), and a legacy DB that predates the delta gets it from 0021 on
+    the column from the baseline's live-metadata create_all (0028's guard then
+    skips it), and a legacy DB that predates the delta gets it from 0028 on
     adoption. Also pins the never-echo rule: group_out omits the column even
     when a value is set — the URL is only ever shown redacted."""
     from alembic import command
@@ -76,14 +76,14 @@ def test_heartbeat_url_added_on_fresh_and_legacy_adoption(app):
         assert "heartbeat_url" in _group_columns()
 
         # Simulate an install that predates the delta: seed a group, roll back
-        # one revision (0021's downgrade drops the column), then drop the
+        # one revision (0028's downgrade drops the column), then drop the
         # version marker — a pre-Alembic DB missing the column.
         db.session.add(Group(name="H", currency="USD"))
         db.session.commit()
         cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
         db.session.remove()
         db.engine.dispose()
-        command.downgrade(cfg, "0020_auth_lifecycle")
+        command.downgrade(cfg, "0027_password_reset")
         assert "heartbeat_url" not in _group_columns()
         with db.engine.begin() as conn:
             conn.execute(text("DROP TABLE alembic_version"))
@@ -238,3 +238,36 @@ def test_quantity_numeric_round_trip_postgres(monkeypatch):
     from app import create_app
     monkeypatch.setenv("HBOX_DATABASE_URL", os.environ["HH_TEST_PG_URL"])
     _round_trip_0019(create_app())
+
+
+def test_expires_on_round_trip_on_a_populated_db(app):
+    """0023 on a populated DB: every pre-existing row survives the add with
+    expires_on NULL (nullable, no server default, no backfill), and the
+    downgrade drops the column cleanly — the SQLite FK dance — so rolling the
+    feature back is safe on real data."""
+    from alembic import command
+    from app.models import Item
+    with app.app_context():
+        g = Group(name="H", currency="USD")
+        db.session.add(g)
+        db.session.flush()
+        db.session.add_all([Item(name="Flour", group_id=g.id, asset_id=0),
+                            Item(name="Rice", group_id=g.id, asset_id=0)])
+        db.session.commit()
+        cfg = _cfg(app.config["SQLALCHEMY_DATABASE_URI"])
+        db.session.remove()
+        db.engine.dispose()
+
+        command.downgrade(cfg, "0022_session_membership")
+        assert "expires_on" not in {c["name"]
+                                    for c in inspect(db.engine).get_columns("items")}
+        command.upgrade(cfg, "head")
+
+        assert _revision() == _head()
+        assert "expires_on" in {c["name"]
+                                for c in inspect(db.engine).get_columns("items")}
+        with db.engine.connect() as c:
+            rows = c.execute(text("SELECT name, expires_on FROM items "
+                                  "ORDER BY name")).fetchall()
+        assert [r[0] for r in rows] == ["Flour", "Rice"], "rows lost in migration"
+        assert all(r[1] is None for r in rows), "existing rows must stay NULL"

@@ -126,7 +126,7 @@ def _coerce_non_null(table, rows):
                 row[c.name] = _non_null_fallback(c)
 
 
-def copy_database(source_url: str, target_url: str) -> dict:
+def copy_database(source_url: str, target_url: str, skip: tuple = ()) -> dict:
     """Copy every table from ``source_url`` into ``target_url`` (which must be
     EMPTY). Returns ``{"ok": True, "tables": {name: count}, "total": n}``.
 
@@ -134,7 +134,7 @@ def copy_database(source_url: str, target_url: str) -> dict:
     ``SourceUnreadable`` if the source can't be read, ``DbCopyError`` on a
     post-copy row-count mismatch. ``alembic_version`` is not part of the model
     metadata, so it isn't copied — the target is stamped to baseline by the normal
-    startup adoption path on first boot.
+    startup adoption path on first boot. ``skip`` names tables to leave empty.
     """
     from .. import models  # noqa: F401 - ensure every table is registered on db.metadata
 
@@ -154,18 +154,25 @@ def copy_database(source_url: str, target_url: str) -> dict:
             for t in tables:
                 if tconn.execute(select(func.count()).select_from(t)).scalar():
                     raise TargetNotEmpty(
-                        f"the target database already has rows in {t.name!r}; "
-                        "migrate only into an empty database"
+                        f"The target database already has rows in {t.name!r}. "
+                        "Use an empty database."
                     )
 
         # Read all source rows (typed, so bool/datetime/JSON convert correctly),
         # then insert in FK order inside one transaction — all-or-nothing.
         try:
             with source.connect() as sconn:
-                data = {t.name: [dict(r) for r in sconn.execute(select(t)).mappings()]
+                data = {t.name: [] if t.name in skip else
+                        [dict(r) for r in sconn.execute(select(t)).mappings()]
                         for t in tables}
         except Exception as exc:  # noqa: BLE001
-            raise SourceUnreadable(str(exc)) from exc
+            # Raw driver text stays in the server log (redacted); the caller gets a
+            # curated message.
+            from .ai.base import safe_upstream_detail
+            _LOGGER.warning("migration: source database unreadable: %s",
+                            safe_upstream_detail(exc))
+            raise SourceUnreadable("HomeHoard could not read the built-in database. "
+                                   "Details are in the HomeHoard log.") from exc
 
         # A column added by a later migration is NULL on pre-existing source rows,
         # but the target schema (from the models) declares it NOT NULL — fill those.
@@ -189,8 +196,8 @@ def copy_database(source_url: str, target_url: str) -> dict:
                 got = tconn.execute(select(func.count()).select_from(t)).scalar()
                 if got != counts[t.name]:
                     raise DbCopyError(
-                        f"row-count mismatch on {t.name!r}: copied {counts[t.name]}, "
-                        f"target has {got}"
+                        f"The copy of {t.name!r} is not complete: copied {counts[t.name]} rows, "
+                        f"but the target has {got}. No data was kept in the target."
                     )
 
         total = sum(counts.values())
@@ -201,14 +208,40 @@ def copy_database(source_url: str, target_url: str) -> dict:
         _dispose(source, target)
 
 
+_SSLMODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+
+
+def rebuild_target_url(url: str) -> str:
+    """The target URL rebuilt from its parsed scheme, user, password, host, port and
+    database only. Every other query parameter is dropped: libpq reads files
+    (``passfile``, ``sslkey``, ``sslrootcert``) and can redirect the connection
+    (``host``, ``hostaddr``, ``service``) from them. ``sslmode`` is the one exception,
+    kept when it is a known value, because dropping it would silently downgrade TLS."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        parsed = make_url(url)
+    except ArgumentError as exc:
+        raise DbCopyError("The target URL is not a valid database URL.") from exc
+    query = {}
+    mode = parsed.query.get("sslmode")
+    if isinstance(mode, str) and mode in _SSLMODES:
+        query["sslmode"] = mode
+    clean = parsed.set(query=query)
+    return clean.render_as_string(hide_password=False)
+
+
 def migrate_sqlite_to_postgres(source_url: str, target_url: str) -> dict:
-    """``copy_database`` with the SQLite -> Postgres policy enforced."""
+    """``copy_database`` with the SQLite -> Postgres policy enforced. Without the Trash,
+    like the backup download: a hidden item in there would leave with it, and refusing
+    because of one would say that it is there."""
     norm = Config._normalize_db_url(target_url.strip())
     if not source_url.startswith("sqlite"):
-        raise DbCopyError("the migration source must be the built-in SQLite database")
+        raise DbCopyError("The migration source must be the built-in SQLite database.")
     if not norm.startswith("postgresql"):
         raise DbCopyError(
-            "the migration target must be a postgresql:// URL "
+            "The migration target must be a postgresql:// URL "
             "(e.g. postgresql+psycopg://user:pass@host:5432/dbname)"
         )
-    return copy_database(source_url, norm)
+    return copy_database(source_url, rebuild_target_url(norm), skip=("trash_entries",))

@@ -4,6 +4,7 @@ The worker poller is disabled in tests (WORKER_ENABLED=False); these drive the j
 functions directly for determinism. No live vendor calls (enrich.describe is stubbed).
 """
 from datetime import timedelta
+from types import SimpleNamespace
 
 from app.extensions import db
 from app.models import Group, Item, Job, User, utcnow
@@ -156,7 +157,7 @@ def test_enrich_job_passes_note_and_provider_override(auth_client, app, monkeypa
             captured["provider"] = provider
             return {"description": "a tent", "keywords": []}
         monkeypatch.setattr("app.services.enrich.describe", fake_describe)
-        sentinel = object()
+        sentinel = SimpleNamespace()
         monkeypatch.setattr("app.services.ai.registry.provider_for",
                             lambda p, m=None: sentinel)
 

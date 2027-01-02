@@ -12,7 +12,8 @@ def test_job_preference_unset_is_none(app):
     with app.app_context():
         for kind in ("enrich", "categorize"):
             assert pc.job_override(kind) == {
-                "provider": None, "model": None, "base_url": None, "api_key": None}
+                "provider": None, "model": None, "base_url": None, "api_key": None,
+                "api_key_server": None}
 
 
 def test_organize_preference_shared_by_categorize_and_cluster(app):
@@ -52,7 +53,8 @@ def test_job_settings_endpoint_roundtrip_and_validation(auth_client):
         "organize": {"provider": "", "model": ""}})
     assert r.status_code == 200
     assert r.get_json()["enrich"] == {"provider": "ollama", "model": "m1",
-                                       "baseUrl": "", "apiKeySet": False}
+                                       "baseUrl": "", "apiKeySet": False, "keyServers": [],
+                                       "modelNotice": None}
     assert auth_client.get("/api/v1/settings/ai/jobs").get_json()["enrich"]["provider"] == "ollama"
 
     bad = auth_client.put("/api/v1/settings/ai/jobs", json={"enrich": {"provider": "bogus"}})

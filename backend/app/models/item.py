@@ -78,11 +78,26 @@ class Item(IDMixin, TimestampMixin, db.Model):
     warranty_expires: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     warranty_details: Mapped[str] = mapped_column(Text, default="")
 
+    # Optional per-item expiry (consumables, medicines, ...). NULL means "does
+    # not expire". A calendar date: stored as UTC midnight, compared by .date()
+    # against the household-local "today" — never shifted (the discipline
+    # documented in services/alerts.py).
+    expires_on: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
     # Checked in/out — "yes it's here" (False) vs "no, it's out" (True).
     checked_out: Mapped[bool] = mapped_column(Boolean, default=False)
     checked_out_to: Mapped[str] = mapped_column(String(255), default="")
     checked_out_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
     checkout_due: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+
+    # Snooze: the household-local calendar day an attention row comes back on,
+    # stored as UTC midnight like every calendar date; NULL = not snoozed
+    # (migration 0023). One column per list, so snoozing one alert never quiets
+    # the other: snoozed_until is the LOW-STOCK (restock) snooze,
+    # checkout_snoozed_until the checkout one (overdue and due soon).
+    # Maintenance jobs carry their own copy on MaintenanceEntry.
+    snoozed_until: Mapped[datetime] = mapped_column(DateTime, nullable=True)
+    checkout_snoozed_until: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
     # Relations
     group_id: Mapped[str] = mapped_column(String(36), ForeignKey("groups.id"))

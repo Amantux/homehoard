@@ -18,7 +18,7 @@ const error = ref('')
 async function load() {
   loading.value = true; error.value = ''
   try { reports.value = (await api.getReports()) || [] }
-  catch (e) { error.value = e.message || 'Could not load the reports.'; reports.value = [] }
+  catch (e) { error.value = e.message || 'Cannot load the reports.'; reports.value = [] }
   finally { loading.value = false }
 }
 onMounted(load)
@@ -33,7 +33,7 @@ function open(r) { router.push('/reports/' + r.id) }
     <span class="badge" v-if="!loading && !error">{{ reports.length }}</span>
   </div>
 
-  <div v-if="loading" class="card muted">Loading your reports…</div>
+  <div v-if="loading" class="card muted">Loading reports…</div>
 
   <ErrorState v-else-if="error" :message="error" @retry="load" />
 
@@ -41,17 +41,17 @@ function open(r) { router.push('/reports/' + r.id) }
     <div v-if="reports.length" class="grid">
       <div v-for="r in reports" :key="r.id" class="card" style="display:flex;flex-direction:column;gap:10px">
         <div class="row">
-          <strong style="flex:1">{{ r.title }}</strong>
+          <h2 class="m-0" style="flex:1">{{ r.title }}</h2>
         </div>
-        <div class="muted txt-sm">Report ID: <code>{{ r.id }}</code></div>
-        <div class="row" style="gap:6px">
-          <button class="secondary sm" @click="open(r)">Open report</button>
+        <div class="muted txt-sm">{{ r.description }}</div>
+        <div class="row" style="gap:6px;margin-top:auto">
+          <button class="secondary sm" :aria-label="`Open report: ${r.title}`" @click="open(r)">Open report</button>
         </div>
       </div>
     </div>
 
     <div v-else class="card">
-      <EmptyState icon="📄" title="No reports registered" hint="The backend registry has no reports to list yet." />
+      <EmptyState icon="📄" title="No reports" hint="This version of HomeHoard has no reports." />
     </div>
   </template>
 </template>

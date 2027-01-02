@@ -168,26 +168,31 @@ def _enrich_job(job: Job) -> dict:
     """Describe items missing a search_text (up to _ENRICH_MAX per run), via the
     configured provider + Ollama web search. Commits per item so progress + partial
     results survive a worker kill."""
-    from . import enrich
-    from .ai.base import ProviderError
-    from .ai.registry import resolve_job_provider
+    from . import enrich, vault
+    from .ai.base import KeyElsewhere, ModelNotFound, ProviderError
+    from .ai.registry import get_provider_or_none, key_is_elsewhere, resolve_job_provider
     from ..api.items import _apply_description, _describe_fields  # local: api↔services
     from ..models import Item
 
     if not enrich.enabled():
-        raise JobError("Web search isn't configured (set an Ollama search key).")
+        raise JobError("Web search is off. To turn it on, set an Ollama search key.")
     gid = job.group_id
     opts = json.loads(job.params) if job.params else {}
     note = str(opts.get("note") or "")
     # Provider precedence: per-run override > the stored "Enrichment" async
-    # preference > None (→ describe() falls back to the configured chat provider).
+    # preference > the configured chat provider, or None without one. A key for another
+    # server is not "without one": say so.
     try:
-        provider = resolve_job_provider("enrich", opts)
+        provider = resolve_job_provider("enrich", opts) or get_provider_or_none()
+        if provider is None and key_is_elsewhere():
+            raise KeyElsewhere()
     except ProviderError as exc:
         raise JobError(str(exc)) from exc
 
     def missing_q():
-        return (db.session.query(Item)
+        # never_hidden: these names go to a web search and the AI provider, and a
+        # background run belongs to no session that could have unlocked the vault.
+        return (vault.never_hidden(db.session.query(Item))
                 .filter(Item.group_id == gid, Item.archived.is_(False),
                         db.or_(Item.search_text.is_(None), Item.search_text == "")))
 
@@ -195,7 +200,10 @@ def _enrich_job(job: Job) -> dict:
     bump(job, done=0, total=len(items))
     described = 0
     for i, item in enumerate(items, 1):
-        result = enrich.describe(_describe_fields(item), provider=provider, note=note)
+        try:
+            result = enrich.describe(_describe_fields(item), provider=provider, note=note)
+        except (KeyElsewhere, ModelNotFound) as exc:
+            raise JobError(str(exc)) from exc
         if result:
             _apply_description(item, result)
             described += 1

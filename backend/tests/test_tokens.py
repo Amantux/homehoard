@@ -1,4 +1,5 @@
 """API token (long-lived key) lifecycle and auth."""
+import pytest
 
 
 def _make_token(auth_client, name="HA"):
@@ -172,3 +173,38 @@ def test_a_second_household_owner_can_still_mint_a_normal_key(client, auth_clien
     r = client.post("/api/v1/tokens", json={"name": "ok", "scope": "mcp"})
 
     assert r.status_code in (200, 201)
+
+
+def _key_client(app, auth_client, **body):
+    raw = auth_client.post("/api/v1/tokens", json={"name": "parent", **body}).get_json()["token"]
+    c = app.test_client()
+    c.environ_base["HTTP_AUTHORIZATION"] = f"Bearer {raw}"
+    return c
+
+
+@pytest.mark.parametrize("asked", ["full", "mcp", "debug"])
+def test_a_key_cannot_mint_one_with_more_reach_than_it_has(asked, app, auth_client):
+    """A leaked rest key could otherwise walk away with a full one."""
+    c = _key_client(app, auth_client, scope="rest")
+
+    assert c.post("/api/v1/tokens", json={"name": "child", "scope": asked}).status_code == 403
+    assert c.post("/api/v1/tokens", json={"name": "child"}).status_code == 403, "full is the default"
+    assert c.post("/api/v1/tokens", json={"name": "child", "scope": "rest"}).status_code == 201
+
+
+def test_a_key_cannot_mint_one_that_outlives_it(app, auth_client):
+    """Or an expiring key could make itself permanent before it runs out."""
+    c = _key_client(app, auth_client, expiresAt="2099-01-01T00:00:00Z")
+
+    for body in ({}, {"expiresAt": "2100-01-01T00:00:00Z"}):
+        r = c.post("/api/v1/tokens", json={"name": "child", **body})
+        assert r.status_code == 201, r.get_data(as_text=True)
+        assert r.get_json()["expiresAt"].startswith("2099-01-01")
+    sooner = c.post("/api/v1/tokens", json={"name": "child", "expiresAt": "2098-01-01T00:00:00Z"})
+    assert sooner.get_json()["expiresAt"].startswith("2098-01-01")
+
+
+def test_a_signed_in_owner_mints_what_they_like(auth_client):
+    r = auth_client.post("/api/v1/tokens", json={"name": "k", "scope": "mcp"})
+
+    assert r.status_code == 201 and r.get_json()["expiresAt"] is None

@@ -44,8 +44,11 @@ def _sha256(path: str) -> str:
 def _boot_and_query(data_dir: str, expected_items):
     """Start the app against the restored data dir and exercise it. Returns a
     list of (name, ok, detail) check tuples."""
+    from sqlalchemy import text
+
     from app import create_app
     from app.config import Config
+    from app.extensions import db
 
     class RestoreConfig(Config):
         DATA_DIR = data_dir
@@ -66,10 +69,14 @@ def _boot_and_query(data_dir: str, expected_items):
     total = items.get_json().get("total") if items.status_code == 200 else None
     checks.append(("items_query", items.status_code == 200, f"total={total}"))
     if expected_items is not None:
+        # Count in the database, not with the API: the probe is the local user, who
+        # sees one household only and no hidden items. The manifest counts all items.
+        with app.app_context():
+            restored = db.session.execute(text("SELECT COUNT(*) FROM items")).scalar()
         checks.append((
             "item_count_matches_backup",
-            total == expected_items,
-            f"restored={total} manifest={expected_items}",
+            restored == expected_items,
+            f"restored={restored} manifest={expected_items}",
         ))
 
     locs = client.get("/api/v1/locations")

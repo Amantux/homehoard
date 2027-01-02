@@ -190,6 +190,8 @@ def configure(settings=None, process: str = "app", force: bool = False) -> str |
 
     root = logging.getLogger()
     root.setLevel(level)
+    # It logs every URL at INFO, query string included: what an MCP caller searched for.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     # Drop handlers we installed before (force=True) and Alembic's accidental
     # one, so records are not emitted twice with two different formats.
     for existing in list(root.handlers):

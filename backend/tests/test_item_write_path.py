@@ -59,6 +59,27 @@ def test_create_honours_warranty_fields(auth_client):
     assert got["warrantyDetails"] == "accidental damage"
 
 
+def test_expires_on_round_trips_through_the_write_path(auth_client):
+    """expiresOn rides the same date write path as warrantyExpires: create
+    stores it, update replaces it, an explicit null clears it. It also sits on
+    item_summary, so list rows carry it (the UI badges expiry without a detail
+    fetch) and item_out inherits it."""
+    it = _item(auth_client, name="Yogurt", expiresOn="2026-12-25").get_json()
+
+    got = _get(auth_client, it["id"])
+    assert got["expiresOn"].startswith("2026-12-25")
+
+    row = [i for i in auth_client.get("/api/v1/items").get_json()["items"]
+           if i["id"] == it["id"]][0]
+    assert row["expiresOn"].startswith("2026-12-25"), "list row lost expiry"
+
+    _put(auth_client, it["id"], expiresOn="2027-01-15")
+    assert _get(auth_client, it["id"])["expiresOn"].startswith("2027-01-15")
+
+    _put(auth_client, it["id"], expiresOn=None)   # explicit null clears
+    assert _get(auth_client, it["id"])["expiresOn"] is None
+
+
 def test_create_still_validates_quantity(auth_client):
     """The shared path must not weaken the hostile-input guards."""
     assert _item(auth_client, name="Bad", quantity=-1).status_code == 422
