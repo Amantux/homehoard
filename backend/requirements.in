@@ -22,7 +22,7 @@ qrcode[pil]==8.3.1
 # qrcode[pil]; pinned explicitly because the app now imports PIL directly.
 Pillow==13.0.0
 # >=23.0.0 for CVE-2024-6827 (Transfer-Encoding request smuggling).
-gunicorn==26.2.0
+gunicorn==27.0.1
 # MCP server exposed to Home Assistant (runs alongside the app in the same container)
 mcp==1.30.0  # pin: newer mcp dropped mcp.server.fastmcp (breaks the MCP server + CI)
 uvicorn==0.58.0
