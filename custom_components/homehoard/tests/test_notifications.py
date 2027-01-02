@@ -30,6 +30,7 @@ SUMMARY = f"{BASE}/api/v1/ha/summary"
 RESOLVE = f"{BASE}/api/v1/resolve"
 RESTOCKED = f"{BASE}/api/v1/restock/i1/restocked"
 MAINTENANCE = f"{BASE}/api/v1/items/i9/maintenance/e1"
+HEARTBEAT = f"{BASE}/api/v1/notifiers/heartbeat"
 EVENT = "mobile_app_notification_action"
 
 AMBIGUOUS = {
@@ -140,6 +141,17 @@ def test_parse_reorder_action():
     assert parse("hoard:restock:i123") is None
 
 
+def test_parse_digest_sent_action():
+    """The report carries no payload, so only the exact action matches."""
+    parse = notifications._parse_digest_sent_action
+    assert parse("hoard:digest_sent") is True
+    assert parse("hoard:digest_sent:extra") is False
+    assert parse("hoard:digest_sent:") is False
+    assert parse("hoard:digest_sentx") is False
+    assert parse("hoard:checkin:i1") is False
+    assert parse("random:digest_sent") is False
+
+
 # --- each action, by what it sends ------------------------------------------
 
 async def test_restock_tap_posts_the_amount_it_carries_and_refreshes(hass, aioclient_mock):
@@ -183,6 +195,21 @@ async def test_maintenance_tap_puts_the_households_date(hass, aioclient_mock, fr
         ("put", MAINTENANCE, {"completedDate": "2026-03-01", "onlyIfOpen": True})
     ]
     assert _summary_polls(aioclient_mock) == polls + 1
+
+
+async def test_digest_sent_tap_reports_the_send(hass, aioclient_mock, caplog):
+    """One POST with no payload: the component only reports, the backend
+    decides whether to ping the group's dead-man's-switch."""
+    caplog.set_level("INFO", logger="custom_components.homehoard.notifications")
+    aioclient_mock.post(HEARTBEAT, json={"url": None})
+    await _load_entry(hass, aioclient_mock)
+    polls = _summary_polls(aioclient_mock)
+
+    await _tap(hass, "hoard:digest_sent")
+
+    assert _writes(aioclient_mock) == [("post", HEARTBEAT, {})]
+    assert _summary_polls(aioclient_mock) == polls + 1
+    assert "Digest report: reported" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -301,6 +328,21 @@ async def test_a_done_tap_on_an_entry_no_longer_open_is_logged_and_changes_nothi
     await _tap(hass, "hoard:maintenance_done:i9:e1")
 
     assert "Maintenance entry e1 of item i9: no_longer_open" in caplog.text
+    assert _summary_polls(aioclient_mock) == polls, "refreshed although nothing changed"
+
+
+@pytest.mark.parametrize("http_status", [401, 500])
+async def test_a_failed_digest_report_is_logged_and_changes_nothing(
+    hass, aioclient_mock, caplog, http_status
+):
+    """A report nobody wanted (bad token) or that broke is a warning, not a crash."""
+    aioclient_mock.post(HEARTBEAT, status=http_status, json={})
+    await _load_entry(hass, aioclient_mock)
+    polls = _summary_polls(aioclient_mock)
+
+    await _tap(hass, "hoard:digest_sent")
+
+    assert "Digest report: error" in caplog.text
     assert _summary_polls(aioclient_mock) == polls, "refreshed although nothing changed"
 
 
@@ -460,6 +502,7 @@ async def test_other_peoples_notifications_are_ignored_quietly(
         "hoard:checkin:",
         "hoard:checkout:",
         "hoard:unknown:i1",
+        "hoard:digest_sent:extra",
     ],
 )
 async def test_a_malformed_hoard_action_makes_no_request(hass, aioclient_mock, caplog, action):

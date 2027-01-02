@@ -114,7 +114,7 @@ async def digest(hass, aioclient_mock, tmp_path, freezer):
 
     async def _run(
         low=(), entries=(), notifier="mobile_app_phone", count=None, device_name=None, also=None,
-        checked=None,
+        checked=None, heartbeat=None,
     ):
         freezer.move_to(BEFORE_TRIGGER)
         # Where HA looks for it, which is also where an import by URL saves it.
@@ -143,6 +143,11 @@ async def digest(hass, aioclient_mock, tmp_path, freezer):
         calls = async_mock_service(
             hass, "notify", "mobile_app_phone", schema=NOTIFY_SERVICE_SCHEMA
         )
+        automation_input = {"time": "08:00:00", "notifier": notifier}
+        if heartbeat is not None:
+            # Omitted means the blueprint's own default; passing a value also
+            # proves the input validates against its selector.
+            automation_input["heartbeat"] = heartbeat
         assert await async_setup_component(
             hass,
             "automation",
@@ -150,7 +155,7 @@ async def digest(hass, aioclient_mock, tmp_path, freezer):
                 "automation": {
                     "use_blueprint": {
                         "path": f"Amantux/{BLUEPRINT.name}",
-                        "input": {"time": "08:00:00", "notifier": notifier},
+                        "input": automation_input,
                     }
                 }
             },
@@ -198,11 +203,36 @@ def _summary_polls(aioclient_mock):
 
 # --- the file itself --------------------------------------------------------
 
-def test_blueprint_is_valid_and_asks_for_time_and_notifier():
+def test_blueprint_is_valid_and_asks_for_time_notifier_and_heartbeat():
     blueprint = Blueprint(_load_file(), expected_domain="automation", schema=BLUEPRINT_SCHEMA)
 
     assert blueprint.validate() is None
-    assert set(blueprint.inputs) == {"time", "notifier"}
+    assert set(blueprint.inputs) == {"time", "notifier", "heartbeat"}
+    # The dead-man's-switch report is opt-in: off unless the household says so.
+    assert blueprint.inputs["heartbeat"]["default"] is False
+    assert "boolean" in blueprint.inputs["heartbeat"]["selector"]
+
+
+def test_the_heartbeat_report_is_one_gated_action_after_the_notify_step():
+    """The report is the file's last action, inside an if on the input; the
+    event is the component's only hoard:* ingress, and this is its one place
+    in the file, so nothing outside the gate can fire it."""
+    actions = _load_file()["actions"]
+
+    assert len(actions) == 2
+    assert actions[0]["action"].startswith("notify.")
+    gated = actions[1]
+    assert set(gated) == {"if", "then"}
+    assert gated["if"] == [
+        {"condition": "template", "value_template": "{{ heartbeat }}"}
+    ]
+    assert gated["then"] == [
+        {
+            "event": "mobile_app_notification_action",
+            "event_data": {"action": "hoard:digest_sent"},
+        }
+    ]
+    assert BLUEPRINT.read_text().count("mobile_app_notification_action") == 1
 
 
 def test_blueprint_lives_where_its_source_url_says():
@@ -644,6 +674,56 @@ async def test_a_pasted_notify_prefix_still_works(hass, digest):
     calls = await digest(low=[_low("i1")], notifier="notify.mobile_app_phone")
 
     assert len(calls) == 1
+
+
+# --- the dead-man's-switch heartbeat report (off by default) ------------------
+
+async def _watch_report_events(hass):
+    seen = []
+    hass.bus.async_listen(
+        "mobile_app_notification_action", lambda event: seen.append(event.data)
+    )
+    return seen
+
+
+async def test_heartbeat_on_reports_the_digest_to_the_server(hass, digest, aioclient_mock):
+    """The gate opens after the notify step: the event rides the component's
+    existing pipeline to the server as a report — zero new surface."""
+    aioclient_mock.post(f"{BASE}/api/v1/notifiers/heartbeat", json={"url": None})
+    seen = await _watch_report_events(hass)
+    calls = await digest(low=[_low("i1")], heartbeat=True)
+
+    assert len(calls) == 1
+    assert seen == [{"action": "hoard:digest_sent"}]
+    assert _writes(aioclient_mock) == [("post", f"{BASE}/api/v1/notifiers/heartbeat")]
+
+
+async def test_heartbeat_off_reports_nothing(hass, digest, aioclient_mock):
+    seen = await _watch_report_events(hass)
+    calls = await digest(low=[_low("i1")], heartbeat=False)
+
+    assert len(calls) == 1
+    assert seen == []
+    assert _writes(aioclient_mock) == []
+
+
+async def test_without_the_input_nothing_is_reported(hass, digest, aioclient_mock):
+    """The input is omitted entirely: the blueprint's default keeps it off."""
+    seen = await _watch_report_events(hass)
+    calls = await digest(low=[_low("i1")])
+
+    assert len(calls) == 1
+    assert seen == []
+    assert _writes(aioclient_mock) == []
+
+
+async def test_a_quiet_day_reports_nothing_even_with_heartbeat_on(hass, digest):
+    """The digest's condition gates the whole action: nothing to report means no
+    notify and no report — the monitor's timeout must allow for quiet days."""
+    seen = await _watch_report_events(hass)
+
+    assert await digest(heartbeat=True) == []
+    assert seen == []
 
 
 # --- which sensors, which server --------------------------------------------

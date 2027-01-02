@@ -28,9 +28,21 @@ blueprint:
         also use a notify group of Companion apps.
       selector:
         text:
+    heartbeat:
+      name: Heartbeat-report
+      description: >-
+        Report to HomeHoard after the digest goes out, so an external
+        dead-man's-switch sees a live digest. Set the HomeHoard heartbeat URL
+        first (docs/monitoring.md, "Digest freshness"); with no URL stored the
+        report does nothing. Off unless you turn it on.
+      default: false
+      selector:
+        boolean:
 
 variables:
   notifier: !input notifier
+  # The gated report at the end of the actions is its only use.
+  heartbeat: !input heartbeat
   # Found by how their ids end: an id starts with the device's name, which can be
   # renamed, and Home Assistant adds _2 to a repeat. With several HomeHoards this is
   # the first one set up, the same one the buttons act on.
@@ -157,3 +169,15 @@ actions:
         tag: homehoard-digest
         timeout: 86400
         actions: "{{ buttons }}"
+  # The dead-man's-switch report (docs/monitoring.md). This event is the
+  # component's only hoard:* ingress, so the report reuses the whole existing
+  # pipeline: the backend pings the group's heartbeat URL, and nothing happens
+  # while no URL is stored. Gated on the input, so a household that leaves it
+  # off sees no change: no event, no report, no log line.
+  - if:
+      - condition: template
+        value_template: "{{ heartbeat }}"
+    then:
+      - event: mobile_app_notification_action
+        event_data:
+          action: "hoard:digest_sent"

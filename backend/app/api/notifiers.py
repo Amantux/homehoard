@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 from flask import Blueprint, request, jsonify, abort
 
 from ..extensions import db
@@ -87,7 +89,7 @@ def dispatch_alerts():
     the pipeline" automation). Household-wide: any member's active notifier
     fires, so a shared install notifies everyone who opted in."""
     from ..services.alerts import alert_digest
-    from ..services.notify import send_to_notifiers
+    from ..services.notify import ping_heartbeat, send_to_notifiers
 
     gid = current_group().id
     digest = alert_digest(gid)
@@ -96,18 +98,108 @@ def dispatch_alerts():
     # notifier on demand" lever, so it's owner-only to keep a non-owner member
     # from spamming the household's endpoints. The normal alert-driven send (what
     # the HA automation uses) stays open to any authenticated member.
+    #
+    # The dead-man's-switch heartbeat fires on ALL THREE exits of this endpoint,
+    # exactly once per call (the exits are mutually exclusive): the monitor must
+    # see "dispatcher alive" even when this call sent nothing — a quiet-day skip
+    # or a refused force is still a live dispatcher. ping_heartbeat never raises
+    # and is fully inert when no heartbeat_url is set, so no response or status
+    # code changes on any path.
     if force and not current_user().is_owner:
+        ping_heartbeat(current_group())
         return jsonify({"error": "Only an owner can use force."}), 403
     if digest["isEmpty"] and not force:
+        ping_heartbeat(current_group())
         return jsonify({"sent": 0, "skipped": "no alerts", "digest": digest})
 
     notifiers = (db.session.query(Notifier)
                  .filter_by(group_id=gid, is_active=True).all())
     results = send_to_notifiers(notifiers, title="HomeHoard alerts",
                                 body=digest["text"])
+    ping_heartbeat(current_group())
     return jsonify({"sent": sum(1 for r in results if r["ok"]),
                     "attempted": len(results), "results": results,
                     "digest": digest})
+
+
+_HEARTBEAT_URL_MAX = 2048  # mirrors Group.heartbeat_url's String(2048)
+
+
+def _heartbeat_view(group):
+    """The redacted view of a group's heartbeat config. Like a notifier URL,
+    the heartbeat URL carries the monitor's token, so the FULL URL never leaves
+    the backend: unset answers {'url': None}, set answers {'url': '<scheme>://'}
+    — scheme only, never host, path, or query."""
+    url = (getattr(group, "heartbeat_url", None) or "").strip()
+    if not url:
+        return {"url": None}
+    return {"url": urlparse(url).scheme + "://"}
+
+
+def _owner_only_403():
+    # Mirrors dispatch_alerts' force lever: the heartbeat URL configures where
+    # the household's monitor lives, so only an owner may read or change it.
+    if not current_user().is_owner:
+        return jsonify({"error": "heartbeat config requires owner privileges"}), 403
+    return None
+
+
+@bp.get("/notifiers/heartbeat")
+@login_required
+def get_heartbeat():
+    """Owner-only: the group's heartbeat config, redacted to the URL scheme."""
+    denied = _owner_only_403()
+    if denied:
+        return denied
+    return jsonify(_heartbeat_view(current_group()))
+
+
+@bp.put("/notifiers/heartbeat")
+@login_required
+def set_heartbeat():
+    """Owner-only: store (or clear) the group's heartbeat URL.
+
+    Missing/empty/None url clears the column to NULL — the complete rollback:
+    the dead-man's-switch goes inert at once. A non-empty url must be a string
+    of at most 2048 chars with an http/https scheme and pass the shared SSRF
+    guard; anything else is refused with 422 and the stored value is untouched.
+    The response only ever carries the redacted view."""
+    denied = _owner_only_403()
+    if denied:
+        return denied
+    data = json_body()
+    url = data.get("url")
+    group = current_group()
+    if not url:
+        group.heartbeat_url = None
+        db.session.commit()
+        return jsonify(_heartbeat_view(group))
+    if not isinstance(url, str) or len(url) > _HEARTBEAT_URL_MAX:
+        return jsonify({"error": "heartbeat URL is not allowed"}), 422
+    try:
+        scheme = urlparse(url).scheme.lower()
+    except ValueError:  # malformed URL (e.g. bad IPv6 literal) — refuse
+        scheme = ""
+    if scheme not in ("http", "https") or not _url_is_safe(url):
+        return jsonify({"error": "heartbeat URL is not allowed"}), 422
+    group.heartbeat_url = url
+    db.session.commit()
+    return jsonify(_heartbeat_view(group))
+
+
+@bp.post("/notifiers/heartbeat")
+@login_required
+def report_heartbeat():
+    """The HA component's digest-sent report: fire the group's heartbeat ping
+    once and answer with the redacted view. Standard route auth, like dispatch's
+    normal send — any authenticated member may report (the companion uses the
+    integration token); the ping itself is bounded and never raises, so this
+    always returns 200."""
+    from ..services.notify import ping_heartbeat
+
+    group = current_group()
+    ping_heartbeat(group)
+    return jsonify(_heartbeat_view(group))
 
 
 @bp.post("/notifiers/test")

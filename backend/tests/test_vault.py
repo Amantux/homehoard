@@ -1305,6 +1305,7 @@ _WRITES_WITHOUT_BODY_HANDLES = {f"{m} /api/v1{r}" for line in """
     POST            /notifiers
     DELETE,PUT      /notifiers/<notifier_id>
     POST            /notifiers/dispatch
+    POST,PUT        /notifiers/heartbeat
     POST            /notifiers/test
     DELETE          /qr-tags/<tag_id>
     POST            /restock/<item_id>/restocked

@@ -1,15 +1,20 @@
 """Production-operability: readiness vs liveness, SQLite durability pragmas,
-and an end-to-end backup → restore-verification round trip."""
+an end-to-end backup → restore-verification round trip, the digest
+dead-man's-switch heartbeat ping that fires on every dispatch_alerts exit,
+and the heartbeat config (owner-only, redacted) + digest-sent report routes."""
 import json
+import logging
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 
 from app import create_app
 from app.config import Config
 from app.extensions import db
+from app.models import Group, Item, User
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -222,3 +227,264 @@ def test_ready_reports_mcp_ok_when_listening(app, client, monkeypatch):
         monkeypatch.setitem(app.config["SETTINGS"].values, "MCP_PORT",
                             srv.getsockname()[1])
         assert client.get("/api/v1/ready").get_json()["checks"]["mcp"] == "ok"
+
+
+# ---- digest dead-man's-switch: the heartbeat ping on dispatch_alerts --------
+#
+# The monitor's contract: every /notifiers/dispatch call fires the group's
+# heartbeat_url exactly once (the three exits are mutually exclusive), the
+# dispatch response is unchanged on every path, a failing ping can never fail
+# the request, and with no URL stored dispatch is fully inert (no network).
+
+# A public IP literal: url_is_safe needs no DNS for it, so the tests are
+# deterministic in any sandbox (httpx.get itself is monkeypatched below).
+_HB_URL = "https://93.184.216.34/hb?t=***"
+
+
+def _set_heartbeat_url(app, gid, url):
+    with app.app_context():
+        db.session.query(Group).filter_by(id=gid).first().heartbeat_url = url
+        db.session.commit()
+
+
+def _seed_overdue_checkout(app, gid):
+    """One overdue lend → non-empty digest → dispatch takes the send path."""
+    with app.app_context():
+        db.session.add(Item(name="Ladder", group_id=gid, checked_out=True,
+                            checked_out_to="Bob",
+                            checkout_due=datetime.now() - timedelta(days=2)))
+        db.session.commit()
+
+
+def _spy_httpx_get(monkeypatch):
+    """Replace httpx.get with a call recorder; returns the calls list."""
+    import httpx
+    calls = []
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: calls.append((url, kw)))
+    return calls
+
+
+def test_dispatch_pings_heartbeat_once_on_the_send_path(auth_client, app, gid,
+                                                        monkeypatch, caplog):
+    _seed_overdue_checkout(app, gid)
+    _set_heartbeat_url(app, gid, _HB_URL)
+    calls = _spy_httpx_get(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger="homehoard.notify"):
+        r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 200
+    body = r.get_json()
+    # Response unchanged: the normal send-path shape (no notifiers in the group).
+    assert body["digest"]["isEmpty"] is False
+    assert body["sent"] == 0 and body["attempted"] == 0
+    assert len(calls) == 1  # exactly once — not per notifier, not per section
+    url, kwargs = calls[0]
+    assert url == _HB_URL
+    assert kwargs.get("timeout") == 3.0  # bounded
+    # No follow_redirects kwarg: httpx's default of NOT following keeps the
+    # 302-to-internal residual (documented in url_is_safe) closed.
+    assert "follow_redirects" not in kwargs
+    # No success log: the external monitor is the observability, not the logs.
+    assert [rec for rec in caplog.records
+            if rec.name == "homehoard.notify"] == []
+
+
+def test_dispatch_pings_heartbeat_once_when_the_digest_is_empty(auth_client,
+                                                                app, gid,
+                                                                monkeypatch):
+    # A quiet day is still a live dispatcher: the skip exit pings too.
+    _set_heartbeat_url(app, gid, _HB_URL)
+    calls = _spy_httpx_get(monkeypatch)
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 200
+    assert r.get_json()["skipped"] == "no alerts"
+    assert len(calls) == 1
+
+
+def test_dispatch_pings_heartbeat_once_on_the_force_403(auth_client, app, gid,
+                                                        monkeypatch):
+    # The refused-force exit pings too: a 403 is still a live dispatcher.
+    with app.app_context():
+        db.session.query(User).filter_by(email="t@t.com").first().is_owner = False
+        db.session.commit()
+    _set_heartbeat_url(app, gid, _HB_URL)
+    calls = _spy_httpx_get(monkeypatch)
+    r = auth_client.post("/api/v1/notifiers/dispatch?force=1")
+    assert r.status_code == 403
+    assert r.get_json()["error"] == "Only an owner can use force."
+    assert len(calls) == 1
+
+
+def test_dispatch_is_fully_inert_when_no_heartbeat_url_is_set(auth_client, app,
+                                                              gid, monkeypatch):
+    import httpx
+    calls = []
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: calls.append(url))
+    r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 200
+    assert r.get_json()["skipped"] == "no alerts"  # response unchanged
+    assert calls == []  # feature off → no network at all
+
+
+def test_a_failing_heartbeat_ping_cannot_fail_the_dispatch(auth_client, app,
+                                                           gid, monkeypatch,
+                                                           caplog):
+    import httpx
+    _seed_overdue_checkout(app, gid)
+    _set_heartbeat_url(app, gid, _HB_URL)
+
+    def _timed_out(url, **kw):
+        raise httpx.TimeoutException("read timed out after 3s")
+
+    monkeypatch.setattr(httpx, "get", _timed_out)
+    with caplog.at_level(logging.WARNING, logger="homehoard.notify"):
+        r = auth_client.post("/api/v1/notifiers/dispatch")
+    assert r.status_code == 200
+    body = r.get_json()
+    # The normal send-path response, exactly as if the ping had succeeded.
+    assert body["digest"]["isEmpty"] is False
+    assert body["sent"] == 0 and body["attempted"] == 0
+    # ONE warning, type + scheme only — never the URL, whose query is the token.
+    records = [rec for rec in caplog.records if rec.name == "homehoard.notify"]
+    assert len(records) == 1
+    msg = records[0].getMessage()
+    assert "TimeoutException" in msg and "https" in msg
+    assert "SECRET-TOKEN" not in msg and "93.184.216.34" not in msg
+
+
+def test_ping_heartbeat_is_inert_for_missing_and_blank_urls(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.notify import ping_heartbeat
+    calls = _spy_httpx_get(monkeypatch)
+    for blank in (None, "", "   "):
+        ping_heartbeat(SimpleNamespace(heartbeat_url=blank))
+    ping_heartbeat(SimpleNamespace())  # group-like object without the attribute
+    assert calls == []
+
+
+def test_ping_heartbeat_refuses_an_internal_url_without_requesting(caplog,
+                                                                   monkeypatch):
+    # The SSRF gate covers the ping path too: metadata IP → one scheme-only
+    # warning, no request, and the token in the query never reaches the log.
+    from types import SimpleNamespace
+
+    from app.services.notify import ping_heartbeat
+    calls = _spy_httpx_get(monkeypatch)
+    secret = "http://169.254.169.254/latest/meta-data?t=***"
+    with caplog.at_level(logging.WARNING, logger="homehoard.notify"):
+        ping_heartbeat(SimpleNamespace(heartbeat_url=secret))
+    assert calls == []  # blocked before any request
+    records = [rec for rec in caplog.records if rec.name == "homehoard.notify"]
+    assert len(records) == 1
+    msg = records[0].getMessage()
+    assert "http" in msg  # names the scheme only
+    assert "169.254.169.254" not in msg and "SECRET-TOKEN" not in msg
+
+
+# ---- digest dead-man's-switch: the heartbeat config + report endpoints -------
+#
+# The config pair is owner-only and redacted: the full URL (query = the
+# monitor's token) never leaves the backend — GET answers {'url': None} unset
+# or {'url': '<scheme>://'} set. The report POST is the HA component's
+# digest-sent ping: standard route auth, one ping per call, 200 even when the
+# ping raises.
+
+def _stored_heartbeat_url(app, gid):
+    with app.app_context():
+        return db.session.query(Group).filter_by(id=gid).first().heartbeat_url
+
+
+def test_heartbeat_report_pings_once_and_returns_the_view(auth_client, app, gid,
+                                                          monkeypatch):
+    _set_heartbeat_url(app, gid, _HB_URL)
+    calls = _spy_httpx_get(monkeypatch)
+    r = auth_client.post("/api/v1/notifiers/heartbeat")
+    assert r.status_code == 200
+    assert len(calls) == 1  # exactly one ping per report
+    url, kwargs = calls[0]
+    assert url == _HB_URL
+    assert kwargs.get("timeout") == 3.0
+    # The report answers with the redacted view, like GET/PUT.
+    assert r.get_json() == {"url": "https://"}
+
+
+def test_heartbeat_report_requires_auth_and_does_not_ping(client, monkeypatch):
+    # Mirrors test_diagnostics_requires_auth: anonymous → 401, no ping.
+    calls = _spy_httpx_get(monkeypatch)
+    r = client.post("/api/v1/notifiers/heartbeat")
+    assert r.status_code == 401
+    assert calls == []
+
+
+def test_heartbeat_config_never_echoes_the_url(auth_client, app, gid):
+    # PUT a full URL: the response (and every later GET) carries the scheme
+    # only — the host and the token-bearing query must be absent everywhere.
+    r = auth_client.put("/api/v1/notifiers/heartbeat", json={"url": _HB_URL})
+    assert r.status_code == 200
+    assert r.get_json() == {"url": "https://"}
+    for raw in (r.get_data(as_text=True),
+                auth_client.get("/api/v1/notifiers/heartbeat").get_data(as_text=True)):
+        assert "SECRET-TOKEN" not in raw
+        assert "93.184.216.34" not in raw
+    assert _stored_heartbeat_url(app, gid) == _HB_URL  # full URL stored server-side
+    # Complete rollback: {'url': ''} clears to NULL, the feature goes inert.
+    c = auth_client.put("/api/v1/notifiers/heartbeat", json={"url": ""})
+    assert c.status_code == 200
+    assert c.get_json() == {"url": None}
+    assert _stored_heartbeat_url(app, gid) is None
+    assert auth_client.get("/api/v1/notifiers/heartbeat").get_json() == {"url": None}
+    # A missing url (or null) clears too.
+    auth_client.put("/api/v1/notifiers/heartbeat", json={"url": _HB_URL})
+    assert auth_client.put("/api/v1/notifiers/heartbeat",
+                           json={}).get_json() == {"url": None}
+    assert _stored_heartbeat_url(app, gid) is None
+
+
+def test_heartbeat_config_is_owner_only(auth_client, app, gid, monkeypatch):
+    # GET/PUT mirror dispatch's force lever: non-owner → 403, nothing changes.
+    with app.app_context():
+        db.session.query(User).filter_by(email="t@t.com").first().is_owner = False
+        db.session.commit()
+    assert auth_client.get("/api/v1/notifiers/heartbeat").status_code == 403
+    assert auth_client.put("/api/v1/notifiers/heartbeat",
+                           json={"url": _HB_URL}).status_code == 403
+    assert _stored_heartbeat_url(app, gid) is None
+    # The report stays open to any authenticated member, exactly like
+    # dispatch's normal send.
+    calls = _spy_httpx_get(monkeypatch)
+    assert auth_client.post("/api/v1/notifiers/heartbeat").status_code == 200
+    assert calls == []  # no URL stored → inert, but the report is not refused
+
+
+def test_heartbeat_put_rejects_bad_urls_leaving_the_stored_value(auth_client,
+                                                                 app, gid):
+    _set_heartbeat_url(app, gid, _HB_URL)
+    bad_urls = [
+        "http://169.254.169.254/latest/meta-data",  # SSRF: internal metadata IP
+        "ftp://93.184.216.34/f",                    # not http/https
+        "93.184.216.34/hb",                         # no scheme
+        "https://" + "a" * 2046,                    # over the 2048-char cap
+        123,                                        # not a string
+    ]
+    for bad in bad_urls:
+        r = auth_client.put("/api/v1/notifiers/heartbeat", json={"url": bad})
+        assert r.status_code == 422, bad
+        assert r.get_json()["error"]  # create_notifier-style error message
+        # Refused: the stored URL is untouched.
+        assert _stored_heartbeat_url(app, gid) == _HB_URL
+
+
+def test_heartbeat_report_with_raising_ping_still_returns_200(auth_client, app,
+                                                              gid, monkeypatch):
+    # A dead monitor endpoint must never fail the report: ping_heartbeat
+    # swallows it, the route still answers 200 + the view.
+    import httpx
+
+    def _timed_out(url, **kw):
+        raise httpx.TimeoutException("read timed out after 3s")
+
+    _set_heartbeat_url(app, gid, _HB_URL)
+    monkeypatch.setattr(httpx, "get", _timed_out)
+    r = auth_client.post("/api/v1/notifiers/heartbeat")
+    assert r.status_code == 200
+    assert r.get_json() == {"url": "https://"}

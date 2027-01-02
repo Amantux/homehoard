@@ -39,6 +39,41 @@ python3 scripts/backup.py --data-dir /data --out /backups/hh-$(date +%s) \
   && curl -fsS https://hc-ping.com/<uuid>
 ```
 
+## Digest freshness — dead-man's-switch heartbeat
+
+The daily digest is the household's morning report; when it silently stops,
+nothing else notices. A dead-man's-switch does: an external check pages you when
+the daily ping stops arriving.
+
+1. **Create the check.** Any healthchecks.io-style service: one that fires when
+   it is *not* pinged. Set its timeout/grace to **~26 hours** — the digest runs
+   once a day, and 26h gives the next run a couple of hours of slack before the
+   check fires.
+2. **Paste the ping URL once, as the owner.** It is stored per group and never
+   leaves the backend (the API answers with the URL scheme only):
+
+   ```bash
+   curl -fsS -X PUT https://<host>/api/v1/notifiers/heartbeat \
+     -H "Authorization: Bearer <owner-token>" \
+     -H "Content-Type: application/json" \
+     -d '{"url": "https://hc-ping.com/<uuid>"}'
+   ```
+
+   `GET` on the same path shows what is stored, redacted to the scheme.
+3. **If you use the bundled HA blueprint,** also enable its **Heartbeat-report**
+   input on the automation: after the digest goes out it reports to HomeHoard,
+   and HomeHoard pings your check. The check pages when the daily ping stops.
+
+Caveats:
+
+- The URL passes the same SSRF guard as notifier URLs, so the monitor endpoint
+  must be publicly reachable — internal/LAN hosts are refused (422).
+- A quiet day produces no blueprint report (the digest sends nothing when there
+  is nothing to report), so if multi-day quiet is normal for your household,
+  lengthen the check's timeout to match.
+- The feature is inert until the URL is set. Clearing it — `PUT` with
+  `{"url": ""}` — is the complete rollback: no ping, no report, nothing sent.
+
 ## Alerts
 
 These limits are first assumptions. Change them when you have real data.
@@ -60,5 +95,6 @@ and a link to the runbook. Wait for 2 failed probes before an alert. Send a seco
 ## Dashboards (suggested panels)
 
 Availability (readiness success ratio) · p95 API latency (proxy) · 5xx rate ·
-`dbLatencyMs` trend · backup age · last restore-verify result · MCP reachability.
+`dbLatencyMs` trend · backup age · last restore-verify result · MCP reachability ·
+digest-heartbeat age.
 Get this data from the reverse proxy logs, the external probe and the backup manifest.

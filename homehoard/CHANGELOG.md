@@ -16,6 +16,20 @@
 - **The backup check (`scripts/restore_verify.py`) no longer fails for a good backup.** It counted the items of
   one household only, so with sign-in on it reported 0 items.
 
+- **The daily digest blueprint can report that it went out.** A new default-off **Heartbeat-report** input fires the `hoard:digest_sent` report after the notify step, so the group's dead-man's-switch monitor sees a live digest from the Home Assistant path too; `docs/monitoring.md` gains the dead-man's-switch recipe (~26h-grace check, owner-only URL setup, rollback) and the dashboard signals line now includes digest-heartbeat age.
+
+- **The HA add-on can report that a digest went out.** The notification action `hoard:digest_sent` posts to `POST /api/v1/notifiers/heartbeat` with the integration token — no secrets in automations — so the group's dead-man's-switch monitor sees a live digest; the component only reports, and the backend decides whether to ping.
+
+- **The heartbeat dead-man's-switch is configurable over the API.** Owner-only `GET`/`PUT /api/v1/notifiers/heartbeat` store the group's heartbeat URL (the full URL never leaves the backend — the API answers with the URL scheme only), and any authenticated member's `POST` to the same path lets the HA add-on report that a digest was sent, pinging the monitor once per report.
+
+- **Storage for the daily digest's dead-man's-switch heartbeat.** Each household
+  can now store one optional per-group heartbeat URL (`groups.heartbeat_url`,
+  NULL = feature off) that the digest pings after it goes out, so an external
+  monitor can alert when the digest stops arriving. The URL is token-bearing:
+  it is never included in any API response.
+
+- **The digest dispatch pings the heartbeat URL on every outcome.** Every `/notifiers/dispatch` call — a send, a quiet-day skip, or a refused `force=1` — now fires the group's `heartbeat_url` exactly once (bounded 3-second GET behind the SSRF guard; a failing ping can never fail the dispatch, and failures log only the exception type and scheme), so the monitor sees a live dispatcher even on days with nothing to report. With no URL stored, dispatch is fully inert and behaves exactly as before.
+
 ## 1.1.76
 
 - **A saved AI key goes only to the server that you entered it for.** If you change the
